@@ -18,8 +18,12 @@ import type {
   PortalOverview,
   RefreshResponse,
   RegisteredTool,
+  ServiceEnvConfigResponse,
+  ServiceEnvItemInput,
+  ServiceEnvUpdateRequest,
   ServiceMetadataUpdateRequest,
   ServiceRegistrationRequest,
+  ServiceRestartResponse,
   ServiceStatus,
   SystemStatusResponse,
   ToolExecuteResponse,
@@ -449,6 +453,26 @@ export function getService(id: string, signal?: AbortSignal): Promise<McpService
   return mcpFetch<McpService>('admin', `/services/${encodeURIComponent(id)}`, { signal })
 }
 
+export function getServiceEnvConfig(id: string, signal?: AbortSignal): Promise<ServiceEnvConfigResponse> {
+  return mcpFetch<ServiceEnvConfigResponse>('admin', `/services/${encodeURIComponent(id)}/env-config`, { signal })
+}
+
+export function updateServiceEnvConfig(
+  id: string,
+  data: ServiceEnvUpdateRequest,
+  signal?: AbortSignal,
+): Promise<ServiceEnvConfigResponse> {
+  return mcpFetch<ServiceEnvConfigResponse>('admin', `/services/${encodeURIComponent(id)}/env-config`, {
+    method: 'PUT', body: data, signal, timeoutMs: data.restart_after_save ? 60_000 : undefined,
+  })
+}
+
+export function restartManagedService(id: string, signal?: AbortSignal): Promise<ServiceRestartResponse> {
+  return mcpFetch<ServiceRestartResponse>('admin', `/services/${encodeURIComponent(id)}/restart`, {
+    method: 'POST', signal, timeoutMs: 60_000,
+  })
+}
+
 export function registerService(data: ServiceRegistrationRequest): Promise<McpService> {
   return mcpFetch<McpService>('admin', '/services/register', {
     method: 'POST',
@@ -525,6 +549,7 @@ export function installPluginZip(
     description?: string
     owner?: string
     category?: string
+    envItems?: ServiceEnvItemInput[]
   }
 ): Promise<McpService> {
   const formData = new FormData()
@@ -534,6 +559,7 @@ export function installPluginZip(
   if (meta?.description) formData.append('description', meta.description)
   if (meta?.owner) formData.append('owner', meta.owner)
   if (meta?.category) formData.append('category', meta.category)
+  if (meta?.envItems?.length) formData.append('env_config', JSON.stringify({ items: meta.envItems }))
   return mcpFetch<McpService>('admin', '/plugins/publish', {
     method: 'POST',
     formData,

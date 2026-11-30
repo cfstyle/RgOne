@@ -1,0 +1,3 @@
+- insert:
+    - id: rgone-echarts-renderer
+      name: '@rgone/echarts-renderer'

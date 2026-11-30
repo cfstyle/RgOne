@@ -34,6 +34,58 @@ export interface ServiceCredentialSchema {
   help_text?: string
 }
 
+export interface EnvFieldSchema {
+  key: string
+  label: string
+  type: 'string' | 'password' | 'number' | 'boolean' | 'select' | 'json'
+  required: boolean
+  secret: boolean
+  default: string
+  placeholder: string
+  description: string
+  options: string[]
+}
+
+export interface ServiceEnvItemInput {
+  key: string
+  value: string
+}
+
+export interface ServiceEnvItemView {
+  key: string
+  is_secret: boolean
+  has_value: boolean
+  value?: string
+  masked_value?: string
+}
+
+export interface ServiceEnvUpdateRequest {
+  items: ServiceEnvItemInput[]
+  delete_keys: string[]
+  restart_after_save: boolean
+}
+
+export interface ServiceRestartResponse {
+  service_id: string
+  success: boolean
+  status: ServiceStatus
+  endpoint_url: string
+  applied_env_config_version: number
+  needs_restart: boolean
+  message: string
+}
+
+export interface ServiceEnvConfigResponse {
+  service_id: string
+  runtime_mode: 'managed_process' | 'remote'
+  env_schema: EnvFieldSchema[]
+  env_config_version: number
+  applied_env_config_version: number
+  needs_restart: boolean
+  items: ServiceEnvItemView[]
+  restart?: ServiceRestartResponse
+}
+
 export interface McpService {
   id: string
   name: string
@@ -49,6 +101,11 @@ export interface McpService {
   auth_entry_url?: string
   usage_examples?: string[]
   credential_schema?: ServiceCredentialSchema | null
+  runtime_mode?: 'managed_process' | 'remote'
+  env_schema?: EnvFieldSchema[]
+  env_config_version?: number
+  applied_env_config_version?: number
+  needs_restart?: boolean
   trusted_credential_recipient?: boolean
   trusted_credential_version?: string | null
   trusted_credential_endpoint_url?: string | null
@@ -208,6 +265,7 @@ export interface PluginInspectResult {
   file_count: number
   prefix: string
   manifest: Record<string, unknown>
+  env_schema?: EnvFieldSchema[]
 }
 
 export interface DeveloperGuideResponse {

@@ -42,6 +42,8 @@ import type {
   RegisteredTool,
   ServiceStatus,
 } from '@/types/mcp'
+import McpEnvFields from './McpEnvFields.vue'
+import McpServiceEnvDrawer from './McpServiceEnvDrawer.vue'
 
 const props = defineProps<{
   pendingAction?: string
@@ -83,6 +85,9 @@ const inspectingPlugin = ref(false)
 const installingPlugin = ref(false)
 const downloadingTemplate = ref(false)
 const inspectResult = ref<PluginInspectResult | null>(null)
+const initialEnvValues = ref<Record<string, string>>({})
+const envTarget = ref<McpService | null>(null)
+const envService = computed(() => services.value.find(service => service.id === envTarget.value?.id) ?? envTarget.value)
 const guideModalVisible = ref(false)
 const loadingGuide = ref(false)
 const guideContent = ref('')
@@ -339,6 +344,7 @@ async function handlePluginFileChange(e: Event) {
   const file = input.files?.[0] || null
   pluginFile.value = file
   inspectResult.value = null
+  initialEnvValues.value = {}
   if (!file) return
 
   inspectingPlugin.value = true
@@ -354,19 +360,34 @@ async function handlePluginFileChange(e: Event) {
 }
 
 async function handleInstallPlugin() {
-  if (!pluginFile.value) return
+  if (!pluginFile.value || !inspectResult.value) return
   installingPlugin.value = true
   try {
-    const svc = await installPluginZip(pluginFile.value)
+    const envItems = (inspectResult.value.env_schema ?? []).flatMap(field => {
+      const value = initialEnvValues.value[field.key]
+      return value === undefined || value === '' ? [] : [{ key: field.key, value }]
+    })
+    const svc = await installPluginZip(pluginFile.value, { envItems })
+    initialEnvValues.value = {}
     toast.success(`插件「${svc.name}」(${svc.id}) 发布上线成功`)
     publishModalVisible.value = false
     await fetchServices()
   } catch (err: unknown) {
     toast.error(getMcpErrorMessage(err, '插件发布失败'))
+    await fetchServices()
   } finally {
     installingPlugin.value = false
   }
 }
+
+function openEnvConfig(service: McpService) {
+  detailDrawerVisible.value = false
+  envTarget.value = service
+}
+
+watch(publishModalVisible, visible => {
+  if (!visible) initialEnvValues.value = {}
+})
 
 function openEditMetadata(svc: McpService) {
   currentService.value = svc
@@ -624,7 +645,12 @@ onBeforeUnmount(() => {
     </AdaptiveModal>
 
     <!-- ZIP 插件发布弹窗 -->
-    <AdaptiveModal v-model="publishModalVisible" title="ZIP 插件包一键发布" max-width="620px">
+    <AdaptiveModal
+      :model-value="publishModalVisible"
+      title="ZIP 插件包一键发布"
+      max-width="620px"
+      @update:model-value="value => { if (!installingPlugin) publishModalVisible = value }"
+    >
       <div class="publish-panel">
         <div class="guide-banner">
           <span>不熟悉包结构？可下载脚手架模板包（含 manifest.json 示例）或阅读规范。</span>
@@ -643,7 +669,7 @@ onBeforeUnmount(() => {
         <label class="upload-dropzone">
           <Upload :size="24" />
           <span>{{ pluginFile ? pluginFile.name : '选择标准 MCP 插件压缩包 (.zip)' }}</span>
-          <input type="file" accept=".zip" class="hidden-file-input" @change="handlePluginFileChange" />
+          <input type="file" accept=".zip" class="hidden-file-input" :disabled="inspectingPlugin || installingPlugin" @change="handlePluginFileChange" />
         </label>
 
         <div v-if="inspectingPlugin" class="empty-box">正在校验插件清单与目录结构...</div>
@@ -655,10 +681,17 @@ onBeforeUnmount(() => {
             <div v-if="inspectResult.description"><strong>说明:</strong> {{ inspectResult.description }}</div>
           </div>
         </MdCard>
+        <McpEnvFields
+          v-if="inspectResult?.env_schema?.length"
+          :fields="inspectResult.env_schema"
+          :values="initialEnvValues"
+          :busy="installingPlugin"
+          @edit="(key, value) => initialEnvValues[key] = value"
+        />
       </div>
       <template #actions>
         <div class="modal-footer-actions">
-          <MdButton variant="text" @click="publishModalVisible = false">取消</MdButton>
+          <MdButton variant="text" :disabled="installingPlugin" @click="publishModalVisible = false">取消</MdButton>
           <MdButton
             variant="filled"
             :disabled="!inspectResult || installingPlugin"
@@ -693,6 +726,9 @@ onBeforeUnmount(() => {
                 <RefreshCw :size="14" />
                 <span>刷新工具</span>
               </MdButton>
+              <MdButton v-if="currentService.runtime_mode === 'managed_process'" variant="tonal" @click="openEnvConfig(currentService)">
+                环境变量{{ currentService.needs_restart ? ' · 待重启' : '' }}
+              </MdButton>
             </div>
           </div>
           <p class="detail-desc">{{ currentService.description || '暂无描述' }}</p>
@@ -703,6 +739,7 @@ onBeforeUnmount(() => {
             <div><span>工具数:</span> {{ serviceTools.length }}</div>
             <div><span>分类:</span> {{ currentService.category || '通用' }}</div>
             <div><span>状态:</span> {{ currentService.status }}</div>
+            <div><span>运行方式:</span> {{ currentService.runtime_mode === 'managed_process' ? '托管进程' : '远程服务' }}</div>
           </div>
           <div class="trust-row">
             <div>
@@ -756,6 +793,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </MdDrawer>
+    <McpServiceEnvDrawer :service="envService" @close="envTarget = null" @changed="fetchServices" />
 
     <!-- 开发规范文档弹窗 -->
     <AdaptiveModal v-model="guideModalVisible" title="MCP 插件开发与发布规范" max-width="760px">

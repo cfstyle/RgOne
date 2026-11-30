@@ -1,0 +1,33 @@
+{
+  "name": "@rgone/echarts-renderer",
+  "version": "1.0.0",
+  "description": "Render RgOne ECharts artifacts and Markdown fences in DeepSeek Harness",
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./dist/index.js",
+    "./client": "./dist/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-theme"
+      ]
+    }
+  },
+  "files": ["dist/", "cordis.patch.yml", "README.md", "package.json"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "pack:tgz": "node scripts/build.mjs --pack",
+    "test": "node --test"
+  }
+}
