@@ -212,7 +212,7 @@ test('opens right sidebar tiles tab or falls back to main panel and inserts prom
       return undefined
     },
     inject(deps, cb) {
-      assert.deepEqual(deps, ['sidebarRightTabs'])
+      assert.deepEqual(structuredClone(deps), ['sidebarRightTabs'])
       const subCtx = createStrictCtx({
         effect: fn => fn(),
         sidebarRightTabs: {
