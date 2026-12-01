@@ -20,7 +20,12 @@ const iconLabels = {
   Briefcase: '办公',
   Zap: '效率',
 } satisfies Record<TileDraft['icon'], string>
-const typeOptions = [{ label: '快捷提示词', value: 'prompt' }, { label: '系统直达链接', value: 'link' }]
+const typeOptions = [
+  { label: '提示词', value: 'prompt' },
+  { label: '技能', value: 'skill' },
+  { label: '直达链接', value: 'link' },
+]
+const categorySuggestions = ['办公', '开发', '合规', '工具', '数据']
 const order = ref(String(draft.value.sort_order))
 const category = ref(draft.value.category ?? '')
 const validation = ref('')
@@ -63,13 +68,29 @@ function submit() {
           </label>
         </div>
       </fieldset>
-      <label v-if="draft.tile_type === 'prompt'">提示词模板
+      <label v-if="draft.tile_type === 'prompt' || draft.tile_type === 'skill'">
+        {{ draft.tile_type === 'skill' ? '技能指令模板' : '提示词模板' }}
         <textarea v-model="draft.payload" rows="5" maxlength="10000" :disabled="busy" />
       </label>
       <label v-else>目标地址
         <MdInput v-model="draft.payload" placeholder="/capabilities" :maxlength="10000" :disabled="busy" />
       </label>
-      <label>分类 <MdInput v-model="category" :maxlength="64" :disabled="busy" /></label>
+      <div class="tile-editor__category">
+        <label>分类标签 <MdInput v-model="category" placeholder="如：办公、开发、合规" :maxlength="64" :disabled="busy" /></label>
+        <div class="tile-editor__category-chips">
+          <button
+            v-for="item in categorySuggestions"
+            :key="item"
+            type="button"
+            class="tile-editor__chip md-state-layer"
+            :class="{ 'is-active': category.trim() === item }"
+            :disabled="busy"
+            @click="category = item"
+          >
+            {{ item }}
+          </button>
+        </div>
+      </div>
       <label v-if="admin">排序值（从小到大）
         <MdInput v-model="order" type="number" :disabled="busy" />
       </label>
@@ -157,4 +178,22 @@ textarea {
   resize: vertical;
 }
 .tile-editor__error { color: var(--md-sys-color-error); }
+.tile-editor__category { display: grid; gap: 6px; }
+.tile-editor__category-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tile-editor__chip {
+  appearance: none;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 3px 10px;
+  font-size: 12px;
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+}
+.tile-editor__chip.is-active {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: transparent;
+  font-weight: 600;
+}
 </style>

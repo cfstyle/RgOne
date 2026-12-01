@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, ExternalLink, EyeOff, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, ExternalLink, EyeOff, Pencil, Plus, RotateCcw, Search, Trash2, Zap } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { AdaptiveModal, MdButton, MdCard, MdInput, MdSwitch, useToast } from '@/components/m3'
-import { safeTileLink, tileIcons, workbenchApi, type TileDraft, type TileList, type WorkbenchTile } from '@/api/workbench'
+import { safeTileLink, tileIcons, workbenchApi, type TileDraft, type TileList, type TileType, type WorkbenchTile } from '@/api/workbench'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
 import TileEditor from './TileEditor.vue'
@@ -14,23 +14,42 @@ const auth = useAuthStore()
 const toast = useToast()
 const data = ref<TileList>({ tiles: [], hidden_presets: [] })
 const personal = computed(() => data.value.tiles.filter(tile => tile.owner_emp_no !== null))
-const typeFilter = ref<'all' | 'prompt' | 'link'>('all')
+const typeFilter = ref<'all' | TileType>('all')
+const categoryFilter = ref('all')
 const searchQuery = ref('')
 const promptCount = computed(() => data.value.tiles.filter(tile => tile.tile_type === 'prompt').length)
+const skillCount = computed(() => data.value.tiles.filter(tile => tile.tile_type === 'skill').length)
 const linkCount = computed(() => data.value.tiles.filter(tile => tile.tile_type === 'link').length)
+const availableCategories = computed(() => {
+  const seen = new Set<string>()
+  for (const tile of data.value.tiles) {
+    const cat = tile.category?.trim()
+    if (cat) seen.add(cat)
+  }
+  return Array.from(seen)
+})
 const filteredTiles = computed(() => {
   const kw = searchQuery.value.trim().toLowerCase()
   return data.value.tiles.filter(tile => {
     if (typeFilter.value !== 'all' && tile.tile_type !== typeFilter.value) return false
+    if (categoryFilter.value !== 'all' && (tile.category?.trim() || '') !== categoryFilter.value) return false
     if (!kw) return true
     return [tile.title, tile.subtitle, tile.category, tile.payload]
       .some(field => typeof field === 'string' && field.toLowerCase().includes(kw))
   })
 })
-const hasActiveFilter = computed(() => typeFilter.value !== 'all' || searchQuery.value.trim() !== '')
+const hasActiveFilter = computed(() => (
+  typeFilter.value !== 'all' || categoryFilter.value !== 'all' || searchQuery.value.trim() !== ''
+))
 function resetFilters() {
   typeFilter.value = 'all'
+  categoryFilter.value = 'all'
   searchQuery.value = ''
+}
+function tileTypeLabel(type: TileType): string {
+  if (type === 'skill') return '技能'
+  if (type === 'link') return '直达链接'
+  return '提示词'
 }
 const loading = ref(false)
 const busy = ref(false)
@@ -128,7 +147,7 @@ function move(tile: WorkbenchTile, step: -1 | 1) {
 }
 
 async function activate(tile: WorkbenchTile) {
-  if (tile.tile_type === 'prompt') {
+  if (tile.tile_type === 'prompt' || tile.tile_type === 'skill') {
     if (props.embed) window.parent.postMessage({ type: 'RGONE_INSERT_PROMPT', title: tile.title, prompt: tile.payload }, '*')
     if (await copyToClipboard(tile.payload)) toast.success('提示词已复制，可直接粘贴到 DSH 对话')
     return
@@ -174,42 +193,73 @@ async function activate(tile: WorkbenchTile) {
       </div>
     </header>
 
-    <div v-if="data.tiles.length" class="tiles__filters">
-      <div class="tiles__filter-pills" role="group" aria-label="磁贴类型筛选">
-        <button
-          type="button"
-          class="tiles__filter-pill md-state-layer"
-          :class="{ 'is-active': typeFilter === 'all' }"
-          @click="typeFilter = 'all'"
-        >
-          全部 ({{ data.tiles.length }})
-        </button>
-        <button
-          type="button"
-          class="tiles__filter-pill md-state-layer"
-          :class="{ 'is-active': typeFilter === 'prompt' }"
-          @click="typeFilter = 'prompt'"
-        >
-          提示词 ({{ promptCount }})
-        </button>
-        <button
-          type="button"
-          class="tiles__filter-pill md-state-layer"
-          :class="{ 'is-active': typeFilter === 'link' }"
-          @click="typeFilter = 'link'"
-        >
-          直达链接 ({{ linkCount }})
-        </button>
+    <div v-if="data.tiles.length" class="tiles__filters-wrap">
+      <div class="tiles__filters">
+        <div class="tiles__filter-pills" role="group" aria-label="磁贴类型筛选">
+          <button
+            type="button"
+            class="tiles__filter-pill md-state-layer"
+            :class="{ 'is-active': typeFilter === 'all' }"
+            @click="typeFilter = 'all'"
+          >
+            全部 ({{ data.tiles.length }})
+          </button>
+          <button
+            type="button"
+            class="tiles__filter-pill md-state-layer"
+            :class="{ 'is-active': typeFilter === 'prompt' }"
+            @click="typeFilter = 'prompt'"
+          >
+            提示词 ({{ promptCount }})
+          </button>
+          <button
+            type="button"
+            class="tiles__filter-pill md-state-layer"
+            :class="{ 'is-active': typeFilter === 'skill' }"
+            @click="typeFilter = 'skill'"
+          >
+            技能 ({{ skillCount }})
+          </button>
+          <button
+            type="button"
+            class="tiles__filter-pill md-state-layer"
+            :class="{ 'is-active': typeFilter === 'link' }"
+            @click="typeFilter = 'link'"
+          >
+            直达链接 ({{ linkCount }})
+          </button>
+        </div>
+        <div class="tiles__search">
+          <MdInput
+            v-model="searchQuery"
+            size="sm"
+            clearable
+            placeholder="搜索名称、标签或内容…"
+          >
+            <template #prefix><Search :size="14" /></template>
+          </MdInput>
+        </div>
       </div>
-      <div class="tiles__search">
-        <MdInput
-          v-model="searchQuery"
-          size="sm"
-          clearable
-          placeholder="搜索名称、分类或内容…"
+
+      <div v-if="availableCategories.length" class="tiles__filter-pills" role="group" aria-label="业务标签筛选">
+        <button
+          type="button"
+          class="tiles__filter-pill tiles__filter-pill--cat md-state-layer"
+          :class="{ 'is-active': categoryFilter === 'all' }"
+          @click="categoryFilter = 'all'"
         >
-          <template #prefix><Search :size="14" /></template>
-        </MdInput>
+          全部标签
+        </button>
+        <button
+          v-for="cat in availableCategories"
+          :key="cat"
+          type="button"
+          class="tiles__filter-pill tiles__filter-pill--cat md-state-layer"
+          :class="{ 'is-active': categoryFilter === cat }"
+          @click="categoryFilter = cat"
+        >
+          {{ cat }}
+        </button>
       </div>
     </div>
 
@@ -229,13 +279,14 @@ async function activate(tile: WorkbenchTile) {
         v-for="tile in filteredTiles"
         :key="tile.id"
         :variant="tile.owner_emp_no === null ? 'tonal' : 'elevated'"
-        :class="['tiles__card', tile.tile_type === 'link' ? 'tiles__card--link' : 'tiles__card--prompt']"
+        :class="['tiles__card', `tiles__card--${tile.tile_type}`]"
       >
         <div class="tiles__metadata">
           <span v-if="!admin && tile.owner_emp_no === null" class="tiles__badge">推荐</span>
           <span v-if="tile.category">{{ tile.category }}</span>
-          <span :class="['tiles__type-pill', tile.tile_type === 'link' ? 'tiles__type-pill--link' : 'tiles__type-pill--prompt']">
-            {{ tile.tile_type === 'prompt' ? '提示词' : '直达链接' }}
+          <span :class="['tiles__type-pill', `tiles__type-pill--${tile.tile_type}`]">
+            <Zap v-if="tile.tile_type === 'skill'" :size="11" aria-hidden="true" />
+            <span>{{ tileTypeLabel(tile.tile_type) }}</span>
           </span>
           <span v-if="!tile.is_enabled">已停用</span>
           <span v-if="admin">排序 {{ tile.sort_order }}</span>
@@ -244,7 +295,12 @@ async function activate(tile: WorkbenchTile) {
           :disabled="!tile.is_enabled" @click="activate(tile)">
           <component :is="tileIcons[tile.icon]" :size="22" aria-hidden="true" />
           <span class="tiles__launch-text"><strong>{{ tile.title }}</strong><small v-if="tile.subtitle">{{ tile.subtitle }}</small></span>
-          <span v-if="tile.tile_type === 'prompt'" class="tiles__action-hint">填入</span>
+          <span
+            v-if="tile.tile_type === 'prompt' || tile.tile_type === 'skill'"
+            :class="['tiles__action-hint', `tiles__action-hint--${tile.tile_type}`]"
+          >
+            填入
+          </span>
           <ExternalLink v-else :size="16" class="tiles__link-icon" aria-hidden="true" />
         </button>
         <div v-else class="tiles__launch">
@@ -325,6 +381,10 @@ async function activate(tile: WorkbenchTile) {
   gap: 8px;
 }
 .tiles__header, .tiles__hidden { justify-content: space-between; }
+.tiles__filters-wrap {
+  display: grid;
+  gap: 8px;
+}
 .tiles__filters {
   display: flex;
   flex-wrap: wrap;
@@ -391,6 +451,9 @@ async function activate(tile: WorkbenchTile) {
   padding: 2px 8px;
 }
 .tiles__type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   border-radius: var(--md-sys-shape-corner-full);
   padding: 2px 8px;
   font-size: 11px;
@@ -399,6 +462,10 @@ async function activate(tile: WorkbenchTile) {
 .tiles__type-pill--prompt {
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
+}
+.tiles__type-pill--skill {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
 }
 .tiles__type-pill--link {
   background: var(--md-sys-color-tertiary-container);
@@ -425,6 +492,10 @@ async function activate(tile: WorkbenchTile) {
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
+}
+.tiles__action-hint--skill {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
 }
 .tiles__link-icon {
   flex: none;

@@ -9,7 +9,7 @@ Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Subtitle = Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)]
 Category = Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)]
 Payload = Annotated[str, StringConstraints(min_length=1, max_length=10000)]
-TileType = Literal["prompt", "link"]
+TileType = Literal["prompt", "skill", "link"]
 TileIcon = Literal["Sparkles", "Code", "FileText", "Globe", "Database", "Shield", "Briefcase", "Zap"]
 SortOrder = Annotated[int, Field(ge=-2147483648, le=2147483647)]
 

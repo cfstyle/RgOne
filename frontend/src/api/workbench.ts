@@ -3,10 +3,12 @@ import { request } from '@/api'
 
 export const tileIcons = { Sparkles, Code, FileText, Globe, Database, Shield, Briefcase, Zap }
 
+export type TileType = 'prompt' | 'skill' | 'link'
+
 export interface TileDraft {
   title: string
   subtitle: string
-  tile_type: 'prompt' | 'link'
+  tile_type: TileType
   icon: keyof typeof tileIcons
   payload: string
   category: string | null
@@ -54,7 +56,7 @@ function isTile(value: unknown): value is WorkbenchTile {
     typeof tile.subtitle === 'string' && typeof tile.payload === 'string' &&
     (tile.category === null || typeof tile.category === 'string') &&
     (tile.owner_emp_no === null || typeof tile.owner_emp_no === 'string') &&
-    (tile.tile_type === 'prompt' || tile.tile_type === 'link') &&
+    (tile.tile_type === 'prompt' || tile.tile_type === 'skill' || tile.tile_type === 'link') &&
     typeof tile.icon === 'string' && Object.prototype.hasOwnProperty.call(tileIcons, tile.icon) &&
     Number.isInteger(tile.sort_order) && typeof tile.is_enabled === 'boolean'
 }

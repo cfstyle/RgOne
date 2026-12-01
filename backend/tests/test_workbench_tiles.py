@@ -49,14 +49,37 @@ def create(client, endpoint, headers, tile):
 
 def test_initial_presets(client, db_session, admin):
     initial = client.get(PRESETS, headers=admin).json()
+    assert len(initial) >= 9
     assert {tile["title"] for tile in initial} >= {
-        "SQL 调优专家", "制度条款提炼", "周报汇报润色", "能力中心 (MCP)",
+        "PPT 汇报大师",
+        "SQL 慢查询调优专家",
+        "深度代码审查",
+        "技术方案与需求拆解",
+        "会议纪要与行动项",
+        "制度条款与职责拆解",
+        "Excel 公式与清洗顾问",
+        "生产报错根因排查",
+        "能力中心 (MCP)",
     }
     assert all(tile["owner_emp_no"] is None for tile in initial)
+    assert any(tile["tile_type"] == "skill" and tile["title"] == "PPT 汇报大师" for tile in initial)
     assert any(tile["tile_type"] == "link" and tile["payload"] == "/capabilities" for tile in initial)
     seed_workbench_tiles(db_session)
     db_session.commit()
     assert client.get(PRESETS, headers=admin).json() == initial
+
+
+def test_skill_tile_crud_and_validation(client, employee, admin):
+    skill_payload = {"title": "需求拆解技能", "subtitle": "测试技能", "tile_type": "skill", "icon": "Briefcase", "category": "开发", "payload": "请拆解需求"}
+    created = create(client, TILES, employee, skill_payload)
+    assert created["tile_type"] == "skill"
+    tile_id = created["id"]
+    path = f"{TILES}/{tile_id}"
+    assert client.patch(path, headers=employee, json={"tile_type": "prompt"}).json()["tile_type"] == "prompt"
+    assert client.patch(path, headers=employee, json={"tile_type": "skill", "payload": "x" * 10000}).status_code == 200
+    assert client.patch(path, headers=employee, json={"tile_type": "skill", "payload": "x" * 10001}).status_code == 422
+    assert client.post(PRESETS, headers=admin, json={**skill_payload, "payload": "   "}).status_code == 422
+    assert client.delete(path, headers=employee).status_code == 204
 
 
 def test_admin_preset_lifecycle(client, admin, employee):
