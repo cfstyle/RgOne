@@ -4,6 +4,7 @@ import { Eye, RefreshCw, Search } from 'lucide-vue-next'
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
+import MdInput from '@/components/m3/MdInput.vue'
 import MdPagination from '@/components/m3/MdPagination.vue'
 import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
 import { useToast } from '@/composables/useToast'
@@ -122,16 +123,17 @@ onBeforeUnmount(() => {
           @change="handleSearch"
         />
 
-        <div class="search-box">
-          <Search :size="15" class="search-icon" />
-          <input
-            v-model="filters.tool_name"
-            type="text"
-            placeholder="按工具名称过滤..."
-            class="search-input"
-            @keyup.enter="handleSearch"
-          />
-        </div>
+        <MdInput
+          v-model="filters.tool_name"
+          type="search"
+          size="sm"
+          autocomplete="off"
+          name="mcp-audit-tool-search"
+          placeholder="按工具名称过滤..."
+          class="search-input" @keydown.enter="handleSearch"
+        >
+          <template #prefix><Search :size="15" /></template>
+        </MdInput>
 
         <MdSelect
           v-model="filters.status"
@@ -294,29 +296,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.search-icon {
-  position: absolute;
-  left: 12px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.search-input {
-  width: 220px;
-  height: 36px;
-  padding: 0 12px 0 34px;
-  border-radius: var(--md-sys-shape-corner-full);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background-color: var(--md-sys-color-surface-container-low);
-  color: var(--md-sys-color-on-surface);
-  font-size: 13px;
-  outline: none;
-}
+.search-input { width: 220px; max-width: 100%; }
 
 .table-wrap {
   overflow-x: auto;

@@ -1,0 +1,3 @@
+- insert:
+    - id: rgone-workbench
+      name: '@rgone/workbench'

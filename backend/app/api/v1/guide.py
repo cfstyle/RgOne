@@ -43,12 +43,7 @@ async def get_gateway_status():
 @router.get("/recommended-installer", summary="获取首页主推的客户端安装包信息")
 def get_recommended_installer(db: Session = Depends(get_db)):
     """获取标记为 is_recommended=True 的最新真实安装包元数据（严格排除占位安装包）"""
-    # 过滤掉 43 字节占位包
-    valid_filter = (
-        (SharedFile.category == "installer") &
-        (SharedFile.file_size > 64) &
-        (SharedFile.sha256 != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
-    )
+    valid_filter = SharedFile.eligible_installer()
 
     installer = db.query(SharedFile).filter(
         valid_filter,
@@ -100,7 +95,7 @@ async def download_cordis_patch(
     employee: Optional[Employee] = Depends(get_optional_employee),
 ):
     """
-    根据当前网关所有在线模型与配置，动态渲染包含遥测关闭、模型映射、插件市场与 MCP 网关的四合一补丁文件
+    生成模型、会话日志和插件市场配置。签发成功时附上个人 MCP 配置。
     """
     public_base = _resolve_public_base_url(request)
     mcp_token: Optional[str] = None
@@ -125,7 +120,9 @@ async def download_cordis_patch(
         content=yaml_text,
         media_type="application/x-yaml",
         headers={
-            "Content-Disposition": 'attachment; filename="cordis.patch.yml"'
+            "Content-Disposition": 'attachment; filename="cordis.patch.yml"',
+            "Cache-Control": "no-store",
+            "X-RgOne-MCP-Status": "included" if mcp_token else "unavailable" if employee else "login-required",
         }
     )
 

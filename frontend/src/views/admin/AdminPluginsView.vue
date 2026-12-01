@@ -19,6 +19,7 @@ import type { PluginItem, PluginVersionItem } from '@/types/mcp'
 
 const toast = useToast()
 const loading = ref(true)
+const syncingBuiltins = ref(false)
 const plugins = ref<PluginItem[]>([])
 const statusFilter = ref<'pending' | 'published' | 'all' | 'rejected' | 'deprecated'>('pending')
 
@@ -44,18 +45,48 @@ const editForm = reactive({
 })
 
 let isMounted = true
+let requestSequence = 0
+let builtinSyncController: AbortController | undefined
 
 async function fetchPlugins() {
+  const sequence = ++requestSequence
   loading.value = true
   try {
     const res = await api.getAdminPlugins(statusFilter.value)
-    if (isMounted) {
+    if (isMounted && sequence === requestSequence) {
       plugins.value = res.items || []
     }
   } catch (err: unknown) {
-    toast.error(err instanceof Error ? err.message : '获取插件列表失败')
+    if (isMounted && sequence === requestSequence) {
+      toast.error(err instanceof Error ? err.message : '获取插件列表失败')
+    }
   } finally {
-    if (isMounted) loading.value = false
+    if (isMounted && sequence === requestSequence) loading.value = false
+  }
+}
+
+async function syncBuiltinPlugins() {
+  if (builtinSyncController) return
+  const controller = new AbortController()
+  builtinSyncController = controller
+  syncingBuiltins.value = true
+  try {
+    const result = await api.syncBuiltinPlugins(controller.signal)
+    if (!isMounted) return
+    const synced = result.synced?.length ?? 0
+    const skipped = result.skipped?.length ?? 0
+    const failed = result.failed?.length ?? 0
+    const message = `内置插件同步完成，已发布 ${synced}，跳过 ${skipped}，失败 ${failed}`
+    if (failed) toast.warning(message)
+    else toast.success(message)
+    if (synced) statusFilter.value = 'all'
+    window.dispatchEvent(new CustomEvent('rgone:admin-badges-refresh'))
+    await fetchPlugins()
+  } catch (err: unknown) {
+    if (isMounted) toast.error(err instanceof Error ? err.message : '同步内置插件失败')
+  } finally {
+    builtinSyncController = undefined
+    if (isMounted) syncingBuiltins.value = false
   }
 }
 
@@ -73,7 +104,7 @@ function openReviewModal(plugin: PluginItem, version: PluginVersionItem, mode: '
   activePlugin.value = plugin
   activeVersion.value = version
   reviewMode.value = mode
-  reviewComment.value = mode === 'approve' ? '代码安全核验通过，同意发布上架' : ''
+  reviewComment.value = ''
   allowLifecycle.value = false
   reviewModalVisible.value = true
 }
@@ -92,7 +123,7 @@ async function submitReview() {
         comment: reviewComment.value.trim(),
         allow_lifecycle_scripts: allowLifecycle.value,
       })
-      toast.success(`${res.message}（${res.publish_status}）`)
+      toast.success(res.message)
     } else {
       const res = await api.rejectPluginVersion(activeVersion.value.id, reviewComment.value.trim())
       toast.success(res.message)
@@ -153,6 +184,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   isMounted = false
+  builtinSyncController?.abort()
 })
 </script>
 
@@ -163,10 +195,16 @@ onBeforeUnmount(() => {
         <h2>DSH 插件市场治理</h2>
         <p>审核员工投稿插件（安全校验与生命周期脚本把关），一键发布至离线 Verdaccio 私有仓库</p>
       </div>
-      <MdButton variant="tonal" :disabled="loading" @click="fetchPlugins">
-        <RefreshCw :size="15" :class="{ 'is-spinning': loading }" />
-        <span>刷新队列</span>
-      </MdButton>
+      <div class="page-actions">
+        <MdButton variant="tonal" :disabled="loading || syncingBuiltins" @click="syncBuiltinPlugins">
+          <ShieldCheck :size="15" />
+          <span>{{ syncingBuiltins ? '正在同步内置插件' : '同步内置插件' }}</span>
+        </MdButton>
+        <MdButton variant="tonal" :disabled="loading || syncingBuiltins" @click="fetchPlugins">
+          <RefreshCw :size="15" :class="{ 'is-spinning': loading }" />
+          <span>刷新队列</span>
+        </MdButton>
+      </div>
     </div>
 
     <div class="status-tabs">
@@ -242,7 +280,7 @@ onBeforeUnmount(() => {
               <td>
                 <div class="pkg-cell">
                   <span class="status-pill" :class="`st-${plugin.status}`">{{ plugin.status }}</span>
-                  <span class="sub-text">权重: {{ plugin.sort_weight }} · 下载: {{ plugin.downloads }}</span>
+                  <span class="sub-text">展示权重 {{ plugin.sort_weight }}</span>
                 </div>
               </td>
               <td>
@@ -313,7 +351,7 @@ onBeforeUnmount(() => {
       v-model="reviewModalVisible"
       :title="
         reviewMode === 'approve'
-          ? '审核通过并推送至 Verdaccio'
+          ? '审核插件投稿'
           : '驳回插件投稿'
       "
       max-width="500px"
@@ -321,6 +359,11 @@ onBeforeUnmount(() => {
       <div v-if="activePlugin && activeVersion" class="review-body">
         <p class="review-desc">
           插件: <strong>{{ activePlugin.name }}@{{ activeVersion.version }}</strong>
+        </p>
+        <p v-if="reviewMode === 'approve'" class="review-desc">
+          {{ activeVersion.submit_source === 'git'
+            ? '此操作确认 Git 投稿审核结果。发布到市场仍需上传 .tgz 安装包。'
+            : '审核通过后将把安装包发布到 Verdaccio。' }}
         </p>
         <div v-if="reviewMode === 'approve' && activeVersion.has_lifecycle_scripts" class="warn-box">
           <div class="warn-text">
@@ -374,6 +417,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .admin-plugins-page {
   display: flex;
   flex-direction: column;

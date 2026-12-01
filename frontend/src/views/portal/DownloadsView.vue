@@ -85,7 +85,7 @@ onMounted(() => {
       <div class="header-left">
         <h2 class="page-title">资料与安装包下载中心</h2>
         <p class="page-desc">
-          汇聚官方定制 DeepSeek Harness 客户端安装包、内网离线补丁、最佳实践操作手册与配套辅助工具
+          查看管理员已上传的客户端安装包、手册和配套工具。个人 DSH 配置请在<RouterLink :to="{ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' }">快速上手</RouterLink>生成。
         </p>
       </div>
 

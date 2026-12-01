@@ -103,7 +103,7 @@ const sortBy = ref<'popular' | 'recent_active' | 'newest'>('popular')
 // 一键接入弹窗
 const accessModalVisible = ref(false)
 const selectedCap = ref<PortalCapabilityCard | null>(null)
-const activeAccessTab = ref<'form' | 'json' | 'prompt'>('form')
+const activeAccessTab = ref<'dsh' | 'form' | 'json' | 'prompt'>('dsh')
 const pendingAccessCap = ref<PortalCapabilityCard | null | undefined>(undefined)
 
 // 能力详情抽屉
@@ -175,14 +175,6 @@ const currentGatewayUrl = computed(() => {
   return `${window.location.origin}/mcp`
 })
 
-const currentGatewayUrlWithToken = computed(() => {
-  const base = currentGatewayUrl.value
-  if (userClientConfig.value?.token) {
-    return `${base}?token=${userClientConfig.value.token}`
-  }
-  return base
-})
-
 const trendList = computed<PortalTrendItem[]>(() => overview.value?.daily_trends || [])
 
 const recent7DaysCallsTotal = computed(() =>
@@ -214,10 +206,9 @@ const filteredCapabilities = computed(() => {
 
 const generatedMcpJson = computed(() => {
   const token = userClientConfig.value?.token || ''
-  const serverKey = selectedCap.value ? selectedCap.value.id : 'ai-capability-hub'
   const config = {
     mcpServers: {
-      [serverKey]: {
+      'rgone-hub': {
         transport: 'streamable-http',
         url: currentGatewayUrl.value,
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
@@ -232,18 +223,13 @@ const generatedNaturalLanguagePrompt = computed(() => {
   const desc = selectedCap.value?.description
     ? `主要功能：${selectedCap.value.description}`
     : '提供企业统一业务能力'
-  const token = userClientConfig.value?.token
-  const authLine = token ? `- 鉴权请求头: Authorization: Bearer ${token}\n` : ''
-  const identityDesc =
-    isLoggedIn.value && currentUserId.value
-      ? `（已绑定工号 ${currentUserId.value} 专属凭证，默认享有 L0 基础公开工具）`
-      : '（公共访客模式接入，享有 L0 基础公开工具；可在能力中心登录小秘书工号以开通敏感业务权限）'
   return `请帮我添加并配置以下 MCP 服务：
-- 服务名称: ${name}
+- 服务名称: rgone-hub（${name}）
 - 传输协议: Streamable HTTP
 - 端点地址: ${currentGatewayUrl.value}
-${authLine}- 说明: ${desc} ${identityDesc}
-配置完成后请重新加载 MCP 工具列表。`
+- 鉴权: 请保留 Authorization 请求头，由我在客户端填写 Bearer Token。
+- 说明: ${desc}
+如果客户端是 DeepSeek Harness，请使用 RgOne 下载的 cordis.patch.yml。配置完成后重新加载 MCP 工具列表。`
 })
 
 const selectedToolsSummary = computed(() => {
@@ -296,13 +282,13 @@ function handleAccessClick(cap?: PortalCapabilityCard) {
 
 function openGlobalAccessModal() {
   selectedCap.value = null
-  activeAccessTab.value = 'form'
+  activeAccessTab.value = 'dsh'
   accessModalVisible.value = true
 }
 
 function openAccessModal(cap: PortalCapabilityCard) {
   selectedCap.value = cap
-  activeAccessTab.value = 'form'
+  activeAccessTab.value = 'dsh'
   accessModalVisible.value = true
 }
 
@@ -831,7 +817,7 @@ async function copyText(text: string, label = '内容') {
 
 function handlePrimaryCopy() {
   if (activeAccessTab.value === 'form') {
-    void copyText(currentGatewayUrlWithToken.value, '统一 MCP 服务地址')
+    void copyText(currentGatewayUrl.value, '统一 MCP 服务地址')
   } else if (activeAccessTab.value === 'json') {
     void copyText(generatedMcpJson.value, '标准 JSON 配置')
   } else {
@@ -914,12 +900,12 @@ onBeforeUnmount(() => {
         </MdButton>
         <template v-if="isLoggedIn">
           <MdButton variant="tonal" @click="handleMenuMyMcps">
-            <Layers :size="15" />
+            <template #icon><Layers /></template>
             <span>我的 MCP</span>
             <span v-if="myMcpsList.length > 0" class="count-pill">{{ myMcpsList.length }}</span>
           </MdButton>
           <MdButton variant="tonal" @click="handleMenuMyRequests">
-            <ListChecks :size="15" />
+            <template #icon><ListChecks /></template>
             <span>申请记录</span>
             <span v-if="pendingRequestsCount > 0" class="count-pill">{{
               pendingRequestsCount
@@ -1158,16 +1144,14 @@ onBeforeUnmount(() => {
           </p>
 
           <div class="cap-card__metrics">
-            <div class="metrics-left">
-              <div class="metric-item">
-                <Wrench :size="14" />
-                <span>包含 <strong>{{ cap.tools_count }}</strong> 个工具</span>
-              </div>
-              <div class="metric-item">
-                <Activity :size="14" />
-                <span v-if="cap.call_count > 0">累计调用 <strong>{{ cap.call_count }}</strong> 次</span>
-                <span v-else>新上线</span>
-              </div>
+            <div class="metric-item">
+              <Wrench :size="14" />
+              <span>包含 <strong>{{ cap.tools_count }}</strong> 个工具</span>
+            </div>
+            <div class="metric-item">
+              <Activity :size="14" />
+              <span v-if="cap.call_count > 0">累计调用 <strong>{{ cap.call_count }}</strong> 次</span>
+              <span v-else>新上线</span>
             </div>
           </div>
 
@@ -1197,31 +1181,39 @@ onBeforeUnmount(() => {
           <div class="banner-content">
             <p class="banner-title">平台聚合统一端点提示</p>
             <p class="banner-text">
-              只需在您的本地或网页端 AI 客户端（Cherry Studio、Claude Desktop、Cursor 等）中添加一次平台接入地址，即可消费全部已获批能力。
+              在客户端添加一次 <code>rgone-hub</code>，即可发现当前账号已启用且有权限的工具。个人开关、工具审批和业务凭据在本页管理。
             </p>
           </div>
         </div>
 
-        <div v-if="isLoggedIn && currentUserId" class="user-binding-banner is-logged-in">
+        <div v-if="isLoggedIn && currentUserId && userClientConfig?.token" class="user-binding-banner is-logged-in">
           <CheckCircle :size="16" />
           <span>
-            已绑定当前登录工号: <strong>{{ currentUserName }} ({{ currentUserId }})</strong> · 专属 Token 已写入配置
+            已取得 <strong>{{ currentUserName }} ({{ currentUserId }})</strong> 的个人 MCP Token。
           </span>
         </div>
-        <div v-else class="user-binding-banner is-guest">
+        <div v-else-if="!isLoggedIn" class="user-binding-banner is-guest">
           <AlertCircle :size="16" />
-          <span>当前为未登录状态，仅享有公开 L0 工具；请登录小秘书工号获取完整授权。</span>
+          <span>请用工号登录领取个人 MCP Token。工具权限在能力详情中查看。</span>
           <MdButton variant="text" @click="openEmployeeLogin">立即登录</MdButton>
         </div>
 
         <div class="access-tabs">
           <button
             type="button"
+            :class="['access-tab-btn', { 'is-active': activeAccessTab === 'dsh' }]"
+            @click="activeAccessTab = 'dsh'"
+          >
+            <Code :size="15" />
+            <span>DeepSeek Harness</span>
+          </button>
+          <button
+            type="button"
             :class="['access-tab-btn', { 'is-active': activeAccessTab === 'form' }]"
             @click="activeAccessTab = 'form'"
           >
             <FileSpreadsheet :size="15" />
-            <span>表单参数 (网页端)</span>
+            <span>连接参数</span>
           </button>
           <button
             type="button"
@@ -1229,7 +1221,7 @@ onBeforeUnmount(() => {
             @click="activeAccessTab = 'json'"
           >
             <Code :size="15" />
-            <span>标准 JSON (桌面端)</span>
+            <span>兼容客户端 JSON</span>
           </button>
           <button
             type="button"
@@ -1241,17 +1233,23 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-if="activeAccessTab === 'form'" class="tab-pane">
+        <div v-if="activeAccessTab === 'dsh'" class="tab-pane">
+          <p>下载个人 <code>cordis.patch.yml</code> 并合并到当前 DSH 配置，保持一个 <code>rgone-hub</code> 实例。重启 DSH 后确认工具列表出现 <code>mcp__rgone-hub__</code> 前缀的工具。</p>
+          <p>权限变更后重新加载工具列表。数据库查询还需要管理员配置服务端数据源，可以先在「在线调试」调用 <code>list_datasources</code>。</p>
+          <RouterLink :to="{ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' }">
+            前往下载个人补丁
+          </RouterLink>
+        </div>
+
+        <div v-else-if="activeAccessTab === 'form'" class="tab-pane">
           <div class="field-copy-group">
             <div class="field-row">
               <span class="field-title">服务名称 (Server Name)</span>
               <div class="field-box">
-                <span class="field-val mono">{{
-                  selectedCap ? selectedCap.name : 'AI Capability Hub'
-                }}</span>
+                <span class="field-val mono">rgone-hub</span>
                 <MdButton
                   variant="text"
-                  @click="copyText(selectedCap ? selectedCap.name : 'AI Capability Hub', '服务名称')"
+                  @click="copyText('rgone-hub', '服务名称')"
                 >
                   <Copy :size="14" />
                   <span>复制</span>
@@ -1284,7 +1282,7 @@ onBeforeUnmount(() => {
             <div v-if="userClientConfig?.token" class="field-row">
               <span class="field-title">个人长效 Token (Authorization Bearer)</span>
               <div class="field-box">
-                <span class="field-val mono break-all">{{ userClientConfig.token }}</span>
+                <span class="field-val">用于客户端的 Authorization 请求头</span>
                 <MdButton
                   variant="tonal"
                   class="copy-action-btn"
@@ -1300,7 +1298,7 @@ onBeforeUnmount(() => {
 
         <div v-else-if="activeAccessTab === 'json'" class="tab-pane">
           <div class="code-block-header">
-            <span>mcpServers 配置片段</span>
+            <span>适用于支持 <code>mcpServers</code> 格式的客户端</span>
             <MdButton variant="tonal" @click="copyText(generatedMcpJson, 'JSON 配置')">
               <Copy :size="14" />
               <span>复制 JSON</span>
@@ -1311,7 +1309,7 @@ onBeforeUnmount(() => {
 
         <div v-else class="tab-pane">
           <div class="code-block-header">
-            <span>发送给具备 MCP 配置能力的 AI 助手</span>
+            <span>配置指令，Token 在客户端手动填写</span>
             <MdButton
               variant="tonal"
               @click="copyText(generatedNaturalLanguagePrompt, '自然语言指令')"
@@ -1342,7 +1340,7 @@ onBeforeUnmount(() => {
       <template #actions>
         <div class="modal-footer-actions">
           <MdButton variant="text" @click="accessModalVisible = false">关闭</MdButton>
-          <MdButton variant="filled" @click="handlePrimaryCopy">
+          <MdButton v-if="activeAccessTab !== 'dsh'" variant="filled" @click="handlePrimaryCopy">
             <Copy :size="15" />
             <span>一键复制当前配置</span>
           </MdButton>
@@ -1564,7 +1562,7 @@ onBeforeUnmount(() => {
     <AdaptiveModal
       v-model="applyModalVisible"
       title="申请开通敏感业务工具"
-      description="所选工具经管理员审批通过后，将自动生效于您的 MCP 长效 Token。"
+      description="审批通过后，Hub 会按当前权限提供工具。请在客户端重新加载工具列表。"
       max-width="580px"
     >
       <div v-if="currentDetail" class="apply-modal-body">
@@ -1872,15 +1870,15 @@ onBeforeUnmount(() => {
             <div class="step-num">1</div>
             <div class="step-body">
               <span class="step-title">登录小秘书账号</span>
-              <span class="step-text">点击右上角小秘书登录，系统自动签发与工号绑定的长效 MCP Token。</span>
+              <span class="step-text">用工号及小秘书验证码登录，在「一键接入」获取个人 MCP 配置。</span>
             </div>
           </div>
           <div class="step-card">
             <div class="step-num">2</div>
             <div class="step-body">
-              <span class="step-title">复制标准配置到 AI 客户端</span>
+              <span class="step-title">配置客户端里的统一服务</span>
               <span class="step-text">
-                点击任意卡片或顶部「一键接入」，将生成的 Streamable HTTP 地址与 Bearer Token 粘贴至 Cursor / Cherry Studio / Claude Desktop。
+                DSH 使用个人 <code>cordis.patch.yml</code>。其他支持 Streamable HTTP 的客户端可使用连接参数和 Authorization 请求头。
               </span>
             </div>
           </div>
@@ -1889,7 +1887,7 @@ onBeforeUnmount(() => {
             <div class="step-body">
               <span class="step-title">分级权限与个人凭据托管</span>
               <span class="step-text">
-                L0 公开工具开箱即用；L1-L3 高敏工具可在能力详情中勾选提交审批，需个人业务账号的工具可一站式绑定并随时修改或解绑。
+                在能力详情查看工具权限和是否需要个人业务凭据。按页面状态提交申请或绑定凭据，变更后重新加载客户端工具列表。
               </span>
             </div>
           </div>
@@ -1977,14 +1975,17 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   min-width: 18px;
   height: 18px;
+  margin-inline-start: 8px;
   padding: 0 5px;
   border-radius: var(--md-sys-shape-corner-full);
   background-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
   font-size: 11px;
   font-weight: 700;
+  line-height: 1;
 }
 
 .engine-down-card {
@@ -2301,10 +2302,11 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.cap-card {
+.cap-card :deep(.m3-card__content) {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .cap-card__header {
@@ -2414,25 +2416,18 @@ onBeforeUnmount(() => {
 .cap-card__metrics {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 6px 16px;
   flex-wrap: wrap;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
-.metrics-left {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
 .metric-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .cap-card__footer {

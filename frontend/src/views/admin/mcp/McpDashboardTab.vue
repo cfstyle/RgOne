@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
             <Plus :size="18" />
             <div>
               <strong>注册远程服务</strong>
-              <span>录入 Streamable HTTP / SSE</span>
+              <span>录入 MCP Streamable HTTP 端点</span>
             </div>
           </button>
           <button

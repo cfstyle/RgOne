@@ -216,7 +216,7 @@ async function handleCopyKey() {
         </div>
 
         <p class="key-hint">
-          可在首页第 3 步一键填入 DeepSeek Harness 客户端，或进入「我的工作台」查看用量趋势。
+          可在首页第 3 步复制模型配置并在 DeepSeek Harness 中填写，或进入「我的工作台」查看用量趋势。
         </p>
 
         <div class="step-actions center">

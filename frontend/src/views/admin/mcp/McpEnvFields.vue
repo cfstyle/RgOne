@@ -57,6 +57,8 @@ function optionsFor(field: EnvFieldSchema) {
           <span class="env-visually-hidden">{{ field.label }}</span>
           <MdInput
             :type="isSecret(field) ? 'password' : field.type === 'number' ? 'number' : 'text'"
+            :autocomplete="isSecret(field) ? 'new-password' : 'off'"
+            :name="`mcp-env-${field.key}`"
             :model-value="displayedValue(field)"
             :placeholder="field.placeholder || (isSecret(field) ? '输入新值' : field.type === 'json' ? '输入有效的 JSON' : '')"
             :disabled="busy || deleted?.has(field.key)"

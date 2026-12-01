@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   Download,
   KeyRound,
@@ -23,6 +24,7 @@ import { useAuthStore } from '@/stores/auth'
 import LoginModal from '@/components/LoginModal.vue'
 import { copyToClipboard } from '@/utils/clipboard'
 import { useEmployeeToken } from '@/composables/useEmployeeToken'
+import { useToast } from '@/composables/useToast'
 
 export interface ModelItem {
   id: string
@@ -44,9 +46,14 @@ export interface InstallerData {
 }
 
 const authStore = useAuthStore()
+const route = useRoute()
+const toast = useToast()
 
 const showLoginModal = ref(false)
 const activeConfigTab = ref<'gui' | 'patch'>('gui')
+watch(() => route.query.setup, setup => {
+  if (setup === 'patch') activeConfigTab.value = 'patch'
+}, { immediate: true })
 const showPlainKey = ref(false)
 const {
   detail: myTokenDetail,
@@ -70,7 +77,7 @@ async function handleDownloadPatch() {
   if (downloadingPatch.value) return
   downloadingPatch.value = true
   try {
-    const blob = await api.downloadCordisPatch()
+    const { blob, hasMcp } = await api.downloadCordisPatch()
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -79,8 +86,11 @@ async function handleDownloadPatch() {
     link.click()
     document.body.removeChild(link)
     URL.revokeObjectURL(url)
+    if (authStore.isEmployeeLoggedIn && !hasMcp) {
+      toast.warning('已下载基础补丁。本次未取得 MCP Token，请稍后重试，保留现有 MCP 配置。')
+    }
   } catch (err: unknown) {
-    console.error('下载 cordis.patch.yml 失败:', err)
+    toast.error(err instanceof Error ? err.message : '下载补丁失败，请重试')
   } finally {
     downloadingPatch.value = false
   }
@@ -170,10 +180,10 @@ onMounted(() => {
           <div class="step-card-content">
             <div class="step-card-header">
               <h3 class="step-heading">下载并安装客户端</h3>
-              <span class="step-sub">官方内网特调 Windows 安装包</span>
+              <span class="step-sub">DeepSeek Harness 客户端</span>
             </div>
             <p class="step-text">
-              行内定制版 DeepSeek Harness 客户端已针对内网网络与高分屏进行显示优化。
+              安装前请核对下方版本和安装包适用的系统。
             </p>
 
             <div v-if="installer" class="installer-strip">
@@ -184,7 +194,7 @@ onMounted(() => {
                 <div class="inst-title">{{ installer.title }}</div>
                 <div class="inst-details">
                   版本: {{ installer.version }} · 大小:
-                  {{ (installer.file_size > 0 ? (installer.file_size / (1024 * 1024)).toFixed(1) : '128.4') }} MB
+                  {{ (installer.file_size / (1024 * 1024)).toFixed(1) }} MB
                 </div>
               </div>
               <a :href="installer.download_url" class="inst-dl-btn md-state-layer">
@@ -329,7 +339,7 @@ onMounted(() => {
                 @click="activeConfigTab = 'patch'"
               >
                 <FileCode :size="15" />
-                <span>模式二：配置文件补丁（一键覆盖更省心）</span>
+                <span>模式二：配置文件补丁</span>
               </button>
             </div>
 
@@ -337,7 +347,7 @@ onMounted(() => {
             <div v-if="activeConfigTab === 'gui'" class="tab-pane">
               <p class="tab-instruction">
                 打开 DeepSeek Harness 客户端，点击左下角
-                <code>设置 (Settings) → 模型 (Models) → 自定义模型 API</code>，逐项点击下方复制并填入：
+                <code>更多 → 设置 → 模型 → 添加模型提供商 → 自定义模型 API</code>。登录获取当前部署的参数后，逐项复制并填入。
               </p>
 
               <div class="gui-fields-list">
@@ -348,12 +358,13 @@ onMounted(() => {
                     <span class="f-tip">保持默认标识</span>
                   </div>
                   <div class="f-value-box">
-                    <code class="field-code">{{ myTokenDetail ? myTokenDetail.provider_id : 'new-api-1' }}</code>
+                    <code class="field-code">{{ myTokenDetail?.provider_id || '登录后查看' }}</code>
                     <button
                       type="button"
                       class="f-copy-btn md-state-layer"
                       :class="{ copied: copiedField === 'f_pid' }"
-                      @click="copyText(myTokenDetail ? myTokenDetail.provider_id : 'new-api-1', 'f_pid')"
+                      :disabled="!myTokenDetail?.provider_id"
+                      @click="copyText(myTokenDetail?.provider_id || '', 'f_pid')"
                     >
                       <Check v-if="copiedField === 'f_pid'" :size="13" />
                       <Copy v-else :size="13" />
@@ -369,12 +380,13 @@ onMounted(() => {
                     <span class="f-tip">客户端模型选择下拉框中的分组名</span>
                   </div>
                   <div class="f-value-box">
-                    <code class="field-code">{{ myTokenDetail ? myTokenDetail.provider_name : '行内大模型平台' }}</code>
+                    <code class="field-code">{{ myTokenDetail?.provider_name || '登录后查看' }}</code>
                     <button
                       type="button"
                       class="f-copy-btn md-state-layer"
                       :class="{ copied: copiedField === 'f_pname' }"
-                      @click="copyText(myTokenDetail ? myTokenDetail.provider_name : '行内大模型平台', 'f_pname')"
+                      :disabled="!myTokenDetail?.provider_name"
+                      @click="copyText(myTokenDetail?.provider_name || '', 'f_pname')"
                     >
                       <Check v-if="copiedField === 'f_pname'" :size="13" />
                       <Copy v-else :size="13" />
@@ -390,12 +402,13 @@ onMounted(() => {
                     <span class="f-tip">内网聚合网关统一端口与版本端点</span>
                   </div>
                   <div class="f-value-box">
-                    <code class="field-code">{{ myTokenDetail ? myTokenDetail.base_url : 'http://30.20.4.144:3001/v1' }}</code>
+                    <code class="field-code">{{ myTokenDetail?.base_url || '登录后查看' }}</code>
                     <button
                       type="button"
                       class="f-copy-btn md-state-layer"
                       :class="{ copied: copiedField === 'f_url' }"
-                      @click="copyText(myTokenDetail ? myTokenDetail.base_url : 'http://30.20.4.144:3001/v1', 'f_url')"
+                      :disabled="!myTokenDetail?.base_url"
+                      @click="copyText(myTokenDetail?.base_url || '', 'f_url')"
                     >
                       <Check v-if="copiedField === 'f_url'" :size="13" />
                       <Copy v-else :size="13" />
@@ -510,7 +523,7 @@ onMounted(() => {
             <!-- Tab 2: Patch 覆盖配置 -->
             <div v-else class="tab-pane">
               <p class="tab-instruction">
-                补丁已配置网关和模型目录，为支持图文的模型启用图片输入，并关闭 DeepSeek 会话日志上传。
+                基础补丁配置插件市场、关闭 DeepSeek 会话日志上传，并在能取得模型目录时配置模型。工号登录且签发成功时会附上个人 MCP Token。模型 API Key 仍需在客户端填写。
               </p>
 
               <div class="patch-steps-guide">
@@ -528,10 +541,10 @@ onMounted(() => {
                         <Download :size="15" />
                         <span>{{
                           downloadingPatch
-                            ? '正在生成四合一补丁...'
+                            ? '正在生成补丁…'
                             : authStore.isEmployeeLoggedIn
-                              ? '下载我的专属 cordis.patch.yml (模型 + 插件市场 + MCP Token)'
-                              : '下载最新 cordis.patch.yml (包含模型与插件市场配置)'
+                              ? '下载个人 cordis.patch.yml'
+                              : '下载基础 cordis.patch.yml'
                         }}</span>
                       </button>
                     </div>
@@ -541,8 +554,8 @@ onMounted(() => {
                 <div class="p-step-row">
                   <span class="p-num-badge">2</span>
                   <div class="p-desc-content">
-                    <strong>覆盖客户端配置文件：</strong>
-                    在「设置」右上角点「打开配置文件」。备份原有配置后，将下载的 <code>cordis.patch.yml</code> 覆盖至该目录。
+                    <strong>应用到当前配置：</strong>
+                    从 DSH「设置」打开当前配置目录并备份原有补丁。已有自定义项时按条目 <code>id</code> 合并，旧版 <code>rgone-hub</code> 的 <code>mcp-client</code> 条目用新条目替换，只保留一个。个人补丁请仅存放在自己的设备上。
                   </div>
                 </div>
 
@@ -551,6 +564,7 @@ onMounted(() => {
                   <div class="p-desc-content">
                     <strong>重启客户端填入 Key：</strong>
                     重启客户端，进入「设置 → 模型」，在行内提供商中填入第 2 步获取的专属 API Key 并保存。
+                    MCP 权限和工具状态可在<RouterLink :to="{ name: 'capabilities' }">能力中心</RouterLink>核对，插件需在客户端「插件 → 发现」安装。
                   </div>
                 </div>
               </div>

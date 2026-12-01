@@ -36,7 +36,7 @@ def list_shared_files(
     db: Session = Depends(get_db)
 ):
     """公开下载中心列表，支持按分类检索"""
-    query = db.query(SharedFile)
+    query = db.query(SharedFile).filter((SharedFile.category != "installer") | SharedFile.eligible_installer())
     if category:
         query = query.filter(SharedFile.category == category)
 
@@ -66,7 +66,10 @@ def list_shared_files(
 @router.get("/files/download/{file_id}", summary="流式下载指定资料或安装包")
 def download_shared_file(file_id: int, db: Session = Depends(get_db)):
     """支持百兆级大文件流式断点续传下载，递增下载次数计数"""
-    file_record = db.query(SharedFile).filter(SharedFile.id == file_id).first()
+    file_record = db.query(SharedFile).filter(
+        SharedFile.id == file_id,
+        (SharedFile.category != "installer") | SharedFile.eligible_installer(),
+    ).first()
     if not file_record:
         raise HTTPException(status_code=404, detail="资料文件不存在")
 

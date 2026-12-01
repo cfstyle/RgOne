@@ -1,0 +1,24 @@
+{
+  "name": "@rgone/workbench",
+  "version": "1.0.4",
+  "description": "Open the RgOne personal workbench and business tiles in DeepSeek Harness",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.cjs",
+    "./client": "./dist/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  },
+  "files": ["dist/", "src/index.cjs", "cordis.patch.yml", "README.md"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test"
+  }
+}

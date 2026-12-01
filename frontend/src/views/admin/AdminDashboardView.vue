@@ -343,7 +343,7 @@ onMounted(() => {
               <span class="row-main-title">系统网络与聚合网关参数配置</span>
               <span class="status-pill neutral">网关配置</span>
             </div>
-            <p class="row-sub-text">配置 new-api Base URL (http://30.20.4.144:3001)、系统访问令牌与默认 Agent 模型</p>
+            <p class="row-sub-text">配置当前部署的 new-api 地址、系统访问令牌与 DSH 默认模型</p>
           </div>
           <div class="ops-row-arrow">
             <ChevronRight :size="18" />

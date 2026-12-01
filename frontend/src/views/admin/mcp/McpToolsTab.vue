@@ -4,6 +4,7 @@ import { Edit3, PlayCircle, RefreshCw, Search } from 'lucide-vue-next'
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
+import MdInput from '@/components/m3/MdInput.vue'
 import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
 import MdSwitch from '@/components/m3/MdSwitch.vue'
 
@@ -135,15 +136,17 @@ onBeforeUnmount(() => {
   <div class="mcp-tools-tab">
     <div class="tab-toolbar">
       <div class="filter-row">
-        <div class="search-box">
-          <Search :size="15" class="search-icon" />
-          <input
-            v-model="searchKeyword"
-            type="text"
-            placeholder="搜索工具名称 / 命名空间..."
-            class="search-input"
-          />
-        </div>
+        <MdInput
+          v-model="searchKeyword"
+          type="search"
+          size="sm"
+          autocomplete="off"
+          name="mcp-tool-search"
+          placeholder="搜索工具名称 / 命名空间..."
+          class="search-input"
+        >
+          <template #prefix><Search :size="15" /></template>
+        </MdInput>
         <MdSelect v-model="selectedServiceId" :options="serviceFilterOptions" size="sm" />
       </div>
       <MdButton variant="tonal" :disabled="loading" @click="fetchData">
@@ -287,29 +290,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.search-icon {
-  position: absolute;
-  left: 12px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.search-input {
-  width: 240px;
-  height: 36px;
-  padding: 0 12px 0 34px;
-  border-radius: var(--md-sys-shape-corner-full);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background-color: var(--md-sys-color-surface-container-low);
-  color: var(--md-sys-color-on-surface);
-  font-size: 13px;
-  outline: none;
-}
+.search-input { width: 240px; max-width: 100%; }
 
 .table-wrap {
   overflow-x: auto;

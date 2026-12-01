@@ -1,0 +1,22 @@
+{
+  "plugins": [
+    {
+      "dir": "rgone-workbench",
+      "enabled": true,
+      "display_name": "RgOne 个人工作台",
+      "category": "效率工具",
+      "tags": ["工作台", "官方", "MCP"],
+      "icon": "LayoutDashboard",
+      "sort_weight": 100
+    },
+    {
+      "dir": "rgone-echarts",
+      "enabled": true,
+      "display_name": "ECharts 图表可视化",
+      "category": "数据分析",
+      "tags": ["ECharts", "图表", "可视化", "官方"],
+      "icon": "BarChart3",
+      "sort_weight": 95
+    }
+  ]
+}

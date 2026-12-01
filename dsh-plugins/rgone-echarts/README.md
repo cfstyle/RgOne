@@ -11,14 +11,14 @@ npm test
 npm run pack:tgz
 ```
 
-构建复用已安装的 `RgOne/frontend/node_modules` 中的 esbuild、ECharts 和 ZRender。产物位于 RgOne 的 `build/dsh-plugins/rgone-echarts-renderer-1.0.0.tgz`。打包期间依赖解析和 npm 打包都在本地完成。
+构建复用已安装的 `RgOne/frontend/node_modules` 中的 esbuild、ECharts 和 ZRender。产物位于 RgOne 的 `build/dsh-plugins/`，文件名中的版本来自 `package.json`。打包期间依赖解析和 npm 打包都在本地完成。
 
 ## 安装与联调
 
-1. 在 ACH 服务治理中发布 `echarts-viz` MCP ZIP，确认可发现 `build_echarts_chart` 和 `build_histogram`。
-2. 在 RgOne「插件市场」选择「发布 / 投稿插件」，上传上述 `.tgz`。管理员在「DSH 插件市场治理 → 待审核队列」审核通过并发布到 Verdaccio。
-3. DSH 连接 RgOne 的内网市场和名为 `rgone-hub` 的 MCP 服务。在 DSH 的「插件 → 发现」安装 `@rgone/echarts-renderer`，或复制市场生成的内网安装命令。
-4. 在 DSH 会话中调用图表工具，例如「把 12、18、22、25、30 画成直方图」。展开工具结果，验证图形、悬浮提示、统计摘要、JSON 切换及 PNG 下载。少量数据的图表可能未声明缩放控件，验证缩放时可传入更多类目或启用缩放选项。
+1. 在 RgOne 管理后台确认 `echarts-viz` MCP 已上线并可发现 `build_echarts_chart` 和 `build_histogram`。未部署内置服务时，可在服务治理中发布 `echarts-viz` 的 MCP ZIP。
+2. 启用内置插件同步的部署会按白名单发布 `@rgone/echarts-renderer`。手动发布时，可在 RgOne「插件市场」上传 `.tgz`，由管理员审核并发布到 Verdaccio。
+3. 合并 RgOne 的个人 `cordis.patch.yml`，重启 DSH。在「插件 → 发现」搜索并安装 `@rgone/echarts-renderer`，同时确认 `rgone-hub` 的图表工具已注册。
+4. 可先在 RgOne「在线调试」调用图表工具，校验返回数据，无需使用模型额度。若需验证 DSH 对话中的工具卡片，可发送「把 12、18、22、25、30 画成直方图」，再展开结果检查图形、统计摘要、JSON 切换及 PNG 下载。少量数据的图表可能没有缩放控件。
 5. 在会话回复中输出一个闭合的 ```` ```echarts ```` 围栏，内容为纯 JSON ECharts option，即可验证 Markdown 通道。ACH 的 `ECHARTS_INCLUDE_MARKDOWN_BLOCK=true` 可让工具额外返回可直接引用的围栏副本。
 
 客户端对接本机核对的 DSH `0.2.2-rc.3`。工具卡片使用 `tool.call.toolview`，处理 `rgone-hub` 的 wire 名和插件直连名。Markdown 使用 `conversation.chat.markdown.fence`。流式围栏及非法 JSON 使用 DSH 提供的源码视图。

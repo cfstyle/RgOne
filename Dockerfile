@@ -8,6 +8,15 @@ RUN npm ci --include=dev --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
+FROM node:22-bookworm-slim AS dsh-plugins-build
+ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
+WORKDIR /build
+COPY --from=frontend-build /build/package.json /build/frontend/package.json
+COPY --from=frontend-build /build/node_modules/ /build/frontend/node_modules/
+COPY dsh-plugins/ ./dsh-plugins/
+COPY deploy/build-builtin-plugins.sh deploy/build-builtin-plugins.mjs ./deploy/
+RUN sh deploy/build-builtin-plugins.sh /out/builtin-plugins
+
 FROM ${PY311_BASE_IMAGE} AS backend-deps
 ARG PIP_INDEX_URL=https://pypi.org/simple/
 USER root
@@ -19,6 +28,7 @@ RUN python -c "import sys; assert sys.version_info[:2] == (3, 11)" \
 FROM busybox:1.37.0
 COPY --from=backend-deps /deps/ /payload/deps/
 COPY --from=frontend-build /build/dist/ /payload/frontend/
+COPY --from=dsh-plugins-build /out/builtin-plugins/ /payload/builtin-plugins/
 COPY backend/__init__.py /payload/backend/__init__.py
 COPY backend/app/ /payload/backend/app/
 COPY deploy/publish-app.sh /publish-app.sh

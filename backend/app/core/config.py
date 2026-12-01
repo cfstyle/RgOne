@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # 统一对外入口与离线 Verdaccio 插件市场配置
     RGONE_PUBLIC_URL: str = ""
     VERDACCIO_URL: str = "http://verdaccio:4873"
+    AUTO_SYNC_BUILTIN_PLUGINS: bool = False
+    BUILTIN_PLUGINS_DIR: str = "./builtin-plugins"
     VERDACCIO_AUTH_TOKEN: str = ""
     VERDACCIO_AUTH_USERNAME: str = ""
     VERDACCIO_AUTH_PASSWORD: str = ""
@@ -132,6 +134,16 @@ class Settings(BaseSettings):
             p = (BASE_DIR / p).resolve()
         p.mkdir(parents=True, exist_ok=True)
         return p
+
+    @property
+    def resolved_builtin_plugins_dir(self) -> Path:
+        path = Path(self.BUILTIN_PLUGINS_DIR)
+        if path.is_absolute():
+            return path
+        deployed = Path("/srv/rgone/current") / path
+        if deployed.is_dir():
+            return deployed
+        return (BASE_DIR / path).resolve()
 
     @property
     def resolved_plugins_dir(self) -> Path:

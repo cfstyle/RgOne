@@ -203,3 +203,28 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload
 sudo systemctl enable --now rgone
 ```
+
+## 官方内置 DSH 插件
+
+应用镜像构建时按 `dsh-plugins/builtin-plugins.json` 打包，插件包和清单随应用载荷原子更新。Compose 默认启用 `AUTO_SYNC_BUILTIN_PLUGINS`。在目标环境设置有发布权限的 Verdaccio 令牌（`VERDACCIO_AUTH_TOKEN`）或账号（`VERDACCIO_AUTH_USERNAME`、`VERDACCIO_AUTH_PASSWORD`），并设置 `RGONE_PUBLIC_URL` 为 DSH 可达的门户地址。首次安装使用自带 Verdaccio 时，发布账号需要预先写入持久化的 `data/verdaccio/storage/htpasswd`，仓库配置禁用了自助注册。
+
+本地先安装 `frontend` 的依赖，再从仓库根目录执行 `sh deploy/build-builtin-plugins.sh build/builtin-plugins`。Windows 可执行 `node deploy/build-builtin-plugins.mjs build/builtin-plugins`。启动后端前将 `BUILTIN_PLUGINS_DIR` 指向 `build/builtin-plugins`，并设置启动开关及仓库凭据。
+
+启动同步在后台执行。新装或升级后，将 `RGONE_URL` 设为门户地址，再检查两个官方客户端插件是否已上架及入库。
+
+```sh
+for plugin in workbench echarts-renderer; do
+  curl -fsS "${RGONE_URL%/}/api/v1/market/plugins?q=$plugin" | grep -F "@rgone/$plugin" &&
+  curl -fsS "${RGONE_URL%/}/npm/@rgone%2F$plugin" | grep -F '"dist-tags"' || exit 1
+done
+```
+
+Verdaccio 恢复后，可在「DSH 插件市场治理」点击「同步内置插件」，也可带管理员令牌调用 `POST /api/v1/admin/plugins/sync-builtin`。员工投稿与管理员审核仍可照常用于手动发布。已发布包的内容有变化时，请递增版本号再构建。
+
+## DSH 接入验收
+
+部署或升级后，从客户端实际访问的门户地址下载新补丁。基础补丁应指向门户的 `/market/index.json`。工号登录且 Hub 签发成功时，应包含单个 `mcp-rgone-hub` 条目，`config` 下直接声明 `serverName: rgone-hub`、`transport: streamable-http`、`url` 和 `headers.Authorization`。
+
+从同一门户地址读取 `/market/index.json`，检查安装条目的 `versions[].source.registry` 指向客户端能访问的 `/npm`。对照 Verdaccio 的包元数据和 `dist-tags`，确认版本一致。源码投稿审核记录要等 `.tgz` 安装包发布后才会出现在安装索引。
+
+用已授权的 MCP Token 验证 `initialize` 和 `tools/list`，再调用一个只读工具。验证数据库能力时，先由管理员在「环境变量」启用 `MOCK_MODE` 并保存重启，工具 `list_datasources` 应列出 `demo_bank`。这些检查无需发送模型会话。

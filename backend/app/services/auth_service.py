@@ -265,9 +265,9 @@ class AuthService:
 
         # 读取动态网关配置（若数据库有更新优先从 DB 读）
         gw_url_setting = db.query(SystemSetting).filter(SystemSetting.key == "new_api_base_url").first()
-        base_url = gw_url_setting.value if gw_url_setting and gw_url_setting.value else settings.NEW_API_BASE_URL
+        base_url = (gw_url_setting.value if gw_url_setting and gw_url_setting.value else settings.NEW_API_BASE_URL).rstrip("/")
         if not base_url.endswith("/v1"):
-            base_url = f"{base_url.rstrip('/')}/v1"
+            base_url = f"{base_url}/v1"
 
         provider_id_setting = db.query(SystemSetting).filter(SystemSetting.key == "default_provider_id").first()
         provider_id = provider_id_setting.value if provider_id_setting and provider_id_setting.value else settings.DEFAULT_PROVIDER_ID

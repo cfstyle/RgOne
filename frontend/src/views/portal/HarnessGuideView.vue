@@ -10,10 +10,10 @@ const steps = [
   { number: 6, width: 1043, height: 606, title: '勾选并添加模型', text: '在弹出的列表里勾选所需模型，点击「添加所选」。' },
   { number: 7, width: 1043, height: 606, title: '创建提供商', text: '确认模型目录中出现了刚添加的模型，点击底部「创建提供商」。' },
   { number: 8, width: 1043, height: 606, title: '在会话里选择模型', text: '返回会话，打开输入框右下角的模型菜单，在刚创建的提供商分组中选择一个模型。' },
-  { number: 9, width: 1043, height: 606, title: '发送文本测试', text: '发送一条简短消息，确认模型能正常返回回复。' },
+  { number: 9, width: 1043, height: 606, title: '可选：发送文本测试', text: '如需验证模型能生成回复，可发送一条简短消息。这会消耗模型额度。' },
   { number: 10, width: 1043, height: 606, title: '展开模型选项', text: '回到「设置 → 模型」，编辑刚创建的提供商，点击支持图文的模型右侧箭头，展开「模型选项」。' },
   { number: 11, width: 1043, height: 606, title: '勾选图片并保存', text: '在「输入类型」中保留「文本」，勾选「图片」，然后点击「保存」。使用配置补丁时，受支持的模型已启用图片输入。' },
-  { number: 12, width: 1089, height: 703, title: '发送图片验证', text: '选择已开启图片输入的模型，附上一张测试图片并发送「识别图片里的文字」，确认模型能读取图片。' },
+  { number: 12, width: 1089, height: 703, title: '可选：发送图片验证', text: '如需验证模型能读取图片，选择支持图片输入的模型，附上一张测试图片并发送。这会消耗模型额度。' },
 ]
 </script>
 
@@ -25,7 +25,8 @@ const steps = [
         <span>返回首页配置</span>
       </RouterLink>
       <h1 class="type-title-lg">DeepSeek Harness 图文操作手册</h1>
-      <p class="type-body">先安装客户端，并在门户用工号登录领取专属 Key。按图完成模型接入和验证。</p>
+      <p class="type-body">本页演示 DSH 模型提供商的手工配置。接入流程已按本机 DSH 0.2.2-rc.3 核对，界面位置可能随版本变化。请先用工号登录领取模型 API Key。</p>
+      <p class="type-body">配置 MCP 或插件市场时，请使用<RouterLink :to="{ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' }">配置文件补丁</RouterLink>。</p>
       <nav class="guide-jumps" aria-label="手册章节">
         <RouterLink :to="{ hash: '#step-1' }" class="guide-nav-link md-state-layer">打开设置并填写配置</RouterLink>
         <RouterLink :to="{ hash: '#step-5' }" class="guide-nav-link md-state-layer">获取模型并保存</RouterLink>

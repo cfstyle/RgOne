@@ -11,6 +11,8 @@ const props = withDefaults(
     disabled?: boolean
     readonly?: boolean
     type?: string
+    autocomplete?: string
+    name?: string
     maxlength?: number
   }>(),
   {
@@ -124,6 +126,8 @@ defineExpose({
     <input
       ref="inputRef"
       :type="type"
+      :autocomplete="autocomplete"
+      :name="name"
       :value="modelValue"
       :placeholder="placeholder"
       :disabled="disabled"

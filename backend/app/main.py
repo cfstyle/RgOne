@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.app.core.config import settings
 from backend.app.core.database import SessionLocal
+from backend.app.services.builtin_plugin_sync import sync_builtin_plugins
 from backend.app.services.init_db import init_database
 from backend.app.services.new_api_client import new_api_client
 from backend.app.services.log_sync import LogSyncService
@@ -22,6 +23,15 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s"
 )
 logger = logging.getLogger("rgone_portal")
+
+
+async def _sync_builtin_plugins_on_startup() -> None:
+    try:
+        with SessionLocal() as db:
+            summary = await sync_builtin_plugins(db)
+        logger.info("内置插件同步结果: %s", summary)
+    except Exception:
+        logger.exception("内置插件启动同步失败")
 
 
 async def _background_log_syncer():
@@ -55,17 +65,19 @@ async def lifespan(app: FastAPI):
 
     # 启动常驻后台轮询任务
     syncer_task = asyncio.create_task(_background_log_syncer())
+    tasks = [syncer_task]
+    if settings.AUTO_SYNC_BUILTIN_PLUGINS:
+        tasks.append(asyncio.create_task(_sync_builtin_plugins_on_startup()))
 
     logger.info(f"RgOne 服务已启动，网关运行时通信模式: {'MOCK' if new_api_client.is_mock else 'REAL (内网网关直连)'}")
-    yield
-    # 关闭时清理
-    logger.info("RgOne 服务正在安全关闭，注销后台定时任务...")
-    syncer_task.cancel()
     try:
-        await syncer_task
-    except asyncio.CancelledError:
-        pass
-    logger.info("RgOne 服务已安全关闭")
+        yield
+    finally:
+        logger.info("RgOne 服务正在安全关闭，注销后台任务...")
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        logger.info("RgOne 服务已安全关闭")
 
 
 app = FastAPI(

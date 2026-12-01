@@ -9,7 +9,7 @@ from backend.app.services.new_api_client import new_api_client
 
 
 class PatchGenerator:
-    """动态生成 DeepSeek Harness 客户端专用四合一配置补丁 cordis.patch.yml"""
+    """动态生成 DeepSeek Harness 的 cordis.patch.yml。"""
 
     @classmethod
     async def generate_cordis_patch_yaml(
@@ -21,8 +21,8 @@ class PatchGenerator:
         mcp_token: Optional[str] = None,
     ) -> str:
         """
-        实时读取当前网关配置与可用模型列表，构造标准四合一 cordis.patch.yml：
-        模型接入 + 界面体验 + 离线插件市场 + MCP 网关
+        读取网关配置与模型列表，生成对应的客户端条目。
+        MCP 条目依赖成功签发的个人凭证。
         """
         # 读取配置项
         s_url = db.query(SystemSetting).filter(SystemSetting.key == "new_api_base_url").first()
@@ -63,21 +63,6 @@ class PatchGenerator:
                 "config": {"enabled": False},
             },
             {
-                "id": "llm-pi-ai",
-                "name": "@deepseek-ai/dsh-llm-pi-ai",
-                "config": {
-                    "providers": {
-                        provider_id: {
-                            "displayName": provider_name,
-                            "apiKeyEnv": api_key_env,
-                            "api": "openai-completions",
-                            "baseURL": base_url,
-                            "models": formatted_models,
-                        }
-                    }
-                },
-            },
-            {
                 "id": "ui-chat",
                 "name": "@deepseek-ai/dsh-client-ui-chat",
                 "config": {"transcriptView": "standard", "performanceUsage": "detailed"},
@@ -91,6 +76,21 @@ class PatchGenerator:
         model_ids = [model["id"] for model in formatted_models]
         if model_ids:
             patch_structure.append({
+                "id": "llm-pi-ai",
+                "name": "@deepseek-ai/dsh-llm-pi-ai",
+                "config": {
+                    "providers": {
+                        provider_id: {
+                            "displayName": provider_name,
+                            "apiKeyEnv": api_key_env,
+                            "api": "openai-completions",
+                            "baseURL": base_url,
+                            "models": formatted_models,
+                        }
+                    }
+                },
+            })
+            patch_structure.append({
                 "id": "agent-default-model",
                 "name": "@deepseek-ai/dsh-agent-default-model",
                 "config": {
@@ -100,32 +100,34 @@ class PatchGenerator:
             })
 
         resolved_base = (public_base_url or settings.RGONE_PUBLIC_URL or "http://127.0.0.1:8000").strip().rstrip("/")
-        resolved_mcp_url = (mcp_url or f"{resolved_base}/mcp").strip()
-        resolved_token = (mcp_token or "").strip() or "<YOUR_MCP_TOKEN>"
+        portal_mcp_url = f"{resolved_base}/mcp/"
+        hub_base = (settings.CAPABILITY_HUB_BASE_URL or "").strip().rstrip("/")
+        issued_mcp_url = (mcp_url or "").strip()
+        internal_mcp_url = f"{hub_base}/mcp" if hub_base else ""
+        if not issued_mcp_url or issued_mcp_url.rstrip("/") in {internal_mcp_url, portal_mcp_url.rstrip("/")}:
+            resolved_mcp_url = portal_mcp_url
+        else:
+            resolved_mcp_url = issued_mcp_url
+        resolved_token = (mcp_token or "").strip()
 
         patch_structure.append({
             "id": "plugin-market",
             "name": "@deepseek-ai/dsh-plugin-market",
             "config": {
-                "registry": f"{resolved_base}/npm",
-                "marketUrl": f"{resolved_base}/market/index.json",
+                "indexes": [f"{resolved_base}/market/index.json"],
             },
         })
-        patch_structure.append({
-            "id": "mcp-client",
-            "name": "@deepseek-ai/dsh-mcp-client",
-            "config": {
-                "servers": {
-                    "rgone-hub": {
-                        "transport": "streamable-http",
-                        "url": resolved_mcp_url,
-                        "headers": {
-                            "Authorization": f"Bearer {resolved_token}",
-                        },
-                    }
-                }
-            },
-        })
+        if resolved_token:
+            patch_structure.append({
+                "id": "mcp-rgone-hub",
+                "name": "@deepseek-ai/dsh-mcp-client",
+                "config": {
+                    "serverName": "rgone-hub",
+                    "transport": "streamable-http",
+                    "url": resolved_mcp_url,
+                    "headers": {"Authorization": f"Bearer {resolved_token}"},
+                },
+            })
 
         # 序列化为规范 YAML
         yaml_content = yaml.safe_dump(
@@ -140,10 +142,12 @@ class PatchGenerator:
             "# DeepSeek Harness 内网配置补丁文件 (cordis.patch.yml)\n"
             "# 适用网关: 行内统一大模型平台 (new-api)\n"
             "# 使用方式:\n"
-            "# 1. 客户端右上角点击「打开配置文件」所在目录；\n"
-            "# 2. 将本文件覆盖同名 cordis.patch.yml；\n"
-            "# 3. 重启客户端并在「设置 -> 模型 -> 自定义模型 API」中填入专属 API Key。\n"
+            "# 1. 在 DSH「设置」打开当前配置目录，先备份原有补丁。\n"
+            "# 2. 已有自定义配置时按条目 ID 合并。在已有补丁中替换旧版 rgone-hub 的 mcp-client 条目。\n"
+            "# 3. 重启 DSH，在「设置 → 模型」为行内提供商填入专属模型 API Key。\n"
+            "# 含个人 MCP Token 的补丁请仅保存在自己的设备上。\n"
             "# =====================================================================\n\n"
         )
 
-        return header_comment + yaml_content
+        model_note = "" if formatted_models else "# 本次未取得模型目录，请保留已有模型配置，稍后重试。\n\n"
+        return header_comment + model_note + yaml_content

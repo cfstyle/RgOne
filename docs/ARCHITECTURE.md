@@ -25,7 +25,7 @@
         │ HTTP REST API                └── [ 本地持久化目录 ./data/storage/ ]
         │ (Bearer Auth + User Header)         ├─ downloads/ (安装包与资料)
         ▼                                     └─ images/    (文章插图)
-[ new-api 统一算力网关 (30.20.4.144:3001) ]
+[ new-api 统一算力网关（按部署配置） ]
 ```
 
 ---

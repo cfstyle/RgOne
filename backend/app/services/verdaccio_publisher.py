@@ -37,6 +37,8 @@ class VerdaccioPublisher:
         tarball_bytes: bytes,
         package_json: Dict[str, Any],
         public_registry_url: Optional[str] = None,
+        accept_version_conflict: bool = False,
+        dist_tag: str = "latest",
     ) -> Tuple[bool, str]:
         """
         向 Verdaccio PUT /{encoded_pkg} 推送 npm tarball：
@@ -70,7 +72,7 @@ class VerdaccioPublisher:
             "_id": package_name,
             "name": package_name,
             "description": str(package_json.get("description") or ""),
-            "dist-tags": {"latest": version},
+            "dist-tags": {dist_tag: version},
             "versions": {version: version_meta},
             "access": "public",
             "_attachments": {
@@ -96,6 +98,8 @@ class VerdaccioPublisher:
                 if 200 <= resp.status_code < 300:
                     logger.info("已推送插件包至 Verdaccio: %s@%s", package_name, version)
                     return True, "published"
+                if resp.status_code == 409 and accept_version_conflict:
+                    return True, "already_published"
                 detail = resp.text[:300]
                 try:
                     j = resp.json()

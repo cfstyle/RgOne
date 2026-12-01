@@ -27,7 +27,8 @@ export default defineConfig({
       },
       '/npm': {
         target: 'http://127.0.0.1:4873',
-        changeOrigin: true,
+        // Verdaccio uses Host when generating tarball download URLs.
+        changeOrigin: false,
         rewrite: (p) => p.replace(/^\/npm/, '')
       },
       '/mcp-api/v1': {

@@ -647,6 +647,16 @@ def test_installer_and_safe_content(client: TestClient, db_session):
     admin_token = r_adm.json()["access_token"]
     adm_headers = {"Authorization": f"Bearer {admin_token}"}
 
+    placeholder = client.post(
+        "/api/v1/admin/files/upload", headers=adm_headers,
+        files={"file": ("placeholder.exe", b"MOCK_DEEPSEEK_HARNESS_INSTALLER_PLACEHOLDER", "application/octet-stream")},
+        data={"category": "installer", "title": "历史占位包", "version": "v1.4.2"},
+    )
+    assert placeholder.status_code == 200
+    placeholder_id = placeholder.json()["data"]["id"]
+    assert placeholder_id not in [item["id"] for item in client.get("/api/v1/files").json()["data"]]
+    assert client.get(f"/api/v1/files/download/{placeholder_id}").status_code == 404
+
     # 2. 上传真实安装包
     real_installer_bytes = b"REAL_OFFICIAL_WINDOWS_INSTALLER_PAYLOAD_FOR_ONE_DESKTOP_CLIENT_2026"
     import hashlib
@@ -672,6 +682,7 @@ def test_installer_and_safe_content(client: TestClient, db_session):
     assert rec_data["data"]["id"] == file_id
     assert rec_data["data"]["sha256"] == real_sha
     assert rec_data["data"]["file_size"] == len(real_installer_bytes)
+    assert file_id in [item["id"] for item in client.get("/api/v1/files").json()["data"]]
 
     # 4. 下载并校验流式字节
     r_dl = client.get(f"/api/v1/files/download/{file_id}")

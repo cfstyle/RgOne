@@ -140,7 +140,7 @@ function retry() {
   >
     <div class="env-drawer">
       <p v-if="loading" role="status">正在读取服务配置…</p>
-      <div v-if="error" class="env-drawer-error" role="alert">
+      <div v-if="error && !config" class="env-drawer-error" role="alert">
         {{ error }}
         <MdButton v-if="!config && !loading" variant="text" @click="retry">重试</MdButton>
       </div>
@@ -165,6 +165,7 @@ function retry() {
       </template>
     </div>
     <template #footer>
+      <p v-if="config && error" class="env-drawer-error" role="alert">{{ error }}</p>
       <div v-if="config" class="env-drawer-actions">
         <MdButton variant="text" :disabled="busy || dirty || service?.status === 'inactive'" @click="restart">
           重启服务

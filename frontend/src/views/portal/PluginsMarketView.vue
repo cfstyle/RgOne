@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  Download,
   ExternalLink,
   FolderGit2,
   Layers,
@@ -45,6 +44,8 @@ const resolvedRegistryUrl = computed(
   () => registryUrl.value || `${window.location.origin}/npm`
 )
 const selectedCategory = ref('全部')
+const publicationLabels: Record<string, string> = { published: '已上架', deprecated: '已下架' }
+const reviewLabels: Record<string, string> = { approved: '审核通过', pending: '待审核', rejected: '已驳回' }
 
 async function copyGuideUrl(url: string, label: string) {
   const ok = await copyToClipboard(url)
@@ -148,21 +149,6 @@ async function openDetail(plugin: PluginItem) {
     toast.error(err instanceof Error ? err.message : '获取插件详情失败')
   } finally {
     loadingDetail.value = false
-  }
-}
-
-async function handleCopyInstall(plugin: PluginItem) {
-  const cmd =
-    plugin.install_command ||
-    `dsh plugin install ${plugin.name}${registryUrl.value ? ` --registry ${registryUrl.value}` : ''}`
-  const ok = await copyToClipboard(cmd)
-  if (ok) {
-    toast.success('安装命令已复制到剪贴板')
-    void api.recordPluginDownloadHit(plugin.id).then((res) => {
-      plugin.downloads = res.downloads
-    }).catch(() => undefined)
-  } else {
-    toast.error('复制失败，请手动复制')
   }
 }
 
@@ -303,7 +289,7 @@ onBeforeUnmount(() => {
           <span>发布 / 投稿插件</span>
         </MdButton>
         <MdButton v-if="isLoggedIn" variant="tonal" @click="openMySubmissionsDrawer">
-          <Layers :size="15" />
+          <template #icon><Layers /></template>
           <span>我的投稿</span>
           <span v-if="mySubmissions.length > 0" class="count-pill">{{ mySubmissions.length }}</span>
         </MdButton>
@@ -324,8 +310,7 @@ onBeforeUnmount(() => {
           </div>
           <h1>发现并安装行内专属 Harness 插件</h1>
           <p>
-            所有插件托管于内网离线 Verdaccio 私有源（zero-internet），经小秘书安全审核后自动发布；下载四合一
-            <code>cordis.patch.yml</code> 即可在客户端直接浏览与一键安装。
+            已发布的安装包由内网 Verdaccio 提供。将 RgOne 市场加入 DSH 后，在客户端「插件 → 发现」查找并安装。
           </p>
         </div>
         <div class="hero-actions-col">
@@ -388,14 +373,13 @@ onBeforeUnmount(() => {
 
         <div class="plugin-meta">
           <span>作者: {{ plugin.author_name || plugin.author_emp_no }}</span>
-          <span><Download :size="13" /> {{ plugin.downloads }}</span>
         </div>
 
         <div class="plugin-footer">
           <MdButton variant="tonal" @click="openDetail(plugin)">查看详情</MdButton>
-          <MdButton variant="filled" @click="handleCopyInstall(plugin)">
-            <Copy :size="14" />
-            <span>复制安装指令</span>
+          <MdButton variant="filled" @click="copyGuideUrl(plugin.name, '插件包名')">
+            <template #icon><Copy /></template>
+            <span>复制包名</span>
           </MdButton>
         </div>
       </MdCard>
@@ -429,15 +413,13 @@ onBeforeUnmount(() => {
 
         <div class="install-box">
           <div class="box-head">
-            <strong>CLI 安装指令</strong>
-            <MdButton variant="tonal" @click="handleCopyInstall(activePlugin)">
+            <strong>在 DSH 桌面端安装</strong>
+            <MdButton variant="tonal" @click="copyGuideUrl(activePlugin.name, '插件包名')">
               <Copy :size="14" />
-              <span>复制</span>
+              <span>复制包名</span>
             </MdButton>
           </div>
-          <pre class="code-pre"><code>{{
-            activePlugin.install_command || `dsh plugin install ${activePlugin.name}`
-          }}</code></pre>
+          <p>添加 RgOne 市场后，在 DSH 的「插件 → 发现」中搜索 <code>{{ activePlugin.name }}</code> 并安装。</p>
         </div>
 
         <div v-if="activePlugin.versions?.length" class="versions-box">
@@ -466,7 +448,7 @@ onBeforeUnmount(() => {
               <strong>{{ item.display_name || item.name }}</strong>
               <div class="mono pkg-name">{{ item.name }}</div>
             </div>
-            <span class="status-pill" :class="`st-${item.status}`">{{ item.status }}</span>
+            <span class="status-pill" :class="`st-${item.status}`">{{ publicationLabels[item.status] || '未上架' }}</span>
           </div>
           <div v-if="item.versions?.length" class="sub-versions">
             <div v-for="v in item.versions" :key="v.id" class="sub-ver-item">
@@ -475,7 +457,8 @@ onBeforeUnmount(() => {
                 <span class="review-pill" :class="`rv-${v.review_status}`">
                   <CheckCircle2 v-if="v.review_status === 'approved'" :size="12" />
                   <Clock v-else :size="12" />
-                  <span>{{ v.review_status }}</span>
+                  <span>{{ v.submit_source === 'git' && v.review_status === 'approved'
+                    ? '已审阅，待安装包' : reviewLabels[v.review_status] || v.review_status }}</span>
                 </span>
               </div>
               <p v-if="v.review_comment" class="rv-comment">审核意见: {{ v.review_comment }}</p>
@@ -489,7 +472,7 @@ onBeforeUnmount(() => {
     <AdaptiveModal
       v-model="submitModalVisible"
       title="投稿插件至企业市场"
-      description="支持直接上传合法 @rgone/* .tgz 插件包或提交内网 Git 仓库地址，审核通过后将自动推送至 Verdaccio。"
+      description="上传 @rgone/* 的 .tgz 安装包，管理员审核通过后发布到 Verdaccio。提交内网 Git 地址可用于代码审核，发布仍需上传已构建的安装包。"
       max-width="600px"
     >
       <div class="submit-form">
@@ -618,7 +601,7 @@ onBeforeUnmount(() => {
     >
       <div class="client-guide-body">
         <p class="guide-tip">
-          推荐直接在「快速上手」下载并覆盖四合一 <code>cordis.patch.yml</code>；如需手工配置内网插件市场端点，请使用以下地址：
+          在<RouterLink :to="{ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' }">快速上手</RouterLink>下载补丁，将 <code>plugin-market</code> 条目合并到当前配置并重启 DSH。也可以在客户端的市场配置里添加下方索引地址。
         </p>
         <div class="guide-kv">
           <span class="guide-label">Market Index URL</span>
@@ -705,12 +688,20 @@ onBeforeUnmount(() => {
 }
 
 .count-pill {
-  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  margin-inline-start: 8px;
+  padding: 0 5px;
   border-radius: var(--md-sys-shape-corner-full);
   background-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
   font-size: 11px;
   font-weight: 700;
+  line-height: 1;
 }
 
 .hero-row {
@@ -814,8 +805,9 @@ onBeforeUnmount(() => {
   }
 }
 
-.plugin-card {
+.plugin-card :deep(.m3-card__content) {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 12px;
 }
@@ -871,6 +863,7 @@ onBeforeUnmount(() => {
 }
 
 .ver-badge {
+  flex-shrink: 0;
   background-color: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
@@ -890,7 +883,7 @@ onBeforeUnmount(() => {
 
 .plugin-tags {
   display: flex;
-  gap: 6px;
+  gap: 6px 8px;
   flex-wrap: wrap;
 }
 
@@ -908,22 +901,26 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 
 .plugin-meta span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .plugin-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
+  margin-top: auto;
 }
 
 .drawer-body,

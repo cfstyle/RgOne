@@ -82,7 +82,7 @@ export const api = {
   getGatewayStatus: () => request('/guide/status'),
   getRecommendedInstaller: () => request('/guide/recommended-installer'),
   getCordisPatchUrl: () => `${API_BASE}/guide/cordis-patch-yml`,
-  downloadCordisPatch: async (): Promise<Blob> => {
+  downloadCordisPatch: async (): Promise<{ blob: Blob; hasMcp: boolean }> => {
     const headers = new Headers()
     const empToken = getEmployeeToken()
     if (empToken) {
@@ -92,7 +92,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`下载补丁失败 (${res.status})`)
     }
-    return res.blob()
+    return { blob: await res.blob(), hasMcp: res.headers.get('X-RgOne-MCP-Status') === 'included' }
   },
 
   // 插件市场 (DSH Plugin Market)
@@ -365,6 +365,10 @@ export const api = {
     ),
 
   // 管理端：插件市场治理
+  syncBuiltinPlugins: (signal?: AbortSignal) =>
+    request<{ synced: string[]; skipped: { reason: string }[]; failed: { reason: string }[] }>(
+      '/admin/plugins/sync-builtin', { method: 'POST', signal }, true,
+    ),
   getAdminPlugins: (statusFilter: string = 'all') =>
     request<{ items: PluginItem[] }>(
       `/admin/plugins?status_filter=${encodeURIComponent(statusFilter)}`,

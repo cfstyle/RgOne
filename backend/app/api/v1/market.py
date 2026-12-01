@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -13,6 +13,7 @@ from backend.app.core.database import get_db
 from backend.app.models.admin_user import AdminUser
 from backend.app.models.employee import Employee
 from backend.app.models.plugin import Plugin, PluginVersion
+from backend.app.services.builtin_plugin_sync import sync_builtin_plugins
 from backend.app.services.plugin_validator import (
     PluginValidationError,
     validate_package_name,
@@ -85,7 +86,7 @@ def _serialize_plugin(
     plugin: Plugin,
     *,
     versions: Optional[List[PluginVersion]] = None,
-    public_base: str = "",
+    installable_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     tags = _parse_tags(plugin.tags_json)
     item: Dict[str, Any] = {
@@ -100,17 +101,35 @@ def _serialize_plugin(
         "author_name": plugin.author_name or plugin.author_emp_no,
         "repo_url": plugin.repo_url,
         "status": plugin.status,
-        "latest_version": plugin.latest_version,
+        "latest_version": installable_version if installable_version is not None else plugin.latest_version,
         "downloads": plugin.downloads,
         "sort_weight": plugin.sort_weight,
         "created_at": plugin.created_at.isoformat() if plugin.created_at else None,
         "updated_at": plugin.updated_at.isoformat() if plugin.updated_at else None,
     }
-    if public_base:
-        item["install_command"] = f"dsh plugin install {plugin.name} --registry {public_base}/npm"
     if versions is not None:
         item["versions"] = [_serialize_version(v) for v in versions]
     return item
+
+
+def _market_releases(db: Session, plugin_id: Optional[int] = None) -> list[tuple[Plugin, PluginVersion]]:
+    """Select the latest installable release, including older records superseded by Git-only approvals."""
+    query = db.query(Plugin, PluginVersion).join(PluginVersion, PluginVersion.plugin_id == Plugin.id).filter(
+        Plugin.status == "published",
+        PluginVersion.review_status == "approved",
+        PluginVersion.tarball_path != "",
+    )
+    if plugin_id is not None:
+        query = query.filter(Plugin.id == plugin_id)
+    releases: dict[int, tuple[Plugin, PluginVersion]] = {}
+    for plugin, version in query.order_by(
+        Plugin.sort_weight.desc(), Plugin.downloads.desc(), Plugin.id.desc(),
+        PluginVersion.published_at.desc(), PluginVersion.id.desc(),
+    ):
+        current = releases.get(plugin.id)
+        if current is None or (current[1].version != plugin.latest_version and version.version == plugin.latest_version):
+            releases[plugin.id] = (plugin, version)
+    return list(releases.values())
 
 
 @public_market_router.get("/market/index.json", summary="DSH 插件市场 Format-1 标准索引")
@@ -119,29 +138,31 @@ def get_dsh_market_index(request: Request, db: Session = Depends(get_db)) -> Dic
     public_base = _resolve_public_base(request)
     registry_url = f"{public_base}/npm"
 
-    published_plugins = (
-        db.query(Plugin)
-        .filter(Plugin.status == "published")
-        .order_by(Plugin.sort_weight.desc(), Plugin.downloads.desc(), Plugin.id.desc())
-        .all()
-    )
-
-    categories: List[str] = []
-    seen_cats = set()
+    categories: Dict[str, Dict[str, str]] = {}
     plugins_out: List[Dict[str, Any]] = []
-    for p in published_plugins:
-        cat = p.category or "效率工具"
-        if cat not in seen_cats:
-            seen_cats.add(cat)
-            categories.append(cat)
+    for p, approved in _market_releases(db):
+        cat = (p.category or "").strip() or "效率工具"
+        categories[cat] = {"title": cat}
+        title = (p.display_name or "").strip() or p.name
+        description = (p.description or "").strip()
+        tags = _parse_tags(p.tags_json)
+        published_at = approved.published_at or approved.created_at or p.updated_at
+        if published_at.tzinfo is None:
+            published_at = published_at.replace(tzinfo=timezone.utc)
         plugins_out.append({
             "name": p.name,
-            "displayName": p.display_name or p.name,
-            "description": p.description or "",
+            "title": title,
+            "displayName": title,
+            **({"description": description} if description else {}),
             "category": cat,
-            "tags": _parse_tags(p.tags_json),
-            "icon": p.icon or "Puzzle",
-            "version": p.latest_version or "0.0.0",
+            "metadata": {"category": cat, "keywords": tags},
+            "tags": tags,
+            "version": approved.version,
+            "versions": [{
+                "version": approved.version,
+                "publishTimestamp": int(published_at.timestamp()),
+                "source": {"type": "npm", "registry": registry_url},
+            }],
             "author": p.author_name or p.author_emp_no,
             "repoUrl": p.repo_url or "",
             "downloads": p.downloads,
@@ -149,9 +170,12 @@ def get_dsh_market_index(request: Request, db: Session = Depends(get_db)) -> Dic
         })
 
     return {
+        "format": 1,
+        "title": "RgOne 内部插件市场",
+        "metadata": {"categories": categories},
         "version": 1,
         "registry": registry_url,
-        "categories": categories,
+        "categories": list(categories),
         "plugins": plugins_out,
     }
 
@@ -164,53 +188,45 @@ def list_portal_plugins(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     public_base = _resolve_public_base(request)
-    query = db.query(Plugin).filter(Plugin.status == "published")
-    if category and category != "全部":
-        query = query.filter(Plugin.category == category)
-
-    plugins = query.order_by(
-        Plugin.sort_weight.desc(), Plugin.downloads.desc(), Plugin.id.desc()
-    ).all()
-
+    releases = _market_releases(db)
+    categories = sorted({p.category or "效率工具" for p, _ in releases})
+    plugins = [(p, v) for p, v in releases if not category or category == "全部" or p.category == category]
     kw = (q or "").strip().lower()
     if kw:
         plugins = [
-            p
-            for p in plugins
+            (p, v)
+            for p, v in plugins
             if kw in p.name.lower()
             or kw in (p.display_name or "").lower()
             or kw in (p.description or "").lower()
             or kw in (p.tags_json or "").lower()
         ]
 
-    all_published = db.query(Plugin).filter(Plugin.status == "published").all()
-    categories = sorted({p.category or "效率工具" for p in all_published})
-
     return {
         "registry": f"{public_base}/npm",
         "market_url": f"{public_base}/market/index.json",
         "categories": categories,
-        "items": [_serialize_plugin(p, public_base=public_base) for p in plugins],
+        "items": [_serialize_plugin(p, installable_version=v.version) for p, v in plugins],
     }
 
 
 @portal_market_router.get("/plugins/{plugin_id}", summary="查询单个插件详情与版本历史")
 def get_portal_plugin_detail(
     plugin_id: int,
-    request: Request,
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    plugin = db.query(Plugin).filter(Plugin.id == plugin_id).first()
-    if not plugin or plugin.status != "published":
+    releases = _market_releases(db, plugin_id)
+    if not releases:
         raise HTTPException(status_code=404, detail="插件不存在或未上架")
+    plugin, release = releases[0]
 
     versions = (
         db.query(PluginVersion)
-        .filter(PluginVersion.plugin_id == plugin.id, PluginVersion.review_status == "approved")
+        .filter(PluginVersion.plugin_id == plugin.id, PluginVersion.review_status == "approved", PluginVersion.tarball_path != "")
         .order_by(PluginVersion.id.desc())
         .all()
     )
-    return _serialize_plugin(plugin, versions=versions, public_base=_resolve_public_base(request))
+    return _serialize_plugin(plugin, versions=versions, installable_version=release.version)
 
 
 @portal_market_router.post("/plugins/{plugin_id}/download-hit", summary="记录插件安装命令使用次数")
@@ -225,11 +241,9 @@ def record_plugin_download_hit(plugin_id: int, db: Session = Depends(get_db)) ->
 
 @portal_market_router.get("/my-submissions", summary="查询当前员工的插件投稿与审核状态")
 def list_my_plugin_submissions(
-    request: Request,
     employee: Employee = Depends(get_current_employee),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    public_base = _resolve_public_base(request)
     my_plugins = (
         db.query(Plugin)
         .filter(Plugin.author_emp_no == employee.emp_no)
@@ -244,13 +258,12 @@ def list_my_plugin_submissions(
             .order_by(PluginVersion.id.desc())
             .all()
         )
-        items.append(_serialize_plugin(p, versions=versions, public_base=public_base))
+        items.append(_serialize_plugin(p, versions=versions))
     return {"items": items}
 
 
 @portal_market_router.post("/submissions", summary="员工投稿新插件或新版本")
 async def submit_plugin(
-    request: Request,
     submit_source: str = Form("tgz"),
     display_name: str = Form(""),
     description: str = Form(""),
@@ -290,12 +303,6 @@ async def submit_plugin(
         pkg_snapshot = validated.package_json
         has_lifecycle_scripts = validated.has_lifecycle_scripts
 
-        safe_dir_name = pkg_name.replace("@", "").replace("/", "__")
-        target_dir = settings.resolved_plugins_dir / safe_dir_name
-        target_dir.mkdir(parents=True, exist_ok=True)
-        target_file = target_dir / f"{safe_dir_name}-{pkg_version}.tgz"
-        target_file.write_bytes(raw_bytes)
-        tarball_path_str = str(target_file)
     else:
         clean_repo = repo_url.strip()
         if not clean_repo or not (clean_repo.startswith("http://") or clean_repo.startswith("https://") or clean_repo.startswith("git@")):
@@ -337,16 +344,17 @@ async def submit_plugin(
         db.add(existing_plugin)
         db.flush()
     else:
-        dup = (
+        prior_submissions = (
             db.query(PluginVersion)
             .filter(
                 PluginVersion.plugin_id == existing_plugin.id,
                 PluginVersion.version == pkg_version,
                 PluginVersion.review_status.in_(["pending", "approved"]),
             )
-            .first()
         )
-        if dup:
+        if source == "tgz":
+            prior_submissions = prior_submissions.filter(PluginVersion.submit_source != "git")
+        if prior_submissions.first():
             raise HTTPException(
                 status_code=409,
                 detail=f"{pkg_name}@{pkg_version} 已提交或已发布，请递增版本号后重投",
@@ -363,6 +371,14 @@ async def submit_plugin(
             existing_plugin.repo_url = repo_url.strip()
         if existing_plugin.status == "rejected":
             existing_plugin.status = "pending"
+
+    if source == "tgz":
+        safe_dir_name = pkg_name.replace("@", "").replace("/", "__")
+        target_dir = settings.resolved_plugins_dir / safe_dir_name
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_file = target_dir / f"{safe_dir_name}-{pkg_version}-{tarball_sha256}.tgz"
+        target_file.write_bytes(raw_bytes)
+        tarball_path_str = str(target_file)
 
     pv = PluginVersion(
         plugin_id=existing_plugin.id,
@@ -396,7 +412,6 @@ async def submit_plugin(
         "plugin": _serialize_plugin(
             existing_plugin,
             versions=[pv],
-            public_base=_resolve_public_base(request),
         ),
     }
 
@@ -424,13 +439,11 @@ class AdminPluginUpdateRequest(BaseModel):
 
 @admin_plugins_router.get("", summary="管理端查询全部插件与版本审核队列")
 def admin_list_plugins(
-    request: Request,
     status_filter: str = Query(default="all"),
     admin: AdminUser = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     _ = admin
-    public_base = _resolve_public_base(request)
     plugins = db.query(Plugin).order_by(Plugin.sort_weight.desc(), Plugin.updated_at.desc(), Plugin.id.desc()).all()
     items = []
     for p in plugins:
@@ -445,11 +458,20 @@ def admin_list_plugins(
                 continue
         elif status_filter != "all" and p.status != status_filter:
             continue
-        items.append(_serialize_plugin(p, versions=versions, public_base=public_base))
+        items.append(_serialize_plugin(p, versions=versions))
     return {"items": items}
 
 
-@admin_plugins_router.post("/versions/{version_id}/approve", summary="管理员审核通过并自动推送到 Verdaccio")
+@admin_plugins_router.post("/sync-builtin", summary="同步官方内置 DSH 插件")
+async def admin_sync_builtin_plugins(
+    request: Request,
+    _admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return await sync_builtin_plugins(db, public_base=_resolve_public_base(request))
+
+
+@admin_plugins_router.post("/versions/{version_id}/approve", summary="审核插件投稿并发布已上传的安装包")
 async def admin_approve_plugin_version(
     version_id: int,
     body: ReviewApproveRequest,
@@ -488,18 +510,19 @@ async def admin_approve_plugin_version(
             package_json=pkg_json,
             public_registry_url=public_registry,
         )
-        if not ok:
-            raise HTTPException(status_code=502, detail=msg)
+        if not ok or msg == "verdaccio_not_configured":
+            raise HTTPException(status_code=502, detail="未配置 Verdaccio" if ok else msg)
         publish_status = msg
 
     now = datetime.utcnow()
     pv.review_status = "approved"
     pv.reviewed_by = admin.username
-    pv.review_comment = body.comment.strip() or "审核通过并已发布"
-    pv.published_at = now
-
-    plugin.status = "published"
-    plugin.latest_version = pv.version
+    review_result = "审核通过并已发布上线" if pv.tarball_path else "Git 投稿审核通过，请上传 .tgz 安装包后发布"
+    pv.review_comment = body.comment.strip() or review_result
+    if pv.tarball_path:
+        pv.published_at = now
+        plugin.status = "published"
+        plugin.latest_version = pv.version
     db.commit()
     db.refresh(plugin)
     db.refresh(pv)
@@ -508,14 +531,14 @@ async def admin_approve_plugin_version(
         db,
         [plugin.author_emp_no],
         [
-            f"【DSH 插件审核通过】您提交的插件 {plugin.name}@{pv.version} 已审核通过并上线插件市场。批注：{pv.review_comment}"
+            f"【DSH 插件审核通过】{plugin.name}@{pv.version}：{review_result}。批注：{pv.review_comment}"
         ],
     )
 
     return {
-        "message": "审核通过并已发布上线",
+        "message": review_result,
         "publish_status": publish_status,
-        "plugin": _serialize_plugin(plugin, versions=[pv], public_base=_resolve_public_base(request)),
+        "plugin": _serialize_plugin(plugin, versions=[pv]),
     }
 
 
@@ -555,7 +578,7 @@ async def admin_reject_plugin_version(
 
     return {
         "message": "已驳回该插件版本投稿",
-        "plugin": _serialize_plugin(plugin, versions=[pv], public_base=_resolve_public_base(request)),
+        "plugin": _serialize_plugin(plugin, versions=[pv]),
     }
 
 
@@ -585,4 +608,4 @@ def admin_update_plugin(
 
     db.commit()
     db.refresh(plugin)
-    return _serialize_plugin(plugin, public_base=_resolve_public_base(request))
+    return _serialize_plugin(plugin)

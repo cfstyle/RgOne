@@ -463,7 +463,6 @@ export interface PluginItem {
   latest_version: string
   downloads: number
   sort_weight: number
-  install_command?: string
   created_at?: string | null
   updated_at?: string | null
   versions?: PluginVersionItem[]

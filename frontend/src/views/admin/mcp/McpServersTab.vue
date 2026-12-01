@@ -16,6 +16,7 @@ import {
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
+import MdInput from '@/components/m3/MdInput.vue'
 import MdDrawer from '@/components/m3/MdDrawer.vue'
 import MdSwitch from '@/components/m3/MdSwitch.vue'
 import { useToast } from '@/composables/useToast'
@@ -474,15 +475,17 @@ onBeforeUnmount(() => {
   <div class="mcp-servers-tab">
     <div class="tab-toolbar">
       <div class="filter-left">
-        <div class="search-box">
-          <Search :size="15" class="search-icon" />
-          <input
-            v-model="searchKeyword"
-            type="text"
-            placeholder="搜索服务名称、ID、负责人..."
-            class="search-input"
-          />
-        </div>
+        <MdInput
+          v-model="searchKeyword"
+          type="search"
+          size="sm"
+          autocomplete="off"
+          name="mcp-service-search"
+          placeholder="搜索服务名称、ID、负责人..."
+          class="search-input"
+        >
+          <template #prefix><Search :size="15" /></template>
+        </MdInput>
         <div class="status-pills">
           <button
             v-for="st in ['all', 'active', 'inactive', 'degraded'] as const"
@@ -886,29 +889,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.search-icon {
-  position: absolute;
-  left: 12px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.search-input {
-  height: 36px;
-  width: 240px;
-  padding: 0 12px 0 34px;
-  border-radius: var(--md-sys-shape-corner-full);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background-color: var(--md-sys-color-surface-container-low);
-  color: var(--md-sys-color-on-surface);
-  font-size: 13px;
-  outline: none;
-}
+.search-input { width: 240px; max-width: 100%; }
 
 .status-pills {
   display: flex;

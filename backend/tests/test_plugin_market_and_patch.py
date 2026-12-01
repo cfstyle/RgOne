@@ -14,6 +14,7 @@ sys.path.insert(0, str(BASE_DIR))
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
 from backend.app.models.employee import Employee
+from backend.app.models.plugin import Plugin
 from backend.app.models.setting import SystemSetting
 from backend.app.services.plugin_validator import PluginValidationError, validate_plugin_tgz
 
@@ -121,6 +122,8 @@ def test_plugin_submission_review_verdaccio_publish_and_format1_index(
     assert r_idx0.status_code == 200
     idx0 = r_idx0.json()
     assert idx0["version"] == 1
+    assert idx0["format"] == 1
+    assert idx0["title"]
     assert idx0["registry"] == "https://one.internal/npm"
     assert isinstance(idx0["plugins"], list)
 
@@ -175,10 +178,51 @@ def test_plugin_submission_review_verdaccio_publish_and_format1_index(
     assert len(matched) == 1
     assert matched[0]["version"] == "1.0.0"
     assert matched[0]["displayName"] == "债券报价助手"
+    assert matched[0]["title"] == "债券报价助手"
+    assert idx1["metadata"]["categories"]["业务助手"] == {"title": "业务助手"}
+    assert matched[0]["metadata"]["category"] == "业务助手"
+    release, = matched[0]["versions"]
+    assert release["version"] == "1.0.0"
+    assert isinstance(release["publishTimestamp"], int) and release["publishTimestamp"] > 0
+    assert release["source"] == {"type": "npm", "registry": "https://one.internal/npm"}
+
+    employee_headers = {"Authorization": f"Bearer {emp_token}"}
+    admin_headers = {"Authorization": f"Bearer {adm_token}"}
+    git_submission = client.post("/api/v1/market/submissions", headers=employee_headers, data={
+        "submit_source": "git", "name": "@rgone/dsh-bond-helper", "version": "1.1.0",
+        "repo_url": "https://git.internal/team/dsh-bond-helper.git",
+    })
+    assert git_submission.status_code == 200
+    git_version = git_submission.json()["plugin"]["versions"][0]
+    git_review = client.post(
+        f"/api/v1/admin/plugins/versions/{git_version['id']}/approve", headers=admin_headers, json={},
+    )
+    assert git_review.status_code == 200
+    assert git_review.json()["publish_status"] == "git_approved"
+    assert len(verdaccio_puts) == 1
+    portal_plugin = client.get(f"/api/v1/market/plugins/{plugin_data['id']}").json()
+    assert portal_plugin["latest_version"] == "1.0.0"
+    assert [v["version"] for v in portal_plugin["versions"]] == ["1.0.0"]
+
+    # Also recover the installable version when an older Hub/RgOne release recorded Git as latest.
+    plugin = db_session.get(Plugin, plugin_data["id"])
+    plugin.latest_version = "1.1.0"
+    db_session.commit()
+    assert client.get(f"/api/v1/market/plugins/{plugin_data['id']}").json()["latest_version"] == "1.0.0"
+    assert next(p for p in client.get("/market/index.json").json()["plugins"] if p["name"] == plugin.name)["version"] == "1.0.0"
+
+    next_tgz = _build_tgz({
+        "package/package.json": json.dumps({"name": plugin.name, "version": "1.1.0"}).encode(),
+    })
+    next_submission = client.post(
+        "/api/v1/market/submissions", headers=employee_headers,
+        files={"file": ("plugin.tgz", next_tgz, "application/gzip")},
+    )
+    assert next_submission.status_code == 200
 
 
-def test_cordis_patch_four_in_one_logged_in_and_degraded(client: TestClient, db_session, monkeypatch):
-    """验证四合一 cordis.patch.yml：登录员工注入专属 ide-token，Hub 不可达或未登录优雅降级"""
+def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, monkeypatch):
+    """Attach MCP configuration only after successful token issuance."""
     monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "https://rgone.internal")
     monkeypatch.setattr(settings, "CAPABILITY_HUB_BASE_URL", "http://mock-hub:8080")
     monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "internal-sec")
@@ -191,20 +235,20 @@ def test_cordis_patch_four_in_one_logged_in_and_degraded(client: TestClient, db_
         "role": "employee",
     })
 
-    # 1. 未登录下载：四合一结构完整且使用占位符
+    # 1. 未登录下载基础补丁。
     r_anon = client.get("/api/v1/guide/cordis-patch-yml")
     assert r_anon.status_code == 200
     anon_items = yaml.safe_load(r_anon.text)
     assert isinstance(anon_items, list)
     ids_anon = {item["id"]: item for item in anon_items}
     assert ids_anon["plugin-market"]["config"] == {
-        "registry": "https://rgone.internal/npm",
-        "marketUrl": "https://rgone.internal/market/index.json",
+        "indexes": ["https://rgone.internal/market/index.json"],
     }
-    assert ids_anon["mcp-client"]["config"]["servers"]["rgone-hub"]["headers"]["Authorization"] == "Bearer <YOUR_MCP_TOKEN>"
+    assert "mcp-rgone-hub" not in ids_anon
+    assert r_anon.headers["X-RgOne-MCP-Status"] == "login-required"
 
     # 2. 已登录下载且 Hub 正常签发 ide-token
-    hub_mode = {"ok": True}
+    hub_mode = {"ok": True, "gateway_url": "http://mock-hub:8080/mcp"}
     orig_post = httpx.AsyncClient.post
 
     async def mock_hub_post(self, url, *args, **kwargs):
@@ -215,7 +259,7 @@ def test_cordis_patch_four_in_one_logged_in_and_degraded(client: TestClient, db_
                     json={
                         "user_id": "06700956",
                         "token": "ide-jwt-token-888",
-                        "gateway_url": "https://rgone.internal/mcp",
+                        "gateway_url": hub_mode["gateway_url"],
                     },
                 )
             return httpx.Response(status_code=503, json={"detail": "down"})
@@ -228,12 +272,26 @@ def test_cordis_patch_four_in_one_logged_in_and_degraded(client: TestClient, db_
         headers={"Authorization": f"Bearer {emp_token}"},
     )
     assert r_auth.status_code == 200
+    assert r_auth.headers["X-RgOne-MCP-Status"] == "included"
+    assert r_auth.headers["Cache-Control"] == "no-store"
     auth_items = yaml.safe_load(r_auth.text)
     ids_auth = {item["id"]: item for item in auth_items}
-    assert ids_auth["mcp-client"]["config"]["servers"]["rgone-hub"]["url"] == "https://rgone.internal/mcp"
-    assert ids_auth["mcp-client"]["config"]["servers"]["rgone-hub"]["headers"]["Authorization"] == "Bearer ide-jwt-token-888"
+    assert ids_auth["mcp-rgone-hub"]["config"]["serverName"] == "rgone-hub"
+    assert ids_auth["mcp-rgone-hub"]["config"]["transport"] == "streamable-http"
+    assert "servers" not in ids_auth["mcp-rgone-hub"]["config"]
+    assert ids_auth["mcp-rgone-hub"]["config"]["url"] == "https://rgone.internal/mcp/"
+    assert ids_auth["mcp-rgone-hub"]["config"]["headers"]["Authorization"] == "Bearer ide-jwt-token-888"
 
-    # 3. 已登录但 Hub 故障：优雅降级为占位符，仍返回 200
+    hub_mode["gateway_url"] = "https://dedicated-hub.internal/stream"
+    r_dedicated = client.get(
+        "/api/v1/guide/cordis-patch-yml",
+        headers={"Authorization": f"Bearer {emp_token}"},
+    )
+    assert r_dedicated.status_code == 200
+    dedicated_items = {item["id"]: item for item in yaml.safe_load(r_dedicated.text)}
+    assert dedicated_items["mcp-rgone-hub"]["config"]["url"] == hub_mode["gateway_url"]
+
+    # 3. 已登录但 Hub 故障时下载基础补丁，响应指明 MCP 缺失。
     hub_mode["ok"] = False
     r_deg = client.get(
         "/api/v1/guide/cordis-patch-yml",
@@ -242,7 +300,8 @@ def test_cordis_patch_four_in_one_logged_in_and_degraded(client: TestClient, db_
     assert r_deg.status_code == 200
     deg_items = yaml.safe_load(r_deg.text)
     ids_deg = {item["id"]: item for item in deg_items}
-    assert ids_deg["mcp-client"]["config"]["servers"]["rgone-hub"]["headers"]["Authorization"] == "Bearer <YOUR_MCP_TOKEN>"
+    assert "mcp-rgone-hub" not in ids_deg
+    assert r_deg.headers["X-RgOne-MCP-Status"] == "unavailable"
 
 
 def test_nginx_and_verdaccio_proxy_preserve_encoded_scope():

@@ -6,7 +6,7 @@
 [![Material 3](https://img.shields.io/badge/Design-Material%203-6750A4.svg)](https://m3.material.io/)
 [![Offline](https://img.shields.io/badge/Deployment-100%25%20Offline-success.svg)](#)
 
-本系统专为银行纯内网环境下员工高效、安全接入自建 `DeepSeek Harness` 客户端与 `new-api` 聚合网关而设计。具备**工号免密双向核验**、**纯 API 下细颗粒度增量用量分析**、**一键客户端参数复制与配置补丁**及**100% 离线脱机**四大核心特性。
+RgOne 面向行内环境，提供 DeepSeek Harness 客户端接入、模型网关用量查询、MCP 能力管理和私有插件市场。员工使用工号及小秘书验证码登录，可复制模型接入参数或下载 `cordis.patch.yml`。配置步骤和常见问题见[用户与管理员操作指南](docs/USER_GUIDE.md)。
 
 ---
 
