@@ -33,13 +33,16 @@ async function portalFromMarket(market) {
     const plugin = result.ok && result.value.entries.find(entry => entry.name === '@rgone/workbench')
     if (!plugin) return
     const origin = new URL(url).origin
-    const verified = plugin.versions.some(({ source }) => (
-      source.type === 'npm' && (source.registry === origin + '/npm' || source.registry === origin + '/npm/')
+    const verified = plugin.versions?.some(({ source }) => (
+      source?.type === 'npm' && (source.registry === origin + '/npm' || source.registry === origin + '/npm/')
     ))
-    return verified ? origin : undefined
+    return { origin, verified: Boolean(verified) }
   }))
-  const origins = new Set(matches.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []))
-  if (origins.size === 1) return origins.values().next().value
+  const found = matches.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : [])
+  const verifiedOrigins = new Set(found.filter(item => item.verified).map(item => item.origin))
+  if (verifiedOrigins.size === 1) return verifiedOrigins.values().next().value
+  const matchedOrigins = new Set(found.map(item => item.origin))
+  if (matchedOrigins.size === 1) return matchedOrigins.values().next().value
 }
 
 module.exports = { workbenchUrl, receivedPrompt, portalFromMarket }

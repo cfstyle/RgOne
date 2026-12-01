@@ -11,6 +11,7 @@ import {
   Clock,
   Cpu,
   Layers,
+  BarChart3,
   UserCheck,
 } from 'lucide-vue-next'
 import type { EChartsType } from 'echarts/core'
@@ -531,7 +532,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="cred-icon-btn md-state-layer"
+              class="cred-icon-btn copy-key-btn md-state-layer"
               :class="{ copied: copiedKey }"
               title="复制 API Key"
               @click="handleCopyKey"
@@ -556,22 +557,34 @@ onBeforeUnmount(() => {
       </div>
     </MdCard>
 
-    <div class="period-grid">
-      <MdCard v-for="period in [{ title: '今日', value: daily }, { title: '本月', value: monthly }]"
-        :key="period.title" variant="filled">
-        <strong>{{ period.title }}</strong>
-        <div class="period-metrics tabular-nums">
-          <span>{{ period.value?.total_tokens?.toLocaleString() ?? '—' }} Token</span>
-          <span>{{ period.value?.total_requests?.toLocaleString() ?? '—' }} 次调用</span>
-        </div>
-      </MdCard>
+    <div class="period-section">
+      <div class="period-section-header">
+        <span class="period-section-title">用量概览</span>
+        <MdButton
+          v-if="embed"
+          variant="outlined"
+          class="compact-trend-btn"
+          :aria-expanded="showDetails"
+          @click="showDetails = !showDetails"
+        >
+          <template #icon><BarChart3 :size="14" /></template>
+          {{ showDetails ? '收起用量趋势' : '展开用量趋势' }}
+        </MdButton>
+      </div>
+      <div class="period-grid">
+        <MdCard v-for="period in [{ title: '今日', value: daily }, { title: '本月', value: monthly }]"
+          :key="period.title" variant="filled">
+          <strong>{{ period.title }}</strong>
+          <div class="period-metrics tabular-nums">
+            <span>{{ period.value?.total_tokens?.toLocaleString() ?? '—' }} Token</span>
+            <span>{{ period.value?.total_requests?.toLocaleString() ?? '—' }} 次调用</span>
+          </div>
+        </MdCard>
+      </div>
     </div>
     <p v-if="summaryError" role="status">
       部分用量摘要暂不可用 <MdButton variant="text" @click="loadSummary">重试</MdButton>
     </p>
-    <MdButton v-if="embed" variant="tonal" :aria-expanded="showDetails" @click="showDetails = !showDetails">
-      {{ showDetails ? '收起用量趋势' : '展开用量趋势' }}
-    </MdButton>
 
     <template v-if="showDetails">
       <!-- 用量看板操作栏 -->
@@ -910,14 +923,24 @@ onBeforeUnmount(() => {
   transition: all 0.2s;
 }
 
+.cred-icon-btn.copy-key-btn {
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
 .cred-icon-btn.copied {
   background-color: var(--sys-status-success-bg);
   color: var(--sys-status-success-text);
 }
 
 .cred-icon-btn.reset-btn {
-  background-color: var(--sys-status-danger-bg);
+  background-color: transparent;
+  border: 1px solid color-mix(in srgb, var(--sys-status-danger-text) 35%, transparent);
   color: var(--sys-status-danger-text);
+}
+
+.cred-icon-btn.reset-btn:hover {
+  background-color: var(--sys-status-danger-bg);
 }
 
 .reset-count-hint {
@@ -1197,6 +1220,29 @@ onBeforeUnmount(() => {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+.period-section {
+  display: grid;
+  gap: 8px;
+}
+
+.period-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.period-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.compact-trend-btn {
+  --md-btn-height: 30px;
+  font-size: 12px;
 }
 
 .period-grid {

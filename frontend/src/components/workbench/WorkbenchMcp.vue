@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, watch } from 'vue'
+import { Compass } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import {
   getPortalCapabilityDetail, getPortalMyMcps, togglePortalServiceEnabled, updatePortalServiceBinding,
@@ -167,7 +168,10 @@ async function saveBinding() {
   <section :class="['mcp-workbench', { 'mcp-workbench--compact': embed }]" aria-label="我的 MCP 快捷装配">
     <header class="mcp-workbench__row">
       <h2>我的 MCP 快捷装配</h2>
-      <MdButton variant="text" @click="discover">前往能力中心发现更多</MdButton>
+      <MdButton variant="outlined" @click="discover">
+        <template #icon><Compass :size="15" /></template>
+        前往能力中心发现更多
+      </MdButton>
     </header>
     <p v-if="unavailable" class="mcp-workbench__hint" role="status">
       MCP 能力暂不可用 <MdButton variant="text" :disabled="loading || pending" @click="load()">重试</MdButton>

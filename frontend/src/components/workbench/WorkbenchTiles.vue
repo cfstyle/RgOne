@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, ExternalLink, EyeOff, Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, ExternalLink, EyeOff, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { AdaptiveModal, MdButton, MdCard, MdSwitch, useToast } from '@/components/m3'
 import { safeTileLink, tileIcons, workbenchApi, type TileDraft, type TileList, type WorkbenchTile } from '@/api/workbench'
@@ -133,7 +133,8 @@ async function activate(tile: WorkbenchTile) {
     <header class="tiles__header">
       <h2>{{ admin ? '全行推荐磁贴' : '业务磁贴' }}</h2>
       <div class="tiles__actions">
-        <MdButton v-if="!admin" variant="text" :disabled="loading || busy" @click="actionError = ''; showingHidden = true">
+        <MdButton v-if="!admin" variant="outlined" :disabled="loading || busy" @click="actionError = ''; showingHidden = true">
+          <template #icon><RotateCcw :size="15" /></template>
           恢复隐藏预置<span v-if="data.hidden_presets.length">（{{ data.hidden_presets.length }}）</span>
         </MdButton>
         <MdButton :disabled="loading || busy" @click="openEditor()">

@@ -56,6 +56,22 @@ test('resolves the workbench portal from a configured DSH index and matching reg
   assert.equal(result, 'http://127.0.0.1:5173')
 })
 
+test('accepts unique /market/index.json origin even when registry port differs under local proxy', async () => {
+  const index = 'http://127.0.0.1:5173/market/index.json'
+  const result = await protocol.portalFromMarket({
+    async listIndexes() {
+      return { ok: true, value: [{ url: index }] }
+    },
+    async search() {
+      return { ok: true, value: { entries: [{
+        name: '@rgone/workbench',
+        versions: [{ source: { type: 'npm', registry: 'http://127.0.0.1:8000/npm' } }],
+      }] } }
+    },
+  })
+  assert.equal(result, 'http://127.0.0.1:5173')
+})
+
 test('falls back to manual setup when two different matching portals are configured', async () => {
   const result = await protocol.portalFromMarket({
     async listIndexes() {
@@ -99,7 +115,7 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
         return { metadata, Component }
       },
     },
-  })
+  }, { portalUrl: 'http://127.0.0.1:5173/plugins' })
 
   assert.equal(registrations.length, 2)
   const sidebar = registrations.find(item => item.slot === 'sidebar.panellist')
@@ -122,7 +138,8 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
   assert.equal(main.entry.metadata.name, 'main')
   assert.equal(main.entry.metadata.key, 'rgone-workbench')
 
-  const { appendPrompt } = main.entry.metadata.inject()
+  const { appendPrompt, defaultOrigin } = main.entry.metadata.inject()
+  assert.equal(defaultOrigin, 'http://127.0.0.1:5173')
   assert.equal(await appendPrompt('分析表格'), true)
   assert.equal(startSessionArgs.sessionId, undefined)
   assert.deepEqual(structuredClone(startSessionArgs.options), {

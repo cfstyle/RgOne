@@ -37,8 +37,25 @@ const styles = `
   color: var(--wb-action-text); border-color: transparent; background: var(--wb-action);
 }
 .rgone-wb-body {
-  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: auto;
+  position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: auto;
 }
+.rgone-wb-frame-host {
+  position: relative; flex: 1 1 0; width: 100%; height: 100%; min-height: 0;
+  background: Canvas;
+}
+.rgone-wb-frame { display: block; width: 100%; height: 100%; border: 0; }
+.rgone-wb-loading {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 12px; background: Canvas; color: var(--wb-muted);
+  font-size: 13px; z-index: 2; transition: opacity .18s ease;
+}
+.rgone-wb-spinner {
+  width: 24px; height: 24px; border-radius: 50%;
+  border: 2.5px solid color-mix(in srgb, CanvasText 16%, transparent);
+  border-top-color: var(--wb-action);
+  animation: rgone-wb-spin .75s linear infinite;
+}
+@keyframes rgone-wb-spin { to { transform: rotate(360deg); } }
 .rgone-wb-form {
   display: grid; gap: 16px; width: min(460px, 100%); margin: 32px auto; padding: 20px;
   border: 1px solid var(--wb-border); border-radius: 14px; background: Canvas;
@@ -54,13 +71,60 @@ const styles = `
 .rgone-wb-help { margin: 0; }
 .rgone-wb-status { margin: 0; padding: 10px 16px; border-top: 1px solid var(--wb-border); flex-shrink: 0; }
 .rgone-wb-connecting { border-top: 0; padding: 24px 16px; }
-.rgone-wb-frame { display: block; flex: 1 1 0; width: 100%; height: 100%; min-height: 0; border: 0; }
 .rgone-wb-copy {
   display: grid; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--wb-border);
   background: var(--wb-surface); flex-shrink: 0;
 }
 .rgone-wb-copy-actions { display: flex; justify-content: flex-end; gap: 8px; }
 `
+
+// Persistent iframe cache & hidden keep-alive host for instant 0ms tab switching.
+let keepAliveHost = null
+const frameCache = new Map()
+
+function ensureKeepAliveHost() {
+  if (typeof document === 'undefined' || !document.body) return null
+  if (!keepAliveHost) {
+    keepAliveHost = document.createElement('div')
+    keepAliveHost.setAttribute('data-rgone-wb-keepalive', 'true')
+    keepAliveHost.style.display = 'none'
+    document.body.appendChild(keepAliveHost)
+  }
+  return keepAliveHost
+}
+
+function getOrCreateFrame(origin, dark) {
+  if (typeof document === 'undefined') return null
+  const url = workbenchUrl(origin, dark)
+  if (!url) return null
+  const key = `${origin}|${dark ? 'dark' : 'light'}`
+  let entry = frameCache.get(key)
+  if (!entry) {
+    const el = document.createElement('iframe')
+    el.src = url.href
+    el.title = title
+    el.sandbox = 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'
+    el.className = 'rgone-wb-frame'
+    entry = {
+      key,
+      el,
+      loaded: false,
+      errored: false,
+      listeners: new Set(),
+    }
+    el.addEventListener('load', () => {
+      entry.loaded = true
+      entry.errored = false
+      for (const listener of entry.listeners) listener()
+    })
+    el.addEventListener('error', () => {
+      entry.errored = true
+      for (const listener of entry.listeners) listener()
+    })
+    frameCache.set(key, entry)
+  }
+  return entry
+}
 
 function isDarkTheme() {
   if (typeof document === 'undefined') return false
@@ -94,15 +158,17 @@ function WorkbenchSidebarIcon() {
   h('rect', { x: 10.25, y: 10.25, width: 5.5, height: 5.5, rx: 1.25 }))
 }
 
-function WorkbenchPanel({ appendPrompt, resolvePortal }) {
-  const frame = useRef(null)
-  const [origin, setOrigin] = useState(savedOrigin)
+function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
+  const mountRef = useRef(null)
+  const frameWindowRef = useRef(null)
+  const [origin, setOrigin] = useState(() => savedOrigin() || defaultOrigin || '')
   const [editing, setEditing] = useState(false)
   const [address, setAddress] = useState(origin)
   const [notice, setNotice] = useState('')
   const [prompt, setPrompt] = useState('')
   const [dark, setDark] = useState(isDarkTheme)
-  const embeddedUrl = origin && workbenchUrl(origin, dark)
+  const [frameState, setFrameState] = useState({ loaded: false, errored: false })
+  const [reloadTick, setReloadTick] = useState(0)
 
   useEffect(() => {
     if (typeof MutationObserver === 'undefined') return
@@ -137,9 +203,47 @@ function WorkbenchPanel({ appendPrompt, resolvePortal }) {
   }, [origin, editing, resolvePortal])
 
   useEffect(() => {
+    if (editing || !origin) {
+      frameWindowRef.current = null
+      return
+    }
+    const host = mountRef.current
+    const entry = getOrCreateFrame(origin, dark)
+    if (!host || !entry) return
+
+    const syncState = () => {
+      setFrameState({ loaded: entry.loaded, errored: entry.errored })
+      frameWindowRef.current = entry.el.contentWindow
+    }
+
+    entry.listeners.add(syncState)
+    host.appendChild(entry.el)
+    syncState()
+
+    let timeoutId = null
+    if (!entry.loaded && !entry.errored) {
+      timeoutId = window.setTimeout(() => {
+        if (!entry.loaded) {
+          setFrameState({ loaded: false, errored: true })
+          setNotice('工作台加载超时，请检查门户地址或网络连接。')
+        }
+      }, 15000)
+    }
+
+    return () => {
+      entry.listeners.delete(syncState)
+      if (timeoutId) window.clearTimeout(timeoutId)
+      const hidden = ensureKeepAliveHost()
+      if (hidden && entry.el.parentNode === host) {
+        hidden.appendChild(entry.el)
+      }
+    }
+  }, [editing, origin, dark, reloadTick])
+
+  useEffect(() => {
     if (editing || !origin) return
     async function onMessage(event) {
-      const text = receivedPrompt(event, frame.current?.contentWindow, origin)
+      const text = receivedPrompt(event, frameWindowRef.current, origin)
       if (!text) return
       let inserted = false
       try {
@@ -175,11 +279,25 @@ function WorkbenchPanel({ appendPrompt, resolvePortal }) {
     setAddress(url.origin)
     setEditing(false)
     setNotice('')
+    setFrameState({ loaded: false, errored: false })
     try {
       window.localStorage.setItem(storageKey, url.origin)
     } catch {
       setNotice('浏览器未保留设置，本次仍可使用。')
     }
+  }
+
+  function retryFrame() {
+    if (!origin) return
+    const key = `${origin}|${dark ? 'dark' : 'light'}`
+    const cached = frameCache.get(key)
+    if (cached) {
+      cached.el.remove()
+      frameCache.delete(key)
+    }
+    setNotice('')
+    setFrameState({ loaded: false, errored: false })
+    setReloadTick(tick => tick + 1)
   }
 
   async function copyPrompt() {
@@ -191,21 +309,27 @@ function WorkbenchPanel({ appendPrompt, resolvePortal }) {
     }
   }
 
+  const showHeader = editing || frameState.errored || !origin
+
   return h('div', {
     className: 'rgone-wb-panel',
     'data-theme': dark ? 'dark' : 'light',
   },
   h('style', null, styles),
-  h('div', { className: 'rgone-wb-header' },
+  showHeader && h('div', { className: 'rgone-wb-header' },
     h('strong', null, title),
     h('div', { className: 'rgone-wb-actions' },
+      frameState.errored && origin && !editing && h('button', {
+        className: 'rgone-wb-button', type: 'button', onClick: retryFrame,
+      }, '重试'),
       origin && !editing && h('button', {
         className: 'rgone-wb-button', type: 'button',
         onClick() { setAddress(origin); setEditing(true); setPrompt(''); setNotice('') },
       }, '更改地址'))),
   h('div', { className: 'rgone-wb-body' },
-    !origin && !editing && h('p', { className: 'rgone-wb-status rgone-wb-connecting', role: 'status' },
-      '正在连接 RgOne 工作台…'),
+    !origin && !editing && h('div', { className: 'rgone-wb-loading', role: 'status' },
+      h('div', { className: 'rgone-wb-spinner', 'aria-hidden': 'true' }),
+      h('span', null, '正在识别 RgOne 工作台…')),
     editing && h('form', { className: 'rgone-wb-form', onSubmit: updateAddress },
       h('p', { className: 'rgone-wb-help' }, '输入你平时访问 RgOne 的门户地址。此地址会保存在当前客户端。'),
       h('label', null, '门户地址',
@@ -219,11 +343,10 @@ function WorkbenchPanel({ appendPrompt, resolvePortal }) {
           onClick() { setAddress(origin); setEditing(false); setNotice('') },
         }, '取消'),
         h('button', { className: 'rgone-wb-button rgone-wb-primary', type: 'submit' }, '打开工作台'))),
-    !editing && embeddedUrl && h('iframe', {
-      ref: frame, src: embeddedUrl.href, title,
-      sandbox: 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox',
-      className: 'rgone-wb-frame',
-    })),
+    !editing && origin && h('div', { ref: mountRef, className: 'rgone-wb-frame-host' },
+      !frameState.loaded && !frameState.errored && h('div', { className: 'rgone-wb-loading', role: 'status' },
+        h('div', { className: 'rgone-wb-spinner', 'aria-hidden': 'true' }),
+        h('span', null, '正在加载工作台…')))),
   notice && h('p', { className: 'rgone-wb-status', role: 'status' }, notice),
   prompt && h('div', { className: 'rgone-wb-copy' },
     h('textarea', { readOnly: true, value: prompt, rows: 3, 'aria-label': '提示词' }),
@@ -270,7 +393,8 @@ async function insertPromptToWorkspace(ctx, prompt) {
 }
 
 exports.inject = ['slots']
-exports.apply = function apply(ctx) {
+exports.apply = function apply(ctx, config) {
+  const defaultOrigin = workbenchUrl(config?.portalUrl ?? ctx.config?.portalUrl ?? '')?.origin ?? ''
   const resolvePortal = async () => portalFromMarket(ctx.get?.('remote.pluginMarket'))
   const appendPrompt = prompt => insertPromptToWorkspace(ctx, prompt)
 
@@ -284,6 +408,6 @@ exports.apply = function apply(ctx) {
   ctx.slots.inject(mainSlot, () => ctx.slots.register({
     name: mainSlot,
     key: pluginId,
-    inject: () => ({ resolvePortal, appendPrompt }),
+    inject: () => ({ resolvePortal, appendPrompt, defaultOrigin }),
   }, WorkbenchPanel))
 }

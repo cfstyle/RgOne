@@ -83,6 +83,7 @@ onBeforeUnmount(() => {
             type="button"
             class="nav-tab md-state-layer"
             :class="{ active: route.path === item.path }"
+            :title="item.label"
             @click="handleNavClick(item.path)"
           >
             <component :is="item.icon" :size="16" />
@@ -212,12 +213,14 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
 }
 
 .brand-box {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
   cursor: pointer;
   user-select: none;
 }
@@ -260,7 +263,9 @@ onBeforeUnmount(() => {
 .nav-links {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .nav-tab {
@@ -271,6 +276,8 @@ onBeforeUnmount(() => {
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--md-sys-color-on-surface-variant);
   transition: all 0.2s;
   cursor: pointer;
@@ -290,6 +297,7 @@ onBeforeUnmount(() => {
 .header-actions {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 10px;
 }
 
@@ -320,6 +328,8 @@ onBeforeUnmount(() => {
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .logout-icon-btn {
@@ -346,6 +356,8 @@ onBeforeUnmount(() => {
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: opacity 0.2s;
 }
@@ -369,6 +381,8 @@ onBeforeUnmount(() => {
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -394,9 +408,26 @@ onBeforeUnmount(() => {
   background-color: var(--md-sys-color-surface-container-lowest);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1240px) {
   .brand-sub {
     display: none;
+  }
+  .header-inner {
+    padding: 0 16px;
+  }
+  .nav-links {
+    gap: 4px;
+  }
+  .nav-tab {
+    padding: 7px 11px;
+    gap: 6px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 1060px) {
+  .nav-tab {
+    padding: 8px 10px;
   }
   .nav-tab span {
     display: none;
