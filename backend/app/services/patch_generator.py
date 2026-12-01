@@ -117,6 +117,16 @@ class PatchGenerator:
                 "indexes": [f"{resolved_base}/market/index.json"],
             },
         })
+        patch_structure.append({
+            "id": "plugin-manager",
+            "name": "@deepseek-ai/dsh-plugin-manager",
+            "config": {
+                "fallbackRegistries": [
+                    "https://registry.npmmirror.com/",
+                    f"{resolved_base}/npm",
+                ],
+            },
+        })
         if resolved_token:
             patch_structure.append({
                 "id": "mcp-rgone-hub",

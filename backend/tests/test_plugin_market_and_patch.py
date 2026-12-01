@@ -244,6 +244,13 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
     assert ids_anon["plugin-market"]["config"] == {
         "indexes": ["https://rgone.internal/market/index.json"],
     }
+    assert ids_anon["plugin-manager"]["name"] == "@deepseek-ai/dsh-plugin-manager"
+    assert ids_anon["plugin-manager"]["config"] == {
+        "fallbackRegistries": [
+            "https://registry.npmmirror.com/",
+            "https://rgone.internal/npm",
+        ],
+    }
     assert "mcp-rgone-hub" not in ids_anon
     assert r_anon.headers["X-RgOne-MCP-Status"] == "login-required"
 
