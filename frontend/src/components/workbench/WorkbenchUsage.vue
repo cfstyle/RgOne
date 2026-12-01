@@ -15,7 +15,7 @@ import {
   UserCheck,
 } from 'lucide-vue-next'
 import type { EChartsType } from 'echarts/core'
-import { AdaptiveModal, MdButton, MdCard, MdChartCard, MdSelect, type SelectOption, type MdTableColumn } from '@/components/m3'
+import { MdButton, MdCard, MdChartCard, MdSelect, type SelectOption, type MdTableColumn } from '@/components/m3'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
@@ -73,18 +73,14 @@ interface LogItem {
   [key: string]: unknown
 }
 
-const showResetConfirm = ref(false)
-
 // 员工凭证信息
 const {
   detail: tokenDetail,
   loading: loadingKey,
   failure: keyFailure,
   claiming: isClaiming,
-  resetting: isResetting,
   reload: reloadKey,
   claim: claimKey,
-  reset: resetKey,
 } = useEmployeeToken()
 const showPlainKey = ref(false)
 const copiedKey = ref(false)
@@ -360,10 +356,6 @@ async function handleCopyKey() {
   }
 }
 
-async function handleConfirmReset() {
-  if (await resetKey()) showResetConfirm.value = false
-}
-
 async function handleTriggerSync() {
   if (syncCooldown.value > 0 || syncing.value) return
   const employeeSession = authStore.empToken
@@ -404,7 +396,6 @@ watch(() => authStore.empToken, (token) => {
 function setEmptyWorkspace() {
   showPlainKey.value = false
   copiedKey.value = false
-  showResetConfirm.value = false
   clearTimeout(copyFeedback)
   clearInterval(syncTimer)
   syncing.value = false
@@ -466,48 +457,44 @@ onBeforeUnmount(() => {
 
 <template>
   <section :class="['workspace-view', { compact: embed }]" aria-label="个人状态与 Token 用量">
-    <!-- 凭证卡片 (纯白 Elevated 浮雕卡片) -->
+    <!-- 极简 1 行身份与 API Key 条 -->
     <MdCard variant="elevated">
-      <div class="credential-card">
+      <div class="credential-card credential-card--inline">
         <div class="cred-left">
           <div class="user-avatar-base">
-            <UserCheck :size="22" />
+            <UserCheck :size="18" />
           </div>
-          <div class="cred-user-info">
-            <div class="user-primary-row">
-              <span class="user-name">{{ tokenDetail?.name || authStore.empName }}</span>
-              <span class="user-empno">· {{ tokenDetail?.emp_no || authStore.empNo }}</span>
-              <span v-if="!tokenDetail" class="status-pill warning">
-                {{ loadingKey ? '读取中' : '待读取 Key' }}
-              </span>
-              <span v-else-if="tokenDetail.status === 'pending_claim' || !tokenDetail.api_key" class="status-pill warning">
-                待申领 Key
-              </span>
-              <span v-else-if="tokenDetail?.status === 'disabled'" class="status-pill danger">
-                Key 已禁用
-              </span>
-              <span v-else class="status-pill success">
-                Key 正常启用
-              </span>
-            </div>
-            <div class="user-dept">{{ tokenDetail?.department || '行内科技业务部' }}</div>
+          <div class="user-inline-meta">
+            <span class="user-name">{{ tokenDetail?.name || authStore.empName }}</span>
+            <span class="user-empno">{{ tokenDetail?.emp_no || authStore.empNo }}</span>
+            <span class="user-dept">{{ tokenDetail?.department || '行内科技业务部' }}</span>
+            <span v-if="!tokenDetail" class="status-pill warning">
+              {{ loadingKey ? '读取中' : '待读取 Key' }}
+            </span>
+            <span v-else-if="tokenDetail.status === 'pending_claim' || !tokenDetail.api_key" class="status-pill warning">
+              待申领 Key
+            </span>
+            <span v-else-if="tokenDetail?.status === 'disabled'" class="status-pill danger">
+              Key 已禁用
+            </span>
+            <span v-else class="status-pill success">
+              Key 正常
+            </span>
           </div>
         </div>
 
         <div class="cred-right">
           <div v-if="!tokenDetail" class="key-control-box">
-            <span class="key-label">专属 API Key：</span>
-            <span role="status">{{ loadingKey ? '正在读取专属 Key…' : keyFailure || '专属 Key 尚未读取' }}</span>
+            <span role="status">{{ loadingKey ? '正在读取 Key…' : keyFailure || 'Key 尚未读取' }}</span>
             <button v-if="!loadingKey" type="button" class="cred-icon-btn md-state-layer" @click="reloadKey">
-              重试读取
+              重试
             </button>
           </div>
           <div v-else-if="tokenDetail.status === 'pending_claim' || !tokenDetail.api_key" class="key-control-box">
-            <span class="key-label">专属 API Key：</span>
-            <code class="key-string pending">已登录，Key 暂未申领成功（网关服务可能未就绪）</code>
+            <code class="key-string pending">Key 暂未申领</code>
             <button
               type="button"
-              class="cred-icon-btn reset-btn md-state-layer"
+              class="cred-icon-btn md-state-layer"
               :disabled="isClaiming"
               title="重新申领"
               @click="claimKey"
@@ -517,7 +504,6 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div v-else class="key-control-box">
-            <span class="key-label">专属 API Key：</span>
             <code class="key-string">
               {{ showPlainKey ? tokenDetail?.api_key : tokenDetail?.masked_key }}
             </code>
@@ -541,25 +527,14 @@ onBeforeUnmount(() => {
               <Copy v-else :size="15" />
               <span>{{ copiedKey ? '已复制' : '复制' }}</span>
             </button>
-            <button
-              type="button"
-              class="cred-icon-btn reset-btn md-state-layer"
-              title="重置专属 Key"
-              @click="showResetConfirm = true"
-            >
-              <RotateCcw :size="14" />
-              <span>重置 Key</span>
-            </button>
           </div>
-          <p v-if="tokenDetail && keyFailure && !showResetConfirm" class="reset-count-hint" role="status">{{ keyFailure }}</p>
-          <div class="reset-count-hint">已重置 {{ tokenDetail?.reset_count || 0 }} 次 · 历史用量数据持续保留</div>
         </div>
       </div>
     </MdCard>
 
     <div class="period-section">
       <div class="period-section-header">
-        <span class="period-section-title">用量概览</span>
+        <h2 class="wb-section-heading">Token 用量概览</h2>
         <MdButton
           v-if="embed"
           variant="outlined"
@@ -803,22 +778,6 @@ onBeforeUnmount(() => {
         </div>
       </MdCard>
     </template>
-
-    <!-- 重置确认弹窗 -->
-    <AdaptiveModal v-model="showResetConfirm" title="重置专属 API 密钥">
-      <div class="reset-modal-body">
-        <p class="warn-text">
-          重置后旧 API Key 将立即失效！客户端需填入新 Key 才能继续调用。历史用量与日志数据将完整保留。
-        </p>
-        <p v-if="keyFailure" class="warn-text" role="status">{{ keyFailure }}</p>
-      </div>
-      <template #actions>
-        <MdButton variant="text" @click="showResetConfirm = false">取消</MdButton>
-        <MdButton :disabled="isResetting" @click="handleConfirmReset">
-          {{ isResetting ? '正在重置…' : '确认重置' }}
-        </MdButton>
-      </template>
-    </AdaptiveModal>
   </section>
 </template>
 
@@ -838,59 +797,67 @@ onBeforeUnmount(() => {
   gap: 20px;
 }
 
+.credential-card--inline {
+  gap: 12px 16px;
+}
+
 .cred-left {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  min-width: 0;
 }
 
 .user-avatar-base {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   background-color: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-surface);
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
-.user-primary-row {
+.user-inline-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 4px;
+  gap: 6px 10px;
+  min-width: 0;
 }
 
 .user-name {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
 }
 
 .user-empno {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--md-sys-color-outline);
 }
 
 .user-dept {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
 .cred-right {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 .key-control-box {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  background-color: var(--md-sys-color-primary-container);
+  gap: 8px;
+  padding: 5px 10px;
+  background-color: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium);
   flex-wrap: wrap;
 }
@@ -1234,10 +1201,11 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
-.period-section-title {
-  font-size: 13px;
+.wb-section-heading {
+  margin: 0;
+  font-size: 16px;
   font-weight: 600;
-  color: var(--md-sys-color-on-surface-variant);
+  color: var(--md-sys-color-on-surface);
 }
 
 .compact-trend-btn {

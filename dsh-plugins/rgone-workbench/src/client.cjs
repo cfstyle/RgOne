@@ -3,7 +3,10 @@ const { portalFromMarket, receivedPrompt, workbenchUrl } = require('./protocol.c
 
 const sidebarSlot = 'sidebar.panellist'
 const mainSlot = 'main'
+const inputLeftSlot = 'conversation.input.left'
+const rightSidebarTabSlot = 'sidebar.right.pane.tab'
 const pluginId = 'rgone-workbench'
+const tilesTabId = 'rgone-tiles'
 const storageKey = 'rgone-workbench.portal'
 const title = 'RgOne 个人工作台'
 const styles = `
@@ -70,12 +73,17 @@ const styles = `
 .rgone-wb-help, .rgone-wb-status { color: var(--wb-muted); font-size: 13px; }
 .rgone-wb-help { margin: 0; }
 .rgone-wb-status { margin: 0; padding: 10px 16px; border-top: 1px solid var(--wb-border); flex-shrink: 0; }
-.rgone-wb-connecting { border-top: 0; padding: 24px 16px; }
 .rgone-wb-copy {
   display: grid; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--wb-border);
   background: var(--wb-surface); flex-shrink: 0;
 }
 .rgone-wb-copy-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.rgone-wb-tiles-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  appearance: none; border: 0; border-radius: 999px; padding: 5px 10px;
+  color: inherit; background: transparent; cursor: pointer; font: inherit; font-size: 13px;
+}
+.rgone-wb-tiles-btn:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
 `
 
 // Persistent iframe cache & hidden keep-alive host for instant 0ms tab switching.
@@ -93,16 +101,16 @@ function ensureKeepAliveHost() {
   return keepAliveHost
 }
 
-function getOrCreateFrame(origin, dark) {
+function getOrCreateFrame(origin, dark, mode = '') {
   if (typeof document === 'undefined') return null
-  const url = workbenchUrl(origin, dark)
+  const url = workbenchUrl(origin, dark, mode)
   if (!url) return null
-  const key = `${origin}|${dark ? 'dark' : 'light'}`
+  const key = `${origin}|${mode || 'full'}|${dark ? 'dark' : 'light'}`
   let entry = frameCache.get(key)
   if (!entry) {
     const el = document.createElement('iframe')
     el.src = url.href
-    el.title = title
+    el.title = mode === 'tiles' ? 'RgOne 业务磁贴' : title
     el.sandbox = 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'
     el.className = 'rgone-wb-frame'
     entry = {
@@ -140,10 +148,10 @@ function savedOrigin() {
   }
 }
 
-function WorkbenchSidebarIcon() {
+function WorkbenchSidebarIcon({ size = 18 } = {}) {
   return h('svg', {
-    width: 18,
-    height: 18,
+    width: size,
+    height: size,
     viewBox: '0 0 18 18',
     fill: 'none',
     stroke: 'currentColor',
@@ -158,7 +166,20 @@ function WorkbenchSidebarIcon() {
   h('rect', { x: 10.25, y: 10.25, width: 5.5, height: 5.5, rx: 1.25 }))
 }
 
-function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
+function TilesTriggerButton({ onOpenTiles }) {
+  return h('span', null,
+    h('style', null, styles),
+    h('button', {
+      type: 'button',
+      className: 'rgone-wb-tiles-btn',
+      title: '打开业务磁贴',
+      onClick: onOpenTiles,
+    },
+    WorkbenchSidebarIcon({ size: 14 }),
+    h('span', null, '磁贴')))
+}
+
+function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' }) {
   const mountRef = useRef(null)
   const frameWindowRef = useRef(null)
   const [origin, setOrigin] = useState(() => savedOrigin() || defaultOrigin || '')
@@ -169,6 +190,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
   const [dark, setDark] = useState(isDarkTheme)
   const [frameState, setFrameState] = useState({ loaded: false, errored: false })
   const [reloadTick, setReloadTick] = useState(0)
+  const isTiles = mode === 'tiles'
 
   useEffect(() => {
     if (typeof MutationObserver === 'undefined') return
@@ -208,7 +230,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
       return
     }
     const host = mountRef.current
-    const entry = getOrCreateFrame(origin, dark)
+    const entry = getOrCreateFrame(origin, dark, mode)
     if (!host || !entry) return
 
     const syncState = () => {
@@ -225,7 +247,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
       timeoutId = window.setTimeout(() => {
         if (!entry.loaded) {
           setFrameState({ loaded: false, errored: true })
-          setNotice('工作台加载超时，请检查门户地址或网络连接。')
+          setNotice(isTiles ? '磁贴加载超时，请检查门户地址或网络连接。' : '工作台加载超时，请检查门户地址或网络连接。')
         }
       }, 15000)
     }
@@ -238,7 +260,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
         hidden.appendChild(entry.el)
       }
     }
-  }, [editing, origin, dark, reloadTick])
+  }, [editing, origin, dark, mode, isTiles, reloadTick])
 
   useEffect(() => {
     if (editing || !origin) return
@@ -289,7 +311,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
 
   function retryFrame() {
     if (!origin) return
-    const key = `${origin}|${dark ? 'dark' : 'light'}`
+    const key = `${origin}|${mode || 'full'}|${dark ? 'dark' : 'light'}`
     const cached = frameCache.get(key)
     if (cached) {
       cached.el.remove()
@@ -317,7 +339,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
   },
   h('style', null, styles),
   showHeader && h('div', { className: 'rgone-wb-header' },
-    h('strong', null, title),
+    h('strong', null, isTiles ? '业务磁贴' : title),
     h('div', { className: 'rgone-wb-actions' },
       frameState.errored && origin && !editing && h('button', {
         className: 'rgone-wb-button', type: 'button', onClick: retryFrame,
@@ -329,7 +351,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
   h('div', { className: 'rgone-wb-body' },
     !origin && !editing && h('div', { className: 'rgone-wb-loading', role: 'status' },
       h('div', { className: 'rgone-wb-spinner', 'aria-hidden': 'true' }),
-      h('span', null, '正在识别 RgOne 工作台…')),
+      h('span', null, isTiles ? '正在连接业务磁贴…' : '正在识别 RgOne 工作台…')),
     editing && h('form', { className: 'rgone-wb-form', onSubmit: updateAddress },
       h('p', { className: 'rgone-wb-help' }, '输入你平时访问 RgOne 的门户地址。此地址会保存在当前客户端。'),
       h('label', null, '门户地址',
@@ -346,7 +368,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
     !editing && origin && h('div', { ref: mountRef, className: 'rgone-wb-frame-host' },
       !frameState.loaded && !frameState.errored && h('div', { className: 'rgone-wb-loading', role: 'status' },
         h('div', { className: 'rgone-wb-spinner', 'aria-hidden': 'true' }),
-        h('span', null, '正在加载工作台…')))),
+        h('span', null, isTiles ? '正在加载业务磁贴…' : '正在加载工作台…')))),
   notice && h('p', { className: 'rgone-wb-status', role: 'status' }, notice),
   prompt && h('div', { className: 'rgone-wb-copy' },
     h('textarea', { readOnly: true, value: prompt, rows: 3, 'aria-label': '提示词' }),
@@ -356,6 +378,24 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin }) {
         onClick() { setPrompt(''); setNotice('') },
       }, '收起'),
       h('button', { className: 'rgone-wb-button rgone-wb-primary', type: 'button', onClick: copyPrompt }, '复制提示词'))))
+}
+
+function insertPromptToSession(ctx, prompt, sessionId) {
+  try {
+    const sessions = ctx.get?.('sessions')
+    const targetId = sessionId ?? sessions?.activeId ?? sessions?.active?.id ?? sessions?.current?.id ?? sessions?.activeSessionId
+    const binding = typeof sessions?.binding === 'function' && targetId ? sessions.binding(targetId) : undefined
+    const input = binding?.ctx?.get?.('conversation')?.input
+    if (input && typeof input.requestDraftInitialization === 'function') {
+      return input.requestDraftInitialization(binding, {
+        prompt,
+        whenDraftExists: 'append',
+      }) === 'applied'
+    }
+  } catch {
+    return false
+  }
+  return false
 }
 
 async function insertPromptToWorkspace(ctx, prompt) {
@@ -374,21 +414,24 @@ async function insertPromptToWorkspace(ctx, prompt) {
     // Fall through to active session draft fallback.
   }
 
-  try {
-    const sessions = ctx.get?.('sessions')
-    const activeId = sessions?.activeId ?? sessions?.active?.id ?? sessions?.current?.id ?? sessions?.activeSessionId
-    const binding = typeof sessions?.binding === 'function' && activeId ? sessions.binding(activeId) : undefined
-    const input = binding?.ctx?.get?.('conversation')?.input
-    if (input && typeof input.requestDraftInitialization === 'function') {
-      return input.requestDraftInitialization(binding, {
-        prompt,
-        whenDraftExists: 'append',
-      }) === 'applied'
-    }
-  } catch {
-    return false
-  }
+  return insertPromptToSession(ctx, prompt)
+}
 
+function openTilesView(ctx) {
+  const sidebarRight = ctx.get?.('sidebarRight') ?? ctx.get?.('sidebarRightTabs')
+  if (sidebarRight) {
+    const opener = sidebarRight.open ?? sidebarRight.select ?? sidebarRight.setActiveTab ?? sidebarRight.setActive ?? sidebarRight.show
+    if (typeof opener === 'function') {
+      opener.call(sidebarRight, tilesTabId)
+      return true
+    }
+  }
+  const uiWorkspace = ctx.get?.('uiWorkspace')
+  const mainOpener = uiWorkspace?.openPanel ?? uiWorkspace?.selectPanel ?? ctx.get?.('sidebar')?.select ?? ctx.get?.('layout')?.openMain
+  if (typeof mainOpener === 'function') {
+    mainOpener.call(uiWorkspace ?? ctx.get?.('sidebar') ?? ctx.get?.('layout'), pluginId)
+    return true
+  }
   return false
 }
 
@@ -396,7 +439,7 @@ exports.inject = ['slots']
 exports.apply = function apply(ctx, config) {
   const defaultOrigin = workbenchUrl(config?.portalUrl ?? '')?.origin ?? ''
   const resolvePortal = async () => portalFromMarket(ctx.get?.('remote.pluginMarket'))
-  const appendPrompt = prompt => insertPromptToWorkspace(ctx, prompt)
+  const appendWorkspacePrompt = prompt => insertPromptToWorkspace(ctx, prompt)
 
   ctx.slots.inject(sidebarSlot, () => ctx.slots.register({
     name: sidebarSlot,
@@ -408,6 +451,28 @@ exports.apply = function apply(ctx, config) {
   ctx.slots.inject(mainSlot, () => ctx.slots.register({
     name: mainSlot,
     key: pluginId,
-    inject: () => ({ resolvePortal, appendPrompt, defaultOrigin }),
+    inject: () => ({ resolvePortal, appendPrompt: appendWorkspacePrompt, defaultOrigin, mode: '' }),
   }, WorkbenchPanel))
+
+  ctx.slots.inject(rightSidebarTabSlot, () => ctx.slots.register({
+    name: rightSidebarTabSlot,
+    id: tilesTabId,
+    label: '磁贴',
+    order: 20,
+    inject: sessionId => ({
+      resolvePortal,
+      appendPrompt: prompt => insertPromptToSession(ctx, prompt, sessionId),
+      defaultOrigin,
+      mode: 'tiles',
+    }),
+  }, WorkbenchPanel))
+
+  ctx.slots.inject(inputLeftSlot, () => ctx.slots.register({
+    name: inputLeftSlot,
+    id: tilesTabId,
+    label: '磁贴',
+    inject: () => ({
+      onOpenTiles: () => openTilesView(ctx),
+    }),
+  }, TilesTriggerButton))
 }

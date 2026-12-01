@@ -28,6 +28,7 @@ import type {
   SystemStatusResponse,
   ToolExecuteResponse,
   ToolPolicyUpdateRequest,
+  UserMcpUsageSummary,
   UserClientConfig,
   UserMcpDetail,
 } from '@/types/mcp'
@@ -309,6 +310,16 @@ async function mcpFetchBlob(scope: McpAuthScope, path: string): Promise<Blob> {
 
 export function getPortalOverview(signal?: AbortSignal): Promise<PortalOverview> {
   return mcpFetch<PortalOverview>('portal', '/portal/overview', { signal })
+}
+
+export function getPortalMyUsage(
+  signal?: AbortSignal,
+  isolateUnauthorized?: boolean,
+): Promise<UserMcpUsageSummary> {
+  return mcpFetch<UserMcpUsageSummary>('portal', '/portal/my-usage', {
+    signal,
+    isolateUnauthorized,
+  })
 }
 
 export function getPortalCapabilities(

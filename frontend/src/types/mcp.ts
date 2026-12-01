@@ -281,6 +281,28 @@ export interface PortalOverview {
   daily_trends: PortalTrendItem[]
 }
 
+export interface UserMcpUsageTopService {
+  service_id: string
+  service_name: string
+  calls: number
+  success_rate: number
+}
+
+export interface UserMcpUsageTrendItem {
+  date: string
+  calls: number
+  success_calls: number
+}
+
+export interface UserMcpUsageSummary {
+  today_calls: number
+  month_calls: number
+  total_calls: number
+  success_rate: number
+  top_services: UserMcpUsageTopService[]
+  daily_trends: UserMcpUsageTrendItem[]
+}
+
 export interface UserMcpDetail {
   service_id: string
   service_name: string

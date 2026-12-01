@@ -8,7 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
 import TileEditor from './TileEditor.vue'
 
-const props = defineProps<{ admin?: boolean; embed?: boolean }>()
+const props = defineProps<{ admin?: boolean; embed?: boolean; tilesOnly?: boolean }>()
 const router = useRouter()
 const auth = useAuthStore()
 const toast = useToast()
@@ -129,7 +129,10 @@ async function activate(tile: WorkbenchTile) {
 </script>
 
 <template>
-  <section :class="['tiles', { 'tiles--compact': embed }]" :aria-label="admin ? '全行推荐磁贴' : '业务磁贴'">
+  <section
+    :class="['tiles', { 'tiles--compact': embed, 'tiles--sidebar': tilesOnly }]"
+    :aria-label="admin ? '全行推荐磁贴' : '业务磁贴'"
+  >
     <header class="tiles__header">
       <h2>{{ admin ? '全行推荐磁贴' : '业务磁贴' }}</h2>
       <div class="tiles__actions">
@@ -230,7 +233,12 @@ async function activate(tile: WorkbenchTile) {
 <style scoped>
 .tiles { display: grid; gap: 14px; min-width: 0; }
 .tiles--compact { --md-card-padding: 12px; }
-.tiles h2 { font-size: 1.25rem; }
+.tiles h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
 .tiles h3 { font-size: 1rem; }
 .tiles__header, .tiles__metadata, .tiles__actions, .tiles__hidden {
   display: flex;
@@ -241,6 +249,7 @@ async function activate(tile: WorkbenchTile) {
 .tiles__header, .tiles__hidden { justify-content: space-between; }
 .tiles__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; }
 .tiles--compact .tiles__grid { grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr)); }
+.tiles--sidebar .tiles__grid { grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: 10px; }
 .tiles__metadata { color: var(--md-sys-color-on-surface-variant); font-size: .8rem; overflow-wrap: anywhere; }
 .tiles__badge {
   background: var(--md-sys-color-secondary-container);

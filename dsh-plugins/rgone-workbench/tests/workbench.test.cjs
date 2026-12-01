@@ -23,6 +23,8 @@ function loadClientModule() {
 test('constructs an embed URL and rejects unsafe portal addresses', () => {
   assert.equal(protocol.workbenchUrl('http://127.0.0.1:5173/plugins?x=1#top', true).href,
     'http://127.0.0.1:5173/embed/workbench?theme=dark')
+  assert.equal(protocol.workbenchUrl('http://127.0.0.1:5173/plugins', true, 'tiles').href,
+    'http://127.0.0.1:5173/embed/workbench?mode=tiles&theme=dark')
   for (const url of ['javascript:alert(1)', 'file:///workbench', 'https://name:pw@portal.example']) {
     assert.equal(protocol.workbenchUrl(url), undefined)
   }
@@ -131,11 +133,15 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
 
   client.apply(strictCtx, { portalUrl: 'http://127.0.0.1:5173/plugins' })
 
-  assert.equal(registrations.length, 2)
+  assert.equal(registrations.length, 4)
   const sidebar = registrations.find(item => item.slot === 'sidebar.panellist')
   const main = registrations.find(item => item.slot === 'main')
+  const rightTab = registrations.find(item => item.slot === 'sidebar.right.pane.tab')
+  const inputLeft = registrations.find(item => item.slot === 'conversation.input.left')
   assert.ok(sidebar)
   assert.ok(main)
+  assert.ok(rightTab)
+  assert.ok(inputLeft)
 
   assert.deepEqual(structuredClone(sidebar.entry.metadata), {
     name: 'sidebar.panellist',
@@ -151,9 +157,12 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
 
   assert.equal(main.entry.metadata.name, 'main')
   assert.equal(main.entry.metadata.key, 'rgone-workbench')
+  assert.equal(rightTab.entry.metadata.id, 'rgone-tiles')
+  assert.equal(inputLeft.entry.metadata.id, 'rgone-tiles')
 
-  const { appendPrompt, defaultOrigin } = main.entry.metadata.inject()
+  const { appendPrompt, defaultOrigin, mode } = main.entry.metadata.inject()
   assert.equal(defaultOrigin, 'http://127.0.0.1:5173')
+  assert.equal(mode, '')
   assert.equal(await appendPrompt('分析表格'), true)
   assert.equal(startSessionArgs.sessionId, undefined)
   assert.deepEqual(structuredClone(startSessionArgs.options), {
@@ -163,6 +172,62 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
 
   startSessionResult = false
   assert.equal(await appendPrompt('分析表格'), false)
+})
+
+test('opens right sidebar tiles tab or falls back to main panel and inserts prompt in-place', () => {
+  const client = loadClientModule()
+  const registrations = []
+  let openedRightTab = null
+  let openedMainPanel = null
+  let draftOptions = null
+  const input = {
+    requestDraftInitialization(target, options) {
+      assert.equal(target, binding)
+      draftOptions = options
+      return 'applied'
+    },
+  }
+  const binding = { ctx: { get: name => name === 'conversation' ? { input } : undefined } }
+
+  let useRightSidebar = true
+  const strictCtx = createStrictCtx({
+    get: name => {
+      if (name === 'sidebarRight' && useRightSidebar) {
+        return { open: id => { openedRightTab = id } }
+      }
+      if (name === 'uiWorkspace') {
+        return { openPanel: id => { openedMainPanel = id } }
+      }
+      if (name === 'sessions') {
+        return { binding: id => id === 'session-9' ? binding : undefined }
+      }
+      return undefined
+    },
+    slots: {
+      inject(slot, register) {
+        registrations.push({ slot, entry: register() })
+      },
+      register(metadata, Component) {
+        return { metadata, Component }
+      },
+    },
+  }, client.inject)
+
+  client.apply(strictCtx)
+  const inputLeft = registrations.find(item => item.slot === 'conversation.input.left')
+  const rightTab = registrations.find(item => item.slot === 'sidebar.right.pane.tab')
+
+  assert.equal(inputLeft.entry.metadata.inject().onOpenTiles(), true)
+  assert.equal(openedRightTab, 'rgone-tiles')
+
+  useRightSidebar = false
+  assert.equal(inputLeft.entry.metadata.inject().onOpenTiles(), true)
+  assert.equal(openedMainPanel, 'rgone-workbench')
+
+  const { appendPrompt, mode } = rightTab.entry.metadata.inject('session-9')
+  assert.equal(mode, 'tiles')
+  assert.equal(appendPrompt('查询持仓'), true)
+  assert.deepEqual(structuredClone(draftOptions), { prompt: '查询持仓', whenDraftExists: 'append' })
 })
 
 test('falls back to active session draft when uiWorkspace is unavailable', async () => {

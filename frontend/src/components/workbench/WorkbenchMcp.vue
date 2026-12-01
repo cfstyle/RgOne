@@ -225,7 +225,12 @@ async function saveBinding() {
 .mcp-workbench--compact { --md-card-padding: 12px; }
 .mcp-workbench__row, .mcp-workbench__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mcp-workbench__row { justify-content: space-between; overflow-wrap: anywhere; }
-.mcp-workbench h2 { font-size: 1.25rem; }
+.mcp-workbench h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
 .mcp-workbench h3 { font-size: 1rem; margin-bottom: 4px; }
 .mcp-workbench__hint { color: var(--md-sys-color-on-surface-variant); }
 .mcp-workbench__error { color: var(--md-sys-color-error); }

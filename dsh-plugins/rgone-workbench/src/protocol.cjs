@@ -1,9 +1,12 @@
-function workbenchUrl(value, dark = false) {
+function workbenchUrl(value, dark = false, mode = '') {
   try {
     const url = new URL(value)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return
     url.pathname = '/embed/workbench'
-    url.search = dark ? 'theme=dark' : 'theme=light'
+    const params = new URLSearchParams()
+    if (mode) params.set('mode', mode)
+    params.set('theme', dark ? 'dark' : 'light')
+    url.search = params.toString()
     url.hash = ''
     return url
   } catch {
