@@ -89,6 +89,18 @@ test('falls back to manual setup when two different matching portals are configu
   assert.equal(result, undefined)
 })
 
+function createStrictCtx(target, injectList) {
+  const allowed = new Set([...injectList, 'get'])
+  return new Proxy(target, {
+    get(obj, prop, receiver) {
+      if (typeof prop === 'string' && !allowed.has(prop)) {
+        throw new Error(`cannot get property "${prop}" without inject`)
+      }
+      return Reflect.get(obj, prop, receiver)
+    },
+  })
+}
+
 test('registers sidebar.panellist and main slots in root scope and bridges prompts via uiWorkspace', async () => {
   const client = loadClientModule()
   assert.deepEqual(structuredClone(client.inject), ['slots'])
@@ -105,7 +117,7 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
     },
   }
 
-  client.apply({
+  const strictCtx = createStrictCtx({
     get: name => services[name],
     slots: {
       inject(slot, register) {
@@ -115,7 +127,9 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
         return { metadata, Component }
       },
     },
-  }, { portalUrl: 'http://127.0.0.1:5173/plugins' })
+  }, client.inject)
+
+  client.apply(strictCtx, { portalUrl: 'http://127.0.0.1:5173/plugins' })
 
   assert.equal(registrations.length, 2)
   const sidebar = registrations.find(item => item.slot === 'sidebar.panellist')

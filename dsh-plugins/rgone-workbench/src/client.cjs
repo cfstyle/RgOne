@@ -394,7 +394,7 @@ async function insertPromptToWorkspace(ctx, prompt) {
 
 exports.inject = ['slots']
 exports.apply = function apply(ctx, config) {
-  const defaultOrigin = workbenchUrl(config?.portalUrl ?? ctx.config?.portalUrl ?? '')?.origin ?? ''
+  const defaultOrigin = workbenchUrl(config?.portalUrl ?? '')?.origin ?? ''
   const resolvePortal = async () => portalFromMarket(ctx.get?.('remote.pluginMarket'))
   const appendPrompt = prompt => insertPromptToWorkspace(ctx, prompt)
 
