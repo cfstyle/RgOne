@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, ExternalLink, EyeOff, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, ExternalLink, EyeOff, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
-import { AdaptiveModal, MdButton, MdCard, MdSwitch, useToast } from '@/components/m3'
+import { AdaptiveModal, MdButton, MdCard, MdInput, MdSwitch, useToast } from '@/components/m3'
 import { safeTileLink, tileIcons, workbenchApi, type TileDraft, type TileList, type WorkbenchTile } from '@/api/workbench'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -14,6 +14,24 @@ const auth = useAuthStore()
 const toast = useToast()
 const data = ref<TileList>({ tiles: [], hidden_presets: [] })
 const personal = computed(() => data.value.tiles.filter(tile => tile.owner_emp_no !== null))
+const typeFilter = ref<'all' | 'prompt' | 'link'>('all')
+const searchQuery = ref('')
+const promptCount = computed(() => data.value.tiles.filter(tile => tile.tile_type === 'prompt').length)
+const linkCount = computed(() => data.value.tiles.filter(tile => tile.tile_type === 'link').length)
+const filteredTiles = computed(() => {
+  const kw = searchQuery.value.trim().toLowerCase()
+  return data.value.tiles.filter(tile => {
+    if (typeFilter.value !== 'all' && tile.tile_type !== typeFilter.value) return false
+    if (!kw) return true
+    return [tile.title, tile.subtitle, tile.category, tile.payload]
+      .some(field => typeof field === 'string' && field.toLowerCase().includes(kw))
+  })
+})
+const hasActiveFilter = computed(() => typeFilter.value !== 'all' || searchQuery.value.trim() !== '')
+function resetFilters() {
+  typeFilter.value = 'all'
+  searchQuery.value = ''
+}
 const loading = ref(false)
 const busy = ref(false)
 const loadError = ref('')
@@ -47,6 +65,7 @@ watch(() => props.admin ? auth.adminToken : auth.empToken, token => {
   loading.value = false
   loadError.value = ''
   actionError.value = ''
+  resetFilters()
   if (token) void load()
 }, { immediate: true })
 
@@ -120,8 +139,16 @@ async function activate(tile: WorkbenchTile) {
     return
   }
   try {
-    if (link.internal) await router.push(link.url)
-    else window.open(link.url, '_blank', 'noopener,noreferrer')
+    if (link.internal) {
+      if (props.embed || props.tilesOnly) {
+        const path = link.url.startsWith('/') ? link.url : `/${link.url}`
+        window.open(`${window.location.origin}${path}`, '_blank', 'noopener,noreferrer')
+      } else {
+        await router.push(link.url)
+      }
+    } else {
+      window.open(link.url, '_blank', 'noopener,noreferrer')
+    }
   } catch {
     toast.error('无法打开磁贴链接')
   }
@@ -147,27 +174,78 @@ async function activate(tile: WorkbenchTile) {
       </div>
     </header>
 
+    <div v-if="data.tiles.length" class="tiles__filters">
+      <div class="tiles__filter-pills" role="group" aria-label="磁贴类型筛选">
+        <button
+          type="button"
+          class="tiles__filter-pill md-state-layer"
+          :class="{ 'is-active': typeFilter === 'all' }"
+          @click="typeFilter = 'all'"
+        >
+          全部 ({{ data.tiles.length }})
+        </button>
+        <button
+          type="button"
+          class="tiles__filter-pill md-state-layer"
+          :class="{ 'is-active': typeFilter === 'prompt' }"
+          @click="typeFilter = 'prompt'"
+        >
+          提示词 ({{ promptCount }})
+        </button>
+        <button
+          type="button"
+          class="tiles__filter-pill md-state-layer"
+          :class="{ 'is-active': typeFilter === 'link' }"
+          @click="typeFilter = 'link'"
+        >
+          直达链接 ({{ linkCount }})
+        </button>
+      </div>
+      <div class="tiles__search">
+        <MdInput
+          v-model="searchQuery"
+          size="sm"
+          clearable
+          placeholder="搜索名称、分类或内容…"
+        >
+          <template #prefix><Search :size="14" /></template>
+        </MdInput>
+      </div>
+    </div>
+
     <p v-if="loadError" role="status">
       {{ loadError }} <MdButton variant="text" :disabled="loading || busy" @click="load()">重试</MdButton>
     </p>
     <p v-else-if="loading && !data.tiles.length" role="status">正在加载磁贴…</p>
     <p v-else-if="!data.tiles.length">{{ admin ? '暂无全行推荐磁贴' : '暂无业务磁贴' }}</p>
+    <div v-else-if="!filteredTiles.length" class="tiles__empty-filter">
+      <span>未找到匹配的业务磁贴</span>
+      <MdButton v-if="hasActiveFilter" variant="outlined" @click="resetFilters">清空筛选</MdButton>
+    </div>
     <p v-if="actionError && !editing && !deleting && !showingHidden" class="tiles__error" role="alert">{{ actionError }}</p>
 
-    <div class="tiles__grid">
-      <MdCard v-for="tile in data.tiles" :key="tile.id" :variant="tile.owner_emp_no === null ? 'tonal' : 'elevated'">
+    <div v-if="filteredTiles.length" class="tiles__grid">
+      <MdCard
+        v-for="tile in filteredTiles"
+        :key="tile.id"
+        :variant="tile.owner_emp_no === null ? 'tonal' : 'elevated'"
+        :class="['tiles__card', tile.tile_type === 'link' ? 'tiles__card--link' : 'tiles__card--prompt']"
+      >
         <div class="tiles__metadata">
           <span v-if="!admin && tile.owner_emp_no === null" class="tiles__badge">推荐</span>
           <span v-if="tile.category">{{ tile.category }}</span>
-          <span>{{ tile.tile_type === 'prompt' ? '提示词' : '直达链接' }}</span>
+          <span :class="['tiles__type-pill', tile.tile_type === 'link' ? 'tiles__type-pill--link' : 'tiles__type-pill--prompt']">
+            {{ tile.tile_type === 'prompt' ? '提示词' : '直达链接' }}
+          </span>
           <span v-if="!tile.is_enabled">已停用</span>
           <span v-if="admin">排序 {{ tile.sort_order }}</span>
         </div>
         <button v-if="!admin" type="button" class="tiles__launch md-state-layer"
           :disabled="!tile.is_enabled" @click="activate(tile)">
           <component :is="tileIcons[tile.icon]" :size="22" aria-hidden="true" />
-          <span><strong>{{ tile.title }}</strong><small v-if="tile.subtitle">{{ tile.subtitle }}</small></span>
-          <ExternalLink v-if="tile.tile_type === 'link'" :size="16" aria-hidden="true" />
+          <span class="tiles__launch-text"><strong>{{ tile.title }}</strong><small v-if="tile.subtitle">{{ tile.subtitle }}</small></span>
+          <span v-if="tile.tile_type === 'prompt'" class="tiles__action-hint">填入</span>
+          <ExternalLink v-else :size="16" class="tiles__link-icon" aria-hidden="true" />
         </button>
         <div v-else class="tiles__launch">
           <component :is="tileIcons[tile.icon]" :size="22" aria-hidden="true" />
@@ -247,15 +325,84 @@ async function activate(tile: WorkbenchTile) {
   gap: 8px;
 }
 .tiles__header, .tiles__hidden { justify-content: space-between; }
+.tiles__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.tiles__filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tiles__filter-pill {
+  appearance: none;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  transition: background-color 0.18s, color 0.18s, border-color 0.18s;
+}
+.tiles__filter-pill.is-active {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: transparent;
+  font-weight: 600;
+}
+.tiles__search {
+  flex: 1 1 200px;
+  max-width: 280px;
+  min-width: 160px;
+}
+.tiles--sidebar .tiles__search {
+  max-width: none;
+  flex-basis: 100%;
+}
+.tiles__empty-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13px;
+}
 .tiles__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; }
 .tiles--compact .tiles__grid { grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr)); }
 .tiles--sidebar .tiles__grid { grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: 10px; }
+.tiles__card--link {
+  border-inline-start: 3px solid var(--md-sys-color-tertiary);
+}
 .tiles__metadata { color: var(--md-sys-color-on-surface-variant); font-size: .8rem; overflow-wrap: anywhere; }
 .tiles__badge {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
   border-radius: var(--md-sys-shape-corner-full);
   padding: 2px 8px;
+}
+.tiles__type-pill {
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.tiles__type-pill--prompt {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.tiles__type-pill--link {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
 }
 .tiles__launch {
   display: flex;
@@ -268,6 +415,20 @@ async function activate(tile: WorkbenchTile) {
   margin: 4px 0;
   overflow-wrap: anywhere;
   border-radius: var(--md-sys-shape-corner-small);
+}
+.tiles__launch-text { flex: 1 1 0; min-width: 0; }
+.tiles__action-hint {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.tiles__link-icon {
+  flex: none;
+  color: var(--md-sys-color-tertiary);
 }
 .tiles__launch svg { flex: none; }
 .tiles__launch small { display: block; color: var(--md-sys-color-on-surface-variant); }
