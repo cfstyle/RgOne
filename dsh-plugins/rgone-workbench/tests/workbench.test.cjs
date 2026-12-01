@@ -92,7 +92,7 @@ test('falls back to manual setup when two different matching portals are configu
 })
 
 function createStrictCtx(target, injectList) {
-  const allowed = new Set([...injectList, 'get'])
+  const allowed = new Set([...injectList, 'get', 'inject', 'effect'])
   return new Proxy(target, {
     get(obj, prop, receiver) {
       if (typeof prop === 'string' && !allowed.has(prop)) {
@@ -101,6 +101,13 @@ function createStrictCtx(target, injectList) {
       return Reflect.get(obj, prop, receiver)
     },
   })
+}
+
+function registerWithKeyedCheck(metadata, Component) {
+  if ((metadata.name === 'main' || metadata.name === 'sidebar.right.pane.tab') && !metadata.key) {
+    throw new Error(`keyed slot "${metadata.name}" requires options.key`)
+  }
+  return { metadata, Component }
 }
 
 test('registers sidebar.panellist and main slots in root scope and bridges prompts via uiWorkspace', async () => {
@@ -125,9 +132,7 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
       inject(slot, register) {
         registrations.push({ slot, entry: register() })
       },
-      register(metadata, Component) {
-        return { metadata, Component }
-      },
+      register: registerWithKeyedCheck,
     },
   }, client.inject)
 
@@ -157,7 +162,9 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
 
   assert.equal(main.entry.metadata.name, 'main')
   assert.equal(main.entry.metadata.key, 'rgone-workbench')
-  assert.equal(rightTab.entry.metadata.id, 'rgone-tiles')
+  assert.equal(rightTab.entry.metadata.name, 'sidebar.right.pane.tab')
+  assert.equal(rightTab.entry.metadata.key, 'rgone-tiles')
+  assert.equal(rightTab.entry.metadata.id, undefined)
   assert.equal(inputLeft.entry.metadata.id, 'rgone-tiles')
 
   const { appendPrompt, defaultOrigin, mode } = main.entry.metadata.inject()
@@ -190,10 +197,11 @@ test('opens right sidebar tiles tab or falls back to main panel and inserts prom
   const binding = { ctx: { get: name => name === 'conversation' ? { input } : undefined } }
 
   let useRightSidebar = true
+  let registeredRightTab = null
   const strictCtx = createStrictCtx({
     get: name => {
       if (name === 'sidebarRight' && useRightSidebar) {
-        return { open: id => { openedRightTab = id } }
+        return { openTab: id => { openedRightTab = id } }
       }
       if (name === 'uiWorkspace') {
         return { openPanel: id => { openedMainPanel = id } }
@@ -203,17 +211,29 @@ test('opens right sidebar tiles tab or falls back to main panel and inserts prom
       }
       return undefined
     },
+    inject(deps, cb) {
+      assert.deepEqual(deps, ['sidebarRightTabs'])
+      const subCtx = createStrictCtx({
+        effect: fn => fn(),
+        sidebarRightTabs: {
+          register: opts => { registeredRightTab = opts },
+        },
+      }, deps)
+      cb(subCtx)
+    },
     slots: {
       inject(slot, register) {
         registrations.push({ slot, entry: register() })
       },
-      register(metadata, Component) {
-        return { metadata, Component }
-      },
+      register: registerWithKeyedCheck,
     },
   }, client.inject)
 
   client.apply(strictCtx)
+  assert.ok(registeredRightTab)
+  assert.equal(registeredRightTab.id, 'rgone-tiles')
+  assert.equal(registeredRightTab.kind, 'rgone-tiles')
+  assert.equal(registeredRightTab.title(), '业务磁贴')
   const inputLeft = registrations.find(item => item.slot === 'conversation.input.left')
   const rightTab = registrations.find(item => item.slot === 'sidebar.right.pane.tab')
 
@@ -256,9 +276,7 @@ test('falls back to active session draft when uiWorkspace is unavailable', async
       inject(slot, register) {
         registrations.push({ slot, entry: register() })
       },
-      register(metadata, Component) {
-        return { metadata, Component }
-      },
+      register: registerWithKeyedCheck,
     },
   })
 

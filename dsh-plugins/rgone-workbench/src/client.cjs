@@ -418,11 +418,19 @@ async function insertPromptToWorkspace(ctx, prompt) {
 }
 
 function openTilesView(ctx) {
-  const sidebarRight = ctx.get?.('sidebarRight') ?? ctx.get?.('sidebarRightTabs')
+  const sidebarRight = ctx.get?.('sidebarRight')
   if (sidebarRight) {
-    const opener = sidebarRight.open ?? sidebarRight.select ?? sidebarRight.setActiveTab ?? sidebarRight.setActive ?? sidebarRight.show
+    const opener = sidebarRight.openTab ?? sidebarRight.open ?? sidebarRight.show ?? sidebarRight.select
     if (typeof opener === 'function') {
       opener.call(sidebarRight, tilesTabId)
+      return true
+    }
+  }
+  const sidebarRightTabs = ctx.get?.('sidebarRightTabs')
+  if (sidebarRightTabs) {
+    const tabOpener = sidebarRightTabs.openTab ?? sidebarRightTabs.open ?? sidebarRightTabs.show ?? sidebarRightTabs.select
+    if (typeof tabOpener === 'function') {
+      tabOpener.call(sidebarRightTabs, tilesTabId)
       return true
     }
   }
@@ -456,9 +464,7 @@ exports.apply = function apply(ctx, config) {
 
   ctx.slots.inject(rightSidebarTabSlot, () => ctx.slots.register({
     name: rightSidebarTabSlot,
-    id: tilesTabId,
-    label: '磁贴',
-    order: 20,
+    key: tilesTabId,
     inject: sessionId => ({
       resolvePortal,
       appendPrompt: prompt => insertPromptToSession(ctx, prompt, sessionId),
@@ -466,6 +472,23 @@ exports.apply = function apply(ctx, config) {
       mode: 'tiles',
     }),
   }, WorkbenchPanel))
+
+  const registerRightTab = tabs => tabs?.register?.({
+    id: tilesTabId,
+    kind: tilesTabId,
+    title: () => '业务磁贴',
+  })
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['sidebarRightTabs'], subCtx => {
+      if (typeof subCtx.effect === 'function') {
+        subCtx.effect(() => registerRightTab(subCtx.sidebarRightTabs))
+      } else {
+        registerRightTab(subCtx.sidebarRightTabs)
+      }
+    })
+  } else {
+    registerRightTab(ctx.get?.('sidebarRightTabs'))
+  }
 
   ctx.slots.inject(inputLeftSlot, () => ctx.slots.register({
     name: inputLeftSlot,
