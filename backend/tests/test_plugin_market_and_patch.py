@@ -240,7 +240,7 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
     assert r_anon.status_code == 200
     anon_items = yaml.safe_load(r_anon.text)
     assert isinstance(anon_items, list)
-    ids_anon = {item["id"]: item for item in anon_items}
+    ids_anon = {item["id"]: item for item in anon_items if "id" in item}
     assert ids_anon["plugin-market"]["config"] == {
         "indexes": ["https://rgone.internal/market/index.json"],
     }
@@ -252,6 +252,7 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
         ],
     }
     assert "mcp-rgone-hub" not in ids_anon
+    assert not any("insert" in item for item in anon_items)
     assert r_anon.headers["X-RgOne-MCP-Status"] == "login-required"
 
     # 2. 已登录下载且 Hub 正常签发 ide-token
@@ -282,12 +283,18 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
     assert r_auth.headers["X-RgOne-MCP-Status"] == "included"
     assert r_auth.headers["Cache-Control"] == "no-store"
     auth_items = yaml.safe_load(r_auth.text)
-    ids_auth = {item["id"]: item for item in auth_items}
-    assert ids_auth["mcp-rgone-hub"]["config"]["serverName"] == "rgone-hub"
-    assert ids_auth["mcp-rgone-hub"]["config"]["transport"] == "streamable-http"
-    assert "servers" not in ids_auth["mcp-rgone-hub"]["config"]
-    assert ids_auth["mcp-rgone-hub"]["config"]["url"] == "https://rgone.internal/mcp/"
-    assert ids_auth["mcp-rgone-hub"]["config"]["headers"]["Authorization"] == "Bearer ide-jwt-token-888"
+    assert not any(item.get("id") == "mcp-rgone-hub" for item in auth_items)
+    auth_inserts = {
+        entry["id"]: entry
+        for item in auth_items if "insert" in item
+        for entry in item["insert"]
+    }
+    assert auth_inserts["mcp-rgone-hub"]["name"] == "@deepseek-ai/dsh-mcp-client"
+    assert auth_inserts["mcp-rgone-hub"]["config"]["serverName"] == "rgone-hub"
+    assert auth_inserts["mcp-rgone-hub"]["config"]["transport"] == "streamable-http"
+    assert "servers" not in auth_inserts["mcp-rgone-hub"]["config"]
+    assert auth_inserts["mcp-rgone-hub"]["config"]["url"] == "https://rgone.internal/mcp/"
+    assert auth_inserts["mcp-rgone-hub"]["config"]["headers"]["Authorization"] == "Bearer ide-jwt-token-888"
 
     hub_mode["gateway_url"] = "https://dedicated-hub.internal/stream"
     r_dedicated = client.get(
@@ -295,8 +302,12 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
         headers={"Authorization": f"Bearer {emp_token}"},
     )
     assert r_dedicated.status_code == 200
-    dedicated_items = {item["id"]: item for item in yaml.safe_load(r_dedicated.text)}
-    assert dedicated_items["mcp-rgone-hub"]["config"]["url"] == hub_mode["gateway_url"]
+    dedicated_inserts = {
+        entry["id"]: entry
+        for item in yaml.safe_load(r_dedicated.text) if "insert" in item
+        for entry in item["insert"]
+    }
+    assert dedicated_inserts["mcp-rgone-hub"]["config"]["url"] == hub_mode["gateway_url"]
 
     # 3. 已登录但 Hub 故障时下载基础补丁，响应指明 MCP 缺失。
     hub_mode["ok"] = False
@@ -306,8 +317,9 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
     )
     assert r_deg.status_code == 200
     deg_items = yaml.safe_load(r_deg.text)
-    ids_deg = {item["id"]: item for item in deg_items}
+    ids_deg = {item["id"]: item for item in deg_items if "id" in item}
     assert "mcp-rgone-hub" not in ids_deg
+    assert not any("insert" in item for item in deg_items)
     assert r_deg.headers["X-RgOne-MCP-Status"] == "unavailable"
 
 

@@ -129,14 +129,18 @@ class PatchGenerator:
         })
         if resolved_token:
             patch_structure.append({
-                "id": "mcp-rgone-hub",
-                "name": "@deepseek-ai/dsh-mcp-client",
-                "config": {
-                    "serverName": "rgone-hub",
-                    "transport": "streamable-http",
-                    "url": resolved_mcp_url,
-                    "headers": {"Authorization": f"Bearer {resolved_token}"},
-                },
+                "insert": [
+                    {
+                        "id": "mcp-rgone-hub",
+                        "name": "@deepseek-ai/dsh-mcp-client",
+                        "config": {
+                            "serverName": "rgone-hub",
+                            "transport": "streamable-http",
+                            "url": resolved_mcp_url,
+                            "headers": {"Authorization": f"Bearer {resolved_token}"},
+                        },
+                    }
+                ]
             })
 
         # 序列化为规范 YAML
