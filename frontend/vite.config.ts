@@ -35,7 +35,8 @@ export default defineConfig({
       },
       '/mcp-api/v1': {
         target: 'http://127.0.0.1:8080',
-        changeOrigin: true,
+        changeOrigin: false,
+        xfwd: true,
         rewrite: (p) => p.replace(/^\/mcp-api\/v1/, '/api/v1')
       },
       '/mcp': {

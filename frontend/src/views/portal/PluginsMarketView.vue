@@ -10,7 +10,6 @@ import {
   Layers,
   Package,
   Plus,
-  Puzzle,
   RefreshCw,
   Search,
   SearchX,
@@ -150,6 +149,26 @@ async function openDetail(plugin: PluginItem) {
   } finally {
     loadingDetail.value = false
   }
+}
+
+const OFFICIAL_ZH_DESCRIPTIONS: Record<string, { legacy: string; zh: string }> = {
+  '@rgone/workbench': {
+    legacy: 'Open the RgOne personal workbench and business tiles in DeepSeek Harness',
+    zh: '在 DeepSeek Harness 中内嵌 RgOne 个人工作台与业务磁贴',
+  },
+  '@rgone/echarts-renderer': {
+    legacy: 'Render RgOne ECharts artifacts and Markdown fences in DeepSeek Harness',
+    zh: '在 DeepSeek Harness 中渲染 RgOne ECharts 图表与交互视图',
+  },
+}
+
+function pluginDescription(plugin: Pick<PluginItem, 'name' | 'description'>): string {
+  const mapped = OFFICIAL_ZH_DESCRIPTIONS[plugin.name]
+  const raw = (plugin.description || '').trim()
+  if (mapped && (!raw || raw === mapped.legacy)) {
+    return mapped.zh
+  }
+  return raw || 'DeepSeek Harness 扩展插件'
 }
 
 function openSubmitModal() {
@@ -300,17 +319,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Hero 介绍卡片 -->
+    <!-- 紧凑顶部横幅 -->
     <MdCard variant="tonal" class="market-hero">
       <div class="hero-row">
         <div class="hero-copy">
-          <div class="hero-badge">
-            <Puzzle :size="14" />
-            <span>企业内部 DSH 离线插件市场</span>
-          </div>
-          <h1>发现并安装行内专属 Harness 插件</h1>
+          <h1>插件市场</h1>
           <p>
-            已发布的安装包由内网 Verdaccio 提供。将 RgOne 市场加入 DSH 后，在客户端「插件 → 发现」查找并安装。
+            配置 RgOne 补丁后，在 DeepSeek Harness「插件 → 发现」中搜索安装。
           </p>
         </div>
         <div class="hero-actions-col">
@@ -364,7 +379,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <p class="plugin-desc">{{ plugin.description || '企业级 DeepSeek Harness 扩展插件' }}</p>
+        <p class="plugin-desc">{{ pluginDescription(plugin) }}</p>
 
         <div class="plugin-tags">
           <span class="cat-tag">{{ plugin.category }}</span>
@@ -401,7 +416,7 @@ onBeforeUnmount(() => {
             </div>
             <span class="cat-tag">{{ activePlugin.category }}</span>
           </div>
-          <p class="detail-desc">{{ activePlugin.description || '暂无说明' }}</p>
+          <p class="detail-desc">{{ pluginDescription(activePlugin) || '暂无说明' }}</p>
           <div v-if="activePlugin.repo_url" class="repo-row">
             <FolderGit2 :size="14" />
             <a :href="activePlugin.repo_url" target="_blank" rel="noopener noreferrer">

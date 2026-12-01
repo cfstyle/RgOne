@@ -1,7 +1,7 @@
 {
   "name": "@rgone/echarts-renderer",
   "version": "1.0.1",
-  "description": "Render RgOne ECharts artifacts and Markdown fences in DeepSeek Harness",
+  "description": "在 DeepSeek Harness 中渲染 RgOne ECharts 图表与交互视图",
   "type": "module",
   "license": "UNLICENSED",
   "exports": {

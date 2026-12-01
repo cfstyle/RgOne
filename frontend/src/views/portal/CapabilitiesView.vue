@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronUp,
   Code,
-  Compass,
   Copy,
   FileSpreadsheet,
   FileText,
@@ -30,7 +29,6 @@ import {
   ServerCrash,
   Shield,
   ShieldCheck,
-  Sparkles,
   Wrench,
   X,
   Zap,
@@ -64,7 +62,6 @@ import type {
   PortalCapabilityDetail,
   PortalOverview,
   PortalToolItem,
-  PortalTrendItem,
   UserClientConfig,
   UserMcpDetail,
 } from '@/types/mcp'
@@ -165,21 +162,34 @@ const selectedRequiresCredentials = computed(() =>
   selectedToolsRequireCredentials(currentDetail.value, selectedToolIdsForApply.value)
 )
 
+function isInternalGatewayCandidate(raw: string): boolean {
+  try {
+    const parsed = new URL(raw, window.location.origin)
+    if (parsed.port === '8080') return true
+    if (['hub-core', 'ai-capability-hub', 'capability-hub', 'localhost'].includes(parsed.hostname)) {
+      return parsed.origin !== window.location.origin
+    }
+    return false
+  } catch {
+    return true
+  }
+}
+
 const currentGatewayUrl = computed(() => {
-  if (userClientConfig.value?.gateway_url) {
-    return userClientConfig.value.gateway_url
+  const fallback = `${window.location.origin}/mcp/`
+  const candidate = userClientConfig.value?.gateway_url || currentDetail.value?.gateway_url
+  if (!candidate || isInternalGatewayCandidate(candidate)) {
+    return fallback
   }
-  if (currentDetail.value?.gateway_url) {
-    return currentDetail.value.gateway_url
-  }
-  return `${window.location.origin}/mcp`
+  return candidate.endsWith('/mcp') ? `${candidate}/` : candidate
 })
 
-const trendList = computed<PortalTrendItem[]>(() => overview.value?.daily_trends || [])
-
-const recent7DaysCallsTotal = computed(() =>
-  trendList.value.reduce((acc, curr) => acc + curr.calls, 0)
-)
+const filteredUsageExamples = computed(() => {
+  const examples = currentDetail.value?.usage_examples || []
+  return examples.filter(
+    (example) => typeof example === 'string' && example.trim() && !/^使用\s+\S+\s+分析业务数据/.test(example.trim())
+  )
+})
 
 const availableCategories = computed(() => {
   const cats = new Set<string>(['全部'])
@@ -298,18 +308,6 @@ function getCategoryIcon(cat?: string) {
   if (cat.includes('数据') || cat.includes('分析')) return BarChart3
   if (cat.includes('业务') || cat.includes('协作')) return FolderKanban
   return Bot
-}
-
-function calculateBarHeight(calls: number): number {
-  if (!recent7DaysCallsTotal.value) return 6
-  const max = Math.max(...trendList.value.map((item) => item.calls), 1)
-  return Math.max(Math.round((calls / max) * 100), 8)
-}
-
-function formatDayShort(dateStr: string): string {
-  if (!dateStr) return '-'
-  const parts = dateStr.split('-')
-  return parts.length >= 3 ? `${parts[1]}/${parts[2]}` : dateStr
 }
 
 function getToolKey(tool: PortalToolItem): string {
@@ -792,10 +790,9 @@ async function handleToggleServiceEnabled(serviceId: string, enabled: boolean) {
     if (cap) cap.user_enabled = res.user_enabled
     const myItem = myMcpsList.value.find((item) => item.service_id === serviceId)
     if (myItem) myItem.user_enabled = res.user_enabled
+    const serviceName = cap?.name || myItem?.service_name || '该服务'
     toast.success(
-      res.user_enabled
-        ? '已为当前账号开启该 MCP 服务装配'
-        : '已为当前账号关闭该 MCP 服务装配（重启/刷新工具生效）'
+      `已${res.user_enabled ? '开启' : '关闭'}「${serviceName}」，服务端立即生效；刷新 DSH 对话工具列表请重启客户端`
     )
   } catch (err: unknown) {
     toast.error(getMcpErrorMessage(err, '更新装配开关失败'))
@@ -939,82 +936,24 @@ onBeforeUnmount(() => {
     </MdCard>
 
     <template v-else>
-      <!-- Hero 与真实活跃度指标条 -->
-      <MdCard variant="tonal" class="portal-hero-card">
-        <div class="hero-header">
-          <div class="hero-badge">
-            <Sparkles :size="14" />
-            <span>企业级 AI 能力自助消费中心</span>
-          </div>
-          <h1 class="hero-title">发现企业 AI 能力，一键赋能本地智能助手</h1>
-          <p class="hero-desc">
-            免登录浏览与检索，一键复制标准 Streamable HTTP 接入配置；高风险或需个人凭据的业务工具通过企业小秘书工号统一鉴权。
-          </p>
+      <!-- 紧凑单行页头 -->
+      <div class="capabilities-compact-header">
+        <div class="compact-header-main">
+          <h1 class="compact-header-title">能力中心</h1>
+          <p class="compact-header-desc">开启所需业务能力，重启 DeepSeek Harness 后即可在对话中调用</p>
         </div>
-
-        <div class="stats-row">
-          <MdCard variant="elevated" class="stat-card">
-            <div class="stat-inner">
-              <div class="stat-icon-wrapper tone-primary">
-                <Layers :size="20" />
-              </div>
-              <div class="stat-content">
-                <span class="stat-value">{{ loadingOverview ? '—' : overview?.services_count ?? '-' }}</span>
-                <span class="stat-label">已上线业务服务</span>
-              </div>
-            </div>
-          </MdCard>
-
-          <MdCard variant="elevated" class="stat-card">
-            <div class="stat-inner">
-              <div class="stat-icon-wrapper tone-secondary">
-                <Wrench :size="20" />
-              </div>
-              <div class="stat-content">
-                <span class="stat-value">{{ loadingOverview ? '—' : overview?.tools_count ?? '-' }}</span>
-                <span class="stat-label">可用能力工具</span>
-              </div>
-            </div>
-          </MdCard>
-
-          <MdCard variant="elevated" class="stat-card">
-            <div class="stat-inner">
-              <div class="stat-icon-wrapper tone-success">
-                <Activity :size="20" />
-              </div>
-              <div class="stat-content">
-                <span class="stat-value">{{ loadingOverview ? '—' : overview?.total_calls ?? 0 }}</span>
-                <span class="stat-label">平台累计真实调用</span>
-              </div>
-            </div>
-          </MdCard>
-
-          <MdCard variant="elevated" class="stat-card trend-stat-card">
-            <div class="trend-header">
-              <span class="stat-label">近 7 日活跃趋势</span>
-              <span class="trend-total">
-                {{ recent7DaysCallsTotal > 0 ? `7日: ${recent7DaysCallsTotal}次` : '暂无近7日调用' }}
-              </span>
-            </div>
-            <div class="mini-trend-bar-chart">
-              <div
-                v-for="(item, idx) in trendList"
-                :key="idx"
-                class="mini-bar-col"
-                :title="`${item.date}: 调用 ${item.calls} 次`"
-              >
-                <div class="mini-bar-track">
-                  <div
-                    class="mini-bar-fill"
-                    :style="{ height: `${calculateBarHeight(item.calls)}%` }"
-                  ></div>
-                </div>
-                <span class="mini-bar-day">{{ formatDayShort(item.date) }}</span>
-              </div>
-            </div>
-          </MdCard>
+        <div class="compact-header-stats">
+          <span class="compact-stat-pill">
+            <strong>{{ loadingOverview ? '—' : overview?.services_count ?? '-' }}</strong> 项服务
+          </span>
+          <span class="compact-stat-pill">
+            <strong>{{ loadingOverview ? '—' : overview?.tools_count ?? '-' }}</strong> 个工具
+          </span>
+          <span class="compact-stat-pill">
+            <strong>{{ loadingOverview ? '—' : overview?.total_calls ?? 0 }}</strong> 次调用
+          </span>
         </div>
-      </MdCard>
+      </div>
 
       <!-- 筛选栏 -->
       <div class="discovery-filter-bar">
@@ -1160,10 +1099,6 @@ onBeforeUnmount(() => {
               <span>查看详情</span>
               <ArrowRight :size="14" />
             </MdButton>
-            <MdButton variant="filled" @click="handleAccessClick(cap)">
-              <Zap :size="14" />
-              <span>一键接入</span>
-            </MdButton>
           </div>
         </MdCard>
       </div>
@@ -1235,9 +1170,15 @@ onBeforeUnmount(() => {
 
         <div v-if="activeAccessTab === 'dsh'" class="tab-pane">
           <p>下载个人 <code>cordis.patch.yml</code> 并合并到当前 DSH 配置，保持一个 <code>rgone-hub</code> 实例。重启 DSH 后确认工具列表出现 <code>mcp__rgone-hub__</code> 前缀的工具。</p>
-          <p>权限变更后重新加载工具列表。数据库查询还需要管理员配置服务端数据源，可以先在「在线调试」调用 <code>list_datasources</code>。</p>
-          <RouterLink :to="{ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' }">
-            前往下载个人补丁
+          <p>权限或服务开关变更后，重启客户端即可刷新工具列表。</p>
+          <RouterLink
+            class="patch-action-link"
+            :to="{ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' }"
+          >
+            <MdButton variant="filled">
+              <span>前往下载个人补丁</span>
+              <ArrowRight :size="14" />
+            </MdButton>
           </RouterLink>
         </div>
 
@@ -1395,44 +1336,14 @@ onBeforeUnmount(() => {
           </div>
         </MdCard>
 
-        <div class="usage-guide-section">
-          <h3 class="section-title">
-            <Compass :size="17" />
-            <span>三步极简接入指南</span>
-          </h3>
-          <div class="three-steps">
-            <div class="step-card">
-              <div class="step-num">1</div>
-              <div class="step-body">
-                <span class="step-title">一键复制配置</span>
-                <span class="step-text">复制统一网关地址或标准 JSON</span>
-              </div>
-            </div>
-            <div class="step-card">
-              <div class="step-num">2</div>
-              <div class="step-body">
-                <span class="step-title">粘贴至 AI 助手</span>
-                <span class="step-text">导入 Cursor / Cherry Studio 等客户端</span>
-              </div>
-            </div>
-            <div class="step-card">
-              <div class="step-num">3</div>
-              <div class="step-body">
-                <span class="step-title">按需开通高敏工具</span>
-                <span class="step-text">L0 公开即用，高敏工具勾选提交审批</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="currentDetail.usage_examples?.length" class="examples-section">
+        <div v-if="filteredUsageExamples.length" class="examples-section">
           <h3 class="section-title">
             <MessageSquare :size="17" />
             <span>推荐提问方式与适用场景</span>
           </h3>
           <div class="examples-list">
             <div
-              v-for="(example, eIdx) in currentDetail.usage_examples"
+              v-for="(example, eIdx) in filteredUsageExamples"
               :key="eIdx"
               class="example-pill-item"
             >
@@ -2027,6 +1938,67 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: var(--md-sys-color-on-surface-variant);
   margin: 0;
+}
+
+.capabilities-compact-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 20px;
+  border-radius: var(--md-sys-shape-corner-large);
+  background-color: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.compact-header-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+}
+
+.compact-header-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+
+.compact-header-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.compact-header-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.compact-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+}
+
+.compact-stat-pill strong {
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+}
+
+.patch-action-link {
+  display: inline-flex;
+  text-decoration: none;
+  margin-top: 8px;
 }
 
 .portal-hero-card {

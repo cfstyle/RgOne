@@ -5,12 +5,14 @@ import {
   getPortalCapabilityDetail, getPortalMyMcps, togglePortalServiceEnabled, updatePortalServiceBinding,
 } from '@/api/mcp'
 import { AdaptiveModal, MdButton, MdCard, MdInput, MdSwitch } from '@/components/m3'
+import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import type { CredentialFieldSchema, UserMcpDetail } from '@/types/mcp'
 
 defineProps<{ embed?: boolean }>()
 const router = useRouter()
 const auth = useAuthStore()
+const toast = useToast()
 const services = ref<UserMcpDetail[]>([])
 const loading = ref(false)
 const unavailable = ref(false)
@@ -94,6 +96,9 @@ async function toggle(item: UserMcpDetail, enabled: boolean) {
       if (typeof result?.user_enabled !== 'boolean') throw new Error('MCP 服务状态格式异常')
       services.value = services.value.map(service => service.service_id === item.service_id
         ? { ...service, user_enabled: result.user_enabled } : service)
+      toast.success(
+        `已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，服务端立即生效；刷新 DSH 对话工具列表请重启客户端`
+      )
     }
   } catch {
     if (!signal.aborted) actionError.value = '暂时无法更新 MCP 服务状态，请重试'

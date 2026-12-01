@@ -164,9 +164,9 @@ onMounted(() => {
     <!-- 三步式新手接入引导向导 -->
     <section class="stepper-section">
       <div class="section-title-box">
-        <h2 class="section-title">DeepSeek Harness 零门槛三步接入指引</h2>
+        <h2 class="section-title">三步接入 DeepSeek Harness</h2>
         <p class="section-desc">
-          只需 3 分钟，即可将您的工作电脑连接至行内统一大模型集群，享受无缝代码辅助与深度推理
+          按顺序完成客户端安装、密钥申领与配置导入即可开始使用
         </p>
       </div>
 
@@ -220,7 +220,7 @@ onMounted(() => {
               <span class="step-sub">小秘书动态验证 · 专属安全凭证</span>
             </div>
             <p class="step-text">
-              员工登录工号后直接申领长期有效的个人专属 API 密钥，享受不限额度调用保障。
+              员工登录工号后直接申领长期有效的个人专属 API 密钥。
             </p>
 
             <div v-if="authStore.isEmployeeLoggedIn && myTokenDetail" class="logged-key-strip">
@@ -313,8 +313,8 @@ onMounted(() => {
           </div>
           <div class="step-card-content">
             <div class="step-card-header">
-              <h3 class="step-heading">配置客户端（推荐粘贴或一键补丁）</h3>
-              <span class="step-sub">对齐 DeepSeek Harness 自定义模型 API 字段</span>
+              <h3 class="step-heading">配置客户端</h3>
+              <span class="step-sub">推荐配置文件补丁</span>
             </div>
             <RouterLink :to="{ name: 'harness-guide', hash: '#step-1' }" class="guide-link md-state-layer">
               <BookOpen :size="16" />
@@ -523,7 +523,7 @@ onMounted(() => {
             <!-- Tab 2: Patch 覆盖配置 -->
             <div v-else class="tab-pane">
               <p class="tab-instruction">
-                基础补丁配置插件市场、关闭 DeepSeek 会话日志上传，并在能取得模型目录时配置模型。工号登录且签发成功时会附上个人 MCP Token。模型 API Key 仍需在客户端填写。
+                一键配置行内模型、插件市场与个人 MCP 网关，导入后仅需在客户端填入第 2 步的 API Key。
               </p>
 
               <div class="patch-steps-guide">
@@ -555,7 +555,7 @@ onMounted(() => {
                   <span class="p-num-badge">2</span>
                   <div class="p-desc-content">
                     <strong>应用到当前配置：</strong>
-                    从 DSH「设置」打开当前配置目录并备份原有补丁。已有自定义项时按条目 <code>id</code> 合并，旧版 <code>rgone-hub</code> 的 <code>mcp-client</code> 条目用新条目替换，只保留一个。个人补丁请仅存放在自己的设备上。
+                    打开 DSH「设置 → 打开配置文件」，备份后覆盖或合并 <code>cordis.patch.yml</code>（含个人凭证，请勿外传）。
                   </div>
                 </div>
 
