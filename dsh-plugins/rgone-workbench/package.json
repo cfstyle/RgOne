@@ -1,6 +1,6 @@
 {
   "name": "@rgone/workbench",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Open the RgOne personal workbench and business tiles in DeepSeek Harness",
   "license": "UNLICENSED",
   "exports": {

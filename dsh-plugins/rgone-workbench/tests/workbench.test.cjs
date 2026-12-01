@@ -5,6 +5,21 @@ const { test } = require('node:test')
 const { runInNewContext } = require('node:vm')
 const protocol = require('../src/protocol.cjs')
 
+function loadClientModule() {
+  const exports = {}
+  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
+  const reactStub = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+  }
+  runInNewContext(source, {
+    exports,
+    require: name => name === 'react' ? reactStub : protocol,
+  })
+  return exports
+}
+
 test('constructs an embed URL and rejects unsafe portal addresses', () => {
   assert.equal(protocol.workbenchUrl('http://127.0.0.1:5173/plugins?x=1#top', true).href,
     'http://127.0.0.1:5173/embed/workbench?theme=dark')
@@ -58,37 +73,104 @@ test('falls back to manual setup when two different matching portals are configu
   assert.equal(result, undefined)
 })
 
-test('contributes a conversation control and appends to the retained session draft', () => {
-  const exports = {}
-  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
-  runInNewContext(source, { exports, require: name => name === 'react' ? {} : protocol })
-  let metadata
+test('registers sidebar.panellist and main slots in root scope and bridges prompts via uiWorkspace', async () => {
+  const client = loadClientModule()
+  assert.deepEqual(structuredClone(client.inject), ['slots'])
+
+  const registrations = []
+  let startSessionArgs
+  let startSessionResult = true
+  const services = {
+    uiWorkspace: {
+      startSession(sessionId, options) {
+        startSessionArgs = { sessionId, options }
+        return startSessionResult
+      },
+    },
+  }
+
+  client.apply({
+    get: name => services[name],
+    slots: {
+      inject(slot, register) {
+        registrations.push({ slot, entry: register() })
+      },
+      register(metadata, Component) {
+        return { metadata, Component }
+      },
+    },
+  })
+
+  assert.equal(registrations.length, 2)
+  const sidebar = registrations.find(item => item.slot === 'sidebar.panellist')
+  const main = registrations.find(item => item.slot === 'main')
+  assert.ok(sidebar)
+  assert.ok(main)
+
+  assert.deepEqual(structuredClone(sidebar.entry.metadata), {
+    name: 'sidebar.panellist',
+    id: 'rgone-workbench',
+    order: 20,
+    label: '工作台',
+  })
+  const icon = sidebar.entry.Component()
+  assert.equal(icon.type, 'svg')
+  assert.equal(icon.props.width, 18)
+  assert.equal(icon.props.height, 18)
+  assert.equal(icon.props['aria-hidden'], 'true')
+
+  assert.equal(main.entry.metadata.name, 'main')
+  assert.equal(main.entry.metadata.key, 'rgone-workbench')
+
+  const { appendPrompt } = main.entry.metadata.inject()
+  assert.equal(await appendPrompt('分析表格'), true)
+  assert.equal(startSessionArgs.sessionId, undefined)
+  assert.deepEqual(structuredClone(startSessionArgs.options), {
+    prompt: '分析表格',
+    whenDraftExists: 'append',
+  })
+
+  startSessionResult = false
+  assert.equal(await appendPrompt('分析表格'), false)
+})
+
+test('falls back to active session draft when uiWorkspace is unavailable', async () => {
+  const client = loadClientModule()
+  const registrations = []
   let draftOptions
-  let result = 'applied'
+  let draftResult = 'applied'
   const input = {
     requestDraftInitialization(target, options) {
       assert.equal(target, binding)
       draftOptions = options
-      return result
+      return draftResult
     },
   }
   const binding = { ctx: { get: name => name === 'conversation' ? { input } : undefined } }
-  exports.apply({
+  const services = {
+    sessions: {
+      activeId: 'session-1',
+      binding: id => id === 'session-1' ? binding : undefined,
+    },
+  }
+
+  client.apply({
+    get: name => services[name],
     slots: {
       inject(slot, register) {
-        assert.equal(slot, 'conversation.input.left')
-        register()
+        registrations.push({ slot, entry: register() })
       },
-      register(entry) { metadata = entry },
+      register(metadata, Component) {
+        return { metadata, Component }
+      },
     },
-    sessions: { binding: id => id === 'session-1' ? binding : undefined },
   })
-  assert.equal(metadata.id, 'rgone-workbench')
-  const { appendPrompt } = metadata.inject('session-1')
-  assert.equal(appendPrompt('分析表格'), true)
-  assert.equal(draftOptions.prompt, '分析表格')
-  assert.equal(draftOptions.whenDraftExists, 'append')
-  result = 'blocked'
-  assert.equal(appendPrompt('分析表格'), false)
-  assert.equal(metadata.inject('missing').appendPrompt('分析表格'), false)
+
+  const main = registrations.find(item => item.slot === 'main')
+  const { appendPrompt } = main.entry.metadata.inject()
+  assert.equal(await appendPrompt('生成周报'), true)
+  assert.deepEqual(structuredClone(draftOptions), { prompt: '生成周报', whenDraftExists: 'append' })
+
+  draftResult = 'blocked'
+  assert.equal(await appendPrompt('生成周报'), false)
 })
