@@ -388,6 +388,12 @@ export const api = {
     request<{ synced: string[]; skipped: { reason: string }[]; failed: { reason: string }[] }>(
       '/admin/plugins/sync-builtin', { method: 'POST', signal }, true,
     ),
+  publishPluginDependency: (formData: FormData, signal?: AbortSignal) =>
+    request<{ message: string; name: string; version: string; publish_status: string }>(
+      '/admin/plugins/publish-dependency',
+      { method: 'POST', body: formData, signal },
+      true
+    ),
   getAdminPlugins: (statusFilter: string = 'all') =>
     request<{ items: PluginItem[] }>(
       `/admin/plugins?status_filter=${encodeURIComponent(statusFilter)}`,

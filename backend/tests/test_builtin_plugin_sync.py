@@ -147,6 +147,72 @@ def test_deprecated_and_latest_version_are_preserved(client, admin, db_session, 
     assert version.review_status == "approved"
 
 
+def test_sync_publishes_dependencies_before_plugins_and_allows_whitelisted_scripts(
+    client, admin, db_session, artifact_dir, publisher
+):
+    deps_dir = artifact_dir / "deps"
+    deps_dir.mkdir()
+    dep_pkg = {"name": "zod", "version": "4.6.7", "description": "Schema validation"}
+    dep_bytes_io = io.BytesIO()
+    with tarfile.open(fileobj=dep_bytes_io, mode="w:gz") as archive:
+        encoded = json.dumps(dep_pkg).encode()
+        member = tarfile.TarInfo("package/package.json")
+        member.size = len(encoded)
+        archive.addfile(member, io.BytesIO(encoded))
+    dep_bytes = dep_bytes_io.getvalue()
+    dep_file = deps_dir / "zod-4.6.7.tgz"
+    dep_file.write_bytes(dep_bytes)
+    dep_entry = {
+        "file": "zod-4.6.7.tgz",
+        "name": "zod",
+        "version": "4.6.7",
+        "sha256": hashlib.sha256(dep_bytes).hexdigest(),
+    }
+
+    plugin_pkg = {
+        "name": "dsh-context",
+        "version": "0.90.0",
+        "description": "Context inspector",
+        "scripts": {"prepare": "husky && tsdown"},
+    }
+    plugin_io = io.BytesIO()
+    with tarfile.open(fileobj=plugin_io, mode="w:gz") as archive:
+        encoded = json.dumps(plugin_pkg).encode()
+        member = tarfile.TarInfo("package/package.json")
+        member.size = len(encoded)
+        archive.addfile(member, io.BytesIO(encoded))
+    plugin_bytes = plugin_io.getvalue()
+    plugin_file = artifact_dir / "dsh-context-0.90.0.tgz"
+    plugin_file.write_bytes(plugin_bytes)
+    plugin_entry = {
+        "name": "dsh-context",
+        "version": "0.90.0",
+        "file": "dsh-context-0.90.0.tgz",
+        "sha256": hashlib.sha256(plugin_bytes).hexdigest(),
+        "display_name": "上下文洞察",
+        "category": "效率工具",
+        "tags": ["精选"],
+        "icon": "Activity",
+        "sort_weight": 90,
+        "allow_lifecycle_scripts": True,
+    }
+
+    (artifact_dir / "manifest.json").write_text(
+        json.dumps({"plugins": [plugin_entry], "dependencies": [dep_entry]}),
+        encoding="utf-8",
+    )
+
+    result = sync(client, admin)
+    assert result["synced"] == ["dsh-context@0.90.0"]
+    assert result["failed"] == []
+    published_names = [call.kwargs["package_name"] for call in publisher.await_args_list]
+    assert published_names == ["zod", "dsh-context"]
+    assert db_session.query(Plugin).filter_by(name="zod").count() == 0
+    plugin, version = records(db_session, plugin_entry)
+    assert plugin.status == "published"
+    assert version.has_lifecycle_scripts is True
+
+
 def test_sync_requires_admin(client, admin, artifact_dir, publisher):
     assert client.post(SYNC).status_code == 401
     assert client.post(SYNC, headers=auth("06700956", "employee")).status_code == 403

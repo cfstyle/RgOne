@@ -17,6 +17,27 @@
       "tags": ["ECharts", "图表", "可视化", "官方"],
       "icon": "BarChart3",
       "sort_weight": 95
+    },
+    {
+      "npm_package": "dsh-context",
+      "version": "0.90.0",
+      "enabled": true,
+      "allow_lifecycle_scripts": true,
+      "display_name": "上下文洞察",
+      "category": "效率工具",
+      "tags": ["上下文", "Token", "诊断", "精选"],
+      "icon": "Activity",
+      "sort_weight": 90
+    },
+    {
+      "npm_package": "@liustack/modlens",
+      "version": "3.27.6",
+      "enabled": true,
+      "display_name": "ModLens 视觉识图",
+      "category": "多模态",
+      "tags": ["视觉", "识图", "多模态", "精选"],
+      "icon": "Eye",
+      "sort_weight": 85
     }
   ]
 }

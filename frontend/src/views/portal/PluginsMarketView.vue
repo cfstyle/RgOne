@@ -301,7 +301,7 @@ onBeforeUnmount(() => {
         <input
           v-model="searchKeyword"
           type="text"
-          placeholder="搜索插件名称、@rgone/* 包名、标签..."
+          placeholder="搜索插件名称、npm 包名、标签..."
           class="search-input"
         />
         <button
@@ -499,7 +499,7 @@ onBeforeUnmount(() => {
     <AdaptiveModal
       v-model="submitModalVisible"
       title="投稿插件至企业市场"
-      description="上传 @rgone/* 的 .tgz 安装包，管理员审核通过后发布到 Verdaccio。提交内网 Git 地址可用于代码审核，发布仍需上传已构建的安装包。"
+      description="上传标准 npm .tgz 安装包（如 dsh-my-plugin 或 @scope/dsh-my-plugin），管理员审核通过后发布到私有仓库。提交内网 Git 地址可用于代码审核，发布仍需上传已构建的安装包。"
       max-width="600px"
     >
       <div class="submit-form">
@@ -522,7 +522,7 @@ onBeforeUnmount(() => {
 
         <label v-if="submitForm.submit_source === 'tgz'" class="upload-box">
           <Upload :size="22" />
-          <span>{{ tgzFile ? tgzFile.name : '选择符合 npm 结构的 @rgone/*.tgz 文件（<= 20MB）' }}</span>
+          <span>{{ tgzFile ? tgzFile.name : '选择符合 npm 结构的 .tgz 文件（<= 20MB）' }}</span>
           <input type="file" accept=".tgz,.tar.gz" class="hidden-input" @change="handleFileSelect" />
         </label>
 
@@ -533,7 +533,7 @@ onBeforeUnmount(() => {
               <input
                 v-model="submitForm.name"
                 type="text"
-                placeholder="@rgone/dsh-my-plugin"
+                placeholder="dsh-my-plugin 或 @scope/dsh-my-plugin"
                 class="form-input mono"
               />
             </div>

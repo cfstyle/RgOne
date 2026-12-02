@@ -471,6 +471,38 @@ async def admin_sync_builtin_plugins(
     return await sync_builtin_plugins(db, public_base=_resolve_public_base(request))
 
 
+@admin_plugins_router.post("/publish-dependency", summary="管理员补传单个依赖包并直推 Verdaccio")
+async def admin_publish_dependency(
+    request: Request,
+    file: UploadFile = File(...),
+    _admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    raw_bytes = await file.read()
+    try:
+        validated = validate_plugin_tgz(raw_bytes, allow_lifecycle_scripts=True)
+    except PluginValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    public_registry = f"{_resolve_public_base(request)}/npm"
+    ok, msg = await VerdaccioPublisher.publish_tarball(
+        package_name=validated.name,
+        version=validated.version,
+        tarball_bytes=raw_bytes,
+        package_json=validated.package_json,
+        public_registry_url=public_registry,
+        accept_version_conflict=True,
+    )
+    if not ok or msg == "verdaccio_not_configured":
+        raise HTTPException(status_code=502, detail="未配置 Verdaccio" if ok else msg)
+
+    return {
+        "message": f"依赖包 {validated.name}@{validated.version} 已推送至私有仓库",
+        "name": validated.name,
+        "version": validated.version,
+        "publish_status": msg,
+    }
+
+
 @admin_plugins_router.post("/versions/{version_id}/approve", summary="审核插件投稿并发布已上传的安装包")
 async def admin_approve_plugin_version(
     version_id: int,

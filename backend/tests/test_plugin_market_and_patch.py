@@ -67,6 +67,26 @@ def test_tgz_validator_blocks_path_traversal_and_lifecycle_scripts():
     assert validated.version == "1.2.3"
     assert validated.has_lifecycle_scripts is False
 
+    # 标准无作用域与第三方作用域 npm 包名应合法放行，非法包名拒绝
+    unscoped_tgz = _build_tgz({
+        "package/package.json": json.dumps({"name": "dsh-context", "version": "0.90.0"}).encode(),
+    })
+    assert validate_plugin_tgz(unscoped_tgz).name == "dsh-context"
+
+    scoped_tgz = _build_tgz({
+        "package/package.json": json.dumps({"name": "@liustack/modlens", "version": "3.27.6"}).encode(),
+    })
+    assert validate_plugin_tgz(scoped_tgz).name == "@liustack/modlens"
+
+    bad_name_tgz = _build_tgz({
+        "package/package.json": json.dumps({"name": "Invalid_Pkg", "version": "1.0.0"}).encode(),
+    })
+    try:
+        validate_plugin_tgz(bad_name_tgz)
+        assert False, "应拦截非法 npm 包名"
+    except PluginValidationError as exc:
+        assert "包名" in str(exc)
+
 
 def test_plugin_submission_review_verdaccio_publish_and_format1_index(
     client: TestClient, db_session, monkeypatch
@@ -345,3 +365,36 @@ def test_nginx_and_verdaccio_proxy_preserve_encoded_scope():
 
     assert "url_prefix: /npm/" in verdaccio_conf
     assert "uplinks: {}" in verdaccio_conf
+
+
+def test_admin_publish_dependency_direct_to_verdaccio(client: TestClient, db_session, monkeypatch):
+    """管理员补传单个依赖包直推 Verdaccio，不写入 plugins 展示表"""
+    adm_token = create_access_token({"sub": settings.INIT_ADMIN_USERNAME, "role": "admin"})
+    monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "https://one.internal")
+    monkeypatch.setattr(settings, "VERDACCIO_URL", "http://mock-verdaccio:4873")
+    monkeypatch.setattr(settings, "VERDACCIO_AUTH_TOKEN", "verdaccio-token-xyz")
+
+    verdaccio_puts = []
+    orig_put = httpx.AsyncClient.put
+
+    async def mock_put(self, url, *args, **kwargs):
+        if "mock-verdaccio" in str(url):
+            verdaccio_puts.append(str(url))
+            return httpx.Response(status_code=201, json={"ok": "created"})
+        return await orig_put(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "put", mock_put)
+
+    dep_tgz = _build_tgz({
+        "package/package.json": json.dumps({"name": "undici", "version": "8.14.0"}).encode(),
+    })
+    res = client.post(
+        "/api/v1/admin/plugins/publish-dependency",
+        files={"file": ("undici-8.14.0.tgz", dep_tgz, "application/gzip")},
+        headers={"Authorization": f"Bearer {adm_token}"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["name"] == "undici"
+    assert res.json()["version"] == "8.14.0"
+    assert verdaccio_puts == ["http://mock-verdaccio:4873/undici"]
+    assert db_session.query(Plugin).filter_by(name="undici").count() == 0

@@ -8,6 +8,11 @@ auth:
     algorithm: bcrypt
 
 uplinks: {}
+# 如需对接行内私有 npm 上游源（例如联合银行内网 Nexus / npm 镜像），可取消下方注释并重启 Verdaccio：
+# uplinks:
+#   internal-npm:
+#     url: http://npm.internal.bank/repository/npm-group/
+#     timeout: 15s
 
 packages:
   '@rgone/*':
@@ -22,6 +27,7 @@ packages:
     access: $all
     publish: $authenticated
     unpublish: $authenticated
+    # 若已开启上方 uplinks，可追加 proxy: internal-npm 自动回源拉取未缓存依赖
 
 server:
   keepAliveTimeout: 60

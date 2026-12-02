@@ -11,7 +11,9 @@ from typing import Any, Dict, List
 
 MAX_PLUGIN_TGZ_BYTES = 20 * 1024 * 1024  # 20 MB
 
-PACKAGE_NAME_RE = re.compile(r"^@rgone/[a-z0-9][a-z0-9._-]{0,120}$")
+PACKAGE_NAME_RE = re.compile(
+    r"^(?:@[a-z0-9][a-z0-9._-]{0,60}/)?[a-z0-9][a-z0-9._-]{0,120}$"
+)
 SEMVER_RE = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
@@ -46,8 +48,8 @@ class ValidatedPluginPackage:
 
 def validate_package_name(name: str) -> str:
     cleaned = (name or "").strip()
-    if not PACKAGE_NAME_RE.match(cleaned):
-        raise PluginValidationError("插件包名必须符合 @rgone/<lowercase-name> 规范")
+    if len(cleaned) > 214 or ".." in cleaned or not PACKAGE_NAME_RE.match(cleaned):
+        raise PluginValidationError("插件包名必须符合标准 npm 命名规范（如 dsh-plugin 或 @scope/dsh-plugin）")
     return cleaned
 
 

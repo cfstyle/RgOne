@@ -7,6 +7,7 @@ import {
   Eye,
   RefreshCw,
   ShieldCheck,
+  Upload,
   X,
 } from 'lucide-vue-next'
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
@@ -20,6 +21,8 @@ import type { PluginItem, PluginVersionItem } from '@/types/mcp'
 const toast = useToast()
 const loading = ref(true)
 const syncingBuiltins = ref(false)
+const uploadingDep = ref(false)
+const depFileInputRef = ref<HTMLInputElement | null>(null)
 const plugins = ref<PluginItem[]>([])
 const statusFilter = ref<'pending' | 'published' | 'all' | 'rejected' | 'deprecated'>('pending')
 
@@ -47,6 +50,7 @@ const editForm = reactive({
 let isMounted = true
 let requestSequence = 0
 let builtinSyncController: AbortController | undefined
+let depUploadController: AbortController | undefined
 
 async function fetchPlugins() {
   const sequence = ++requestSequence
@@ -182,9 +186,39 @@ onMounted(() => {
   void fetchPlugins()
 })
 
+function triggerDepUpload() {
+  if (uploadingDep.value) return
+  depFileInputRef.value?.click()
+}
+
+async function handleDepFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || depUploadController) return
+
+  const controller = new AbortController()
+  depUploadController = controller
+  uploadingDep.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await api.publishPluginDependency(fd, controller.signal)
+    if (isMounted) toast.success(res.message)
+  } catch (err: unknown) {
+    if (isMounted && !(err instanceof Error && err.name === 'AbortError')) {
+      toast.error(err instanceof Error ? err.message : '补传依赖包失败')
+    }
+  } finally {
+    depUploadController = undefined
+    if (isMounted) uploadingDep.value = false
+  }
+}
+
 onBeforeUnmount(() => {
   isMounted = false
   builtinSyncController?.abort()
+  depUploadController?.abort()
 })
 </script>
 
@@ -196,6 +230,17 @@ onBeforeUnmount(() => {
         <p>审核员工投稿插件（安全校验与生命周期脚本把关），一键发布至离线 Verdaccio 私有仓库</p>
       </div>
       <div class="page-actions">
+        <input
+          ref="depFileInputRef"
+          type="file"
+          accept=".tgz,.tar.gz"
+          style="display: none"
+          @change="handleDepFileChange"
+        />
+        <MdButton variant="tonal" :disabled="uploadingDep || syncingBuiltins" @click="triggerDepUpload">
+          <Upload :size="15" />
+          <span>{{ uploadingDep ? '正在推送依赖包' : '补传依赖包' }}</span>
+        </MdButton>
         <MdButton variant="tonal" :disabled="loading || syncingBuiltins" @click="syncBuiltinPlugins">
           <ShieldCheck :size="15" />
           <span>{{ syncingBuiltins ? '正在同步内置插件' : '同步内置插件' }}</span>

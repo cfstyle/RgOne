@@ -29,6 +29,14 @@ class BuiltinArtifact(BaseModel):
     tags: list[str]
     icon: str
     sort_weight: int
+    allow_lifecycle_scripts: bool = False
+
+
+class BuiltinDependency(BaseModel):
+    file: str
+    name: str
+    version: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 def _semver_key(version: str) -> tuple:
@@ -52,6 +60,59 @@ def _persist_tarball(file: Path, contents: bytes) -> None:
         temp_path.unlink(missing_ok=True)
 
 
+async def _publish_with_retry(
+    *,
+    package_name: str,
+    version: str,
+    tarball_bytes: bytes,
+    package_json: dict,
+    public_base: str,
+    dist_tag: str = "latest",
+) -> None:
+    registry_url = f"{public_base.rstrip('/')}/npm" if public_base else None
+    ok = False
+    message = ""
+    for delay in (0, 1.5, 3):
+        if delay:
+            await asyncio.sleep(delay)
+        ok, message = await VerdaccioPublisher.publish_tarball(
+            package_name=package_name,
+            version=version,
+            tarball_bytes=tarball_bytes,
+            package_json=package_json,
+            public_registry_url=registry_url,
+            accept_version_conflict=True,
+            dist_tag=dist_tag,
+        )
+        if ok:
+            break
+    if not ok:
+        raise RuntimeError(message)
+    if message == "verdaccio_not_configured":
+        raise RuntimeError("未配置 Verdaccio")
+
+
+async def _sync_dependency(deps_dir: Path, dep: BuiltinDependency, public_base: str) -> None:
+    file = deps_dir / dep.file
+    if (
+        file.name != dep.file or file.suffix != ".tgz"
+        or file.is_symlink() or file.resolve().parent != deps_dir.resolve()
+    ):
+        raise ValueError("内置依赖包路径无效")
+    raw = file.read_bytes()
+    package = validate_plugin_tgz(raw, allow_lifecycle_scripts=True)
+    if (dep.name, dep.version, dep.sha256) != (package.name, package.version, package.sha256):
+        raise ValueError("依赖包与发布清单不匹配")
+    await _publish_with_retry(
+        package_name=package.name,
+        version=package.version,
+        tarball_bytes=raw,
+        package_json=package.package_json,
+        public_base=public_base,
+        dist_tag="latest",
+    )
+
+
 async def _sync_artifact(db: Session, directory: Path, entry: BuiltinArtifact, public_base: str) -> str:
     file = directory / entry.file
     if (
@@ -60,7 +121,7 @@ async def _sync_artifact(db: Session, directory: Path, entry: BuiltinArtifact, p
     ):
         raise ValueError("内置插件包路径无效")
     raw = file.read_bytes()
-    package = validate_plugin_tgz(raw, allow_lifecycle_scripts=False)
+    package = validate_plugin_tgz(raw, allow_lifecycle_scripts=entry.allow_lifecycle_scripts)
     if (entry.name, entry.version, entry.sha256) != (package.name, package.version, package.sha256):
         raise ValueError("插件包与发布清单不匹配")
 
@@ -84,21 +145,14 @@ async def _sync_artifact(db: Session, directory: Path, entry: BuiltinArtifact, p
     update_latest = not plugin or not plugin.latest_version or (
         _semver_key(package.version) >= _semver_key(plugin.latest_version)
     )
-    registry_url = f"{public_base.rstrip('/')}/npm" if public_base else None
-    for delay in (0, 1.5, 3):
-        if delay:
-            await asyncio.sleep(delay)
-        ok, message = await VerdaccioPublisher.publish_tarball(
-            package_name=package.name, version=package.version, tarball_bytes=raw,
-            package_json=package.package_json, public_registry_url=registry_url,
-            accept_version_conflict=True, dist_tag="latest" if update_latest else "builtin",
-        )
-        if ok:
-            break
-    if not ok:
-        raise RuntimeError(message)
-    if message == "verdaccio_not_configured":
-        raise RuntimeError("未配置 Verdaccio")
+    await _publish_with_retry(
+        package_name=package.name,
+        version=package.version,
+        tarball_bytes=raw,
+        package_json=package.package_json,
+        public_base=public_base,
+        dist_tag="latest" if update_latest else "builtin",
+    )
 
     if plugin is None:
         plugin = Plugin(name=package.name)
@@ -126,7 +180,7 @@ async def _sync_artifact(db: Session, directory: Path, entry: BuiltinArtifact, p
     version.tarball_sha256 = package.sha256
     version.package_json_snapshot = json.dumps(package.package_json, ensure_ascii=False)
     version.submit_source = "builtin"
-    version.has_lifecycle_scripts = False
+    version.has_lifecycle_scripts = package.has_lifecycle_scripts
     version.review_status = "approved"
     version.reviewed_by = "system"
     version.review_comment = "官方内置插件自动校验并发布"
@@ -147,18 +201,32 @@ async def sync_builtin_plugins(db: Session, public_base: str = "") -> dict[str, 
             manifest = directory / "manifest.json"
             if manifest.is_symlink():
                 raise ValueError("发布清单路径无效")
-            entries = json.loads(manifest.read_text(encoding="utf-8"))["plugins"]
-            if not isinstance(entries, list):
-                raise ValueError("plugins 必须为数组")
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            entries = manifest_data["plugins"]
+            deps = manifest_data.get("dependencies") or []
+            if not isinstance(entries, list) or not isinstance(deps, list):
+                raise ValueError("plugins 与 dependencies 必须为数组")
         except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.warning("无法读取内置插件发布清单: %s", exc)
             summary["failed"].append({"reason": "内置插件发布清单无效"})
             return summary
+
+        resolved_public_base = public_base or settings.RGONE_PUBLIC_URL
+        deps_dir = directory / "deps"
+        for dep_item in deps:
+            dep_file = dep_item.get("file", "") if isinstance(dep_item, dict) else ""
+            try:
+                dep_entry = BuiltinDependency.model_validate(dep_item)
+                await _sync_dependency(deps_dir, dep_entry, resolved_public_base)
+            except Exception as exc:
+                logger.warning("内置依赖 %s 同步失败: %s", dep_file, exc)
+                summary["failed"].append({"file": dep_file, "reason": "依赖校验或发布失败"})
+
         for item in entries:
             filename = item.get("file", "") if isinstance(item, dict) else ""
             try:
                 entry = BuiltinArtifact.model_validate(item)
-                result = await _sync_artifact(db, directory, entry, public_base or settings.RGONE_PUBLIC_URL)
+                result = await _sync_artifact(db, directory, entry, resolved_public_base)
                 if result == "published":
                     summary["synced"].append(f"{entry.name}@{entry.version}")
                 else:
