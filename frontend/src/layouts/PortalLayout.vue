@@ -13,10 +13,12 @@ import {
   Compass,
   Blocks,
   Puzzle,
+  MessageSquarePlus,
 } from 'lucide-vue-next'
 import { useThemeStore } from '@/stores/theme'
 import { useAuthStore } from '@/stores/auth'
 import LoginModal from '@/components/LoginModal.vue'
+import FeedbackModal from '@/components/FeedbackModal.vue'
 import OneLogo from '@/components/OneLogo.vue'
 
 const route = useRoute()
@@ -25,7 +27,16 @@ const themeStore = useThemeStore()
 const authStore = useAuthStore()
 
 const showLoginModal = ref(false)
+const showFeedbackModal = ref(false)
 const loginDefaultMode = ref<'employee' | 'admin'>('employee')
+
+function openFeedback() {
+  if (!authStore.isEmployeeLoggedIn) {
+    openLogin('employee')
+    return
+  }
+  showFeedbackModal.value = true
+}
 
 const navItems = [
   { label: '快速上手', path: '/', icon: Compass },
@@ -106,6 +117,14 @@ onBeforeUnmount(() => {
 
           <!-- 会话与登录状态 -->
           <template v-if="authStore.isEmployeeLoggedIn">
+            <button
+              type="button"
+              class="icon-action-btn md-state-layer"
+              aria-label="意见与需求反馈"
+              @click="openFeedback"
+            >
+              <MessageSquarePlus :size="17" />
+            </button>
             <div class="emp-badge">
               <UserCheck :size="16" style="color: var(--md-sys-color-primary)" />
               <span class="emp-name">{{ authStore.empName }} ({{ authStore.empNo }})</span>
@@ -179,6 +198,10 @@ onBeforeUnmount(() => {
     <LoginModal
       v-model="showLoginModal"
       :default-mode="loginDefaultMode"
+    />
+    <FeedbackModal
+      v-model="showFeedbackModal"
+      :page-context="route.fullPath"
     />
   </div>
 </template>

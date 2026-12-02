@@ -14,6 +14,22 @@ export interface ApiResult<T = unknown> {
 
 export type UsageRankingDimension = 'user' | 'model'
 export type UsageRankingRange = 'today' | '7d' | '30d' | 'all'
+export type FeedbackCategory = 'suggestion' | 'bug' | 'wish'
+export type FeedbackStatus = 'open' | 'resolved'
+
+export interface FeedbackItem {
+  id: number
+  emp_no: string
+  emp_name: string
+  department: string
+  category: FeedbackCategory
+  content: string
+  page_context: string
+  status: FeedbackStatus
+  admin_note: string | null
+  created_at: string
+  updated_at: string
+}
 
 export interface EmployeeTokenDetail {
   emp_no: string
@@ -187,6 +203,13 @@ export const api = {
   },
   getArticleDetail: (id: number) => request(`/articles/${id}`),
 
+  // 用户反馈
+  submitFeedback: (data: { category: FeedbackCategory; content: string; page_context?: string }) =>
+    request<{ success: boolean; item: FeedbackItem }>('/feedback', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
   // ---------------- 管理员接口 ----------------
   adminLogin: (username: string, password: string) =>
     request(
@@ -342,11 +365,22 @@ export const api = {
     ),
 
   // 案例文章管理
-  getAdminArticles: (page: number = 1, keyword?: string) => {
+  getAdminArticles: (page: number = 1, keyword?: string, reviewStatus?: string) => {
     let q = `/admin/articles?page=${page}&page_size=15`
     if (keyword) q += `&keyword=${encodeURIComponent(keyword)}`
+    if (reviewStatus && reviewStatus !== 'all') q += `&review_status=${encodeURIComponent(reviewStatus)}`
     return request(q, {}, true)
   },
+  getAdminArticleDetail: (id: number) => request(`/admin/articles/${id}`, {}, true),
+  reviewAdminArticle: (id: number, data: { action: 'approve' | 'reject'; comment?: string }) =>
+    request<{ success: boolean; id: number; review_status: string; is_published: boolean; review_comment?: string | null }>(
+      `/admin/articles/${id}/review`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+      true
+    ),
   createArticle: (data: Record<string, unknown>) =>
     request(
       '/admin/articles',
@@ -379,6 +413,21 @@ export const api = {
       {
         method: 'POST',
         body: formData,
+      },
+      true
+    ),
+
+  // 管理端：用户反馈
+  getAdminFeedback: (statusFilter?: FeedbackStatus) => {
+    const q = statusFilter ? `/admin/feedback?status=${encodeURIComponent(statusFilter)}` : '/admin/feedback'
+    return request<{ success: boolean; total: number; open_count: number; items: FeedbackItem[] }>(q, {}, true)
+  },
+  updateAdminFeedback: (id: number, data: { status?: FeedbackStatus; admin_note?: string }) =>
+    request<{ success: boolean; item: FeedbackItem }>(
+      `/admin/feedback/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
       },
       true
     ),

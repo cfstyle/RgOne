@@ -12,6 +12,8 @@ from backend.app.api.v1.articles import router as articles_router
 from backend.app.api.v1.market import admin_plugins_router, portal_market_router
 from backend.app.api.v1.workbench import admin_router as admin_workbench_router
 from backend.app.api.v1.workbench import router as workbench_router
+from backend.app.api.v1.feedback import admin_router as admin_feedback_router
+from backend.app.api.v1.feedback import router as feedback_router
 
 api_router = APIRouter(prefix="/v1")
 api_router.include_router(auth_router)
@@ -27,3 +29,5 @@ api_router.include_router(admin_tokens_router)
 api_router.include_router(admin_plugins_router)
 api_router.include_router(workbench_router)
 api_router.include_router(admin_workbench_router)
+api_router.include_router(feedback_router)
+api_router.include_router(admin_feedback_router)

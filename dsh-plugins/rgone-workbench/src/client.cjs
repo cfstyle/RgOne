@@ -9,6 +9,7 @@ const pluginId = 'rgone-workbench'
 const tilesTabId = 'rgone-tiles'
 const storageKey = 'rgone-workbench.portal'
 const title = 'RgOne 个人工作台'
+const buildDefaultOrigin = typeof __RGONE_DEFAULT_PORTAL_URL__ === 'string' ? __RGONE_DEFAULT_PORTAL_URL__ : ''
 const styles = `
 .rgone-wb-panel {
   --wb-border: color-mix(in srgb, CanvasText 14%, Canvas);
@@ -177,6 +178,15 @@ function savedOrigin() {
   }
 }
 
+function persistOrigin(origin) {
+  if (!origin) return
+  try {
+    window.localStorage.setItem(storageKey, origin)
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 function WorkbenchSidebarIcon({ size = 18 } = {}) {
   return h('svg', {
     width: size,
@@ -219,6 +229,8 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
   const [dark, setDark] = useState(isDarkTheme)
   const [frameState, setFrameState] = useState({ loaded: false, errored: false })
   const [reloadTick, setReloadTick] = useState(0)
+  const [resolveFailed, setResolveFailed] = useState(false)
+  const [resolveTick, setResolveTick] = useState(0)
   const isTiles = mode === 'tiles'
 
   useEffect(() => {
@@ -235,23 +247,32 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
   useEffect(() => {
     if (origin || editing) return
     let cancelled = false
-    const timer = window.setTimeout(() => setEditing(true), 4000)
+    setResolveFailed(false)
+    const timer = typeof window !== 'undefined'
+      ? window.setTimeout(() => { if (!cancelled) setResolveFailed(true) }, 4000)
+      : null
     resolvePortal().then(found => {
       if (cancelled) return
+      if (timer && typeof window !== 'undefined') window.clearTimeout(timer)
       if (found) {
+        persistOrigin(found)
         setOrigin(found)
         setAddress(found)
+        setResolveFailed(false)
       } else {
-        setEditing(true)
+        setResolveFailed(true)
       }
     }, () => {
-      if (!cancelled) setEditing(true)
+      if (!cancelled) {
+        if (timer && typeof window !== 'undefined') window.clearTimeout(timer)
+        setResolveFailed(true)
+      }
     })
     return () => {
       cancelled = true
-      window.clearTimeout(timer)
+      if (timer && typeof window !== 'undefined') window.clearTimeout(timer)
     }
-  }, [origin, editing, resolvePortal])
+  }, [origin, editing, resolvePortal, resolveTick])
 
   useEffect(() => {
     if (editing || !origin) {
@@ -454,7 +475,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     }
   }
 
-  const showHeader = editing || frameState.errored || !origin
+  const showHeader = editing || frameState.errored
 
   return h('div', {
     className: 'rgone-wb-panel',
@@ -465,16 +486,27 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     h('strong', null, isTiles ? '业务磁贴' : title),
     h('div', { className: 'rgone-wb-actions' },
       frameState.errored && origin && !editing && h('button', {
-        className: 'rgone-wb-button', type: 'button', onClick: retryFrame,
+        className: 'rgone-wb-button rgone-wb-primary', type: 'button', onClick: retryFrame,
       }, '重试'),
       origin && !editing && h('button', {
         className: 'rgone-wb-button', type: 'button',
         onClick() { setAddress(origin); setEditing(true); setPrompt(''); setNotice('') },
-      }, '更改地址'))),
+      }, '手动设置地址'))),
   h('div', { className: 'rgone-wb-body' },
-    !origin && !editing && h('div', { className: 'rgone-wb-loading', role: 'status' },
+    !origin && !editing && !resolveFailed && h('div', { className: 'rgone-wb-loading', role: 'status' },
       h('div', { className: 'rgone-wb-spinner', 'aria-hidden': 'true' }),
-      h('span', null, isTiles ? '正在连接业务磁贴…' : '正在识别 RgOne 工作台…')),
+      h('span', null, isTiles ? '正在连接业务磁贴…' : '正在连接 RgOne 工作台…')),
+    !origin && !editing && resolveFailed && h('div', { className: 'rgone-wb-loading', role: 'status' },
+      h('span', null, isTiles ? '业务磁贴暂未连接成功，请重试。' : 'RgOne 工作台暂未连接成功，请重试。'),
+      h('div', { className: 'rgone-wb-actions' },
+        h('button', {
+          className: 'rgone-wb-button rgone-wb-primary', type: 'button',
+          onClick() { setResolveTick(tick => tick + 1) },
+        }, '重试'),
+        h('button', {
+          className: 'rgone-wb-button', type: 'button',
+          onClick() { setAddress(origin); setEditing(true); setNotice('') },
+        }, '手动设置地址'))),
     editing && h('form', { className: 'rgone-wb-form', onSubmit: updateAddress },
       h('p', { className: 'rgone-wb-help' }, '输入你平时访问 RgOne 的门户地址。此地址会保存在当前客户端。'),
       h('label', null, '门户地址',
@@ -568,7 +600,7 @@ function openTilesView(ctx) {
 
 exports.inject = ['slots']
 exports.apply = function apply(ctx, config) {
-  const defaultOrigin = workbenchUrl(config?.portalUrl ?? '')?.origin ?? ''
+  const defaultOrigin = workbenchUrl(config?.portalUrl ?? '')?.origin ?? workbenchUrl(buildDefaultOrigin)?.origin ?? ''
   const resolvePortal = async () => portalFromMarket(ctx.get?.('remote.pluginMarket'))
   const appendWorkspacePrompt = prompt => insertPromptToWorkspace(ctx, prompt)
 

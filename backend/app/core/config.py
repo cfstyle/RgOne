@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     JWT_SECRET: str = "super_secret_jwt_key_for_rgone_portal_2026"
     JWT_ISSUER: str = "rgone"
     JWT_ALGORITHM: str = "HS256"
-    JWT_EXPIRE_DAYS: int = 7
+    JWT_EXPIRE_DAYS: int = 90
     ADMIN_JWT_EXPIRE_HOURS: int = 24
 
     # AI Capability Hub 联动配置（同源整合 & 停用吊销同步）

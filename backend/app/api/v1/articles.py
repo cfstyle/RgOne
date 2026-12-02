@@ -2,15 +2,17 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from typing import List, Optional
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from pydantic import BaseModel, Field
+from secrets import compare_digest
+from typing import Annotated, List, Literal, Optional
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.api.deps import get_current_admin
 from backend.app.models.article import Article
 from backend.app.models.admin_user import AdminUser
+from backend.app.models.employee import Employee
 
 router = APIRouter(tags=["案例广场与实践文章"])
 
@@ -28,6 +30,20 @@ class ArticleCreateUpdate(BaseModel):
     is_published: bool = True
 
 
+class InternalArticleSubmit(BaseModel):
+    emp_no: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+    summary: Optional[str] = Field(None, max_length=512)
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    category: str = Field("实战案例", max_length=64)
+    tags: Optional[List[str]] = None
+
+
+class ArticleReviewRequest(BaseModel):
+    action: Literal["approve", "reject"]
+    comment: Optional[str] = Field(None, max_length=1000)
+
+
 @router.get("/articles", summary="公开文章列表")
 def list_articles(
     category: Optional[str] = Query(None),
@@ -36,7 +52,10 @@ def list_articles(
     page_size: int = Query(12, ge=1, le=50),
     db: Session = Depends(get_db)
 ):
-    query = db.query(Article).filter(Article.is_published.is_(True))
+    query = db.query(Article).filter(
+        Article.is_published.is_(True),
+        Article.review_status == "published",
+    )
     if category:
         query = query.filter(Article.category == category)
     if keyword:
@@ -76,7 +95,15 @@ def list_articles(
 
 @router.get("/articles/{article_id}", summary="文章正文详情")
 def get_article_detail(article_id: int, db: Session = Depends(get_db)):
-    a = db.query(Article).filter(Article.id == article_id, Article.is_published.is_(True)).first()
+    a = (
+        db.query(Article)
+        .filter(
+            Article.id == article_id,
+            Article.is_published.is_(True),
+            Article.review_status == "published",
+        )
+        .first()
+    )
     if not a:
         raise HTTPException(status_code=404, detail="文章不存在或已下线")
 
@@ -106,22 +133,60 @@ def get_article_detail(article_id: int, db: Session = Depends(get_db)):
     }
 
 
+@router.post("/articles/internal/submit", status_code=201, summary="内部服务调用：员工通过 DSH 对话投稿至案例广场")
+def internal_submit_article(
+    data: InternalArticleSubmit,
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
+    db: Session = Depends(get_db),
+):
+    expected = (settings.CAPABILITY_HUB_INTERNAL_SECRET or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="未配置 CAPABILITY_HUB_INTERNAL_SECRET")
+    if not x_internal_secret or not compare_digest(x_internal_secret.strip(), expected):
+        raise HTTPException(status_code=403, detail="内部鉴权密钥无效")
+
+    emp = db.query(Employee).filter(Employee.emp_no == data.emp_no).first()
+    author_name = (emp.name.strip() if emp and emp.name else "") or data.emp_no
+    clean_tags = [str(tag).strip() for tag in (data.tags or []) if str(tag).strip()][:10]
+
+    new_art = Article(
+        title=data.title,
+        summary=data.summary.strip() if data.summary else None,
+        category=(data.category or "实战案例").strip() or "实战案例",
+        tags=json.dumps(clean_tags, ensure_ascii=False),
+        content_md=data.content,
+        author_emp_no=data.emp_no,
+        author_name=author_name,
+        is_pinned=False,
+        is_published=False,
+        review_status="pending",
+    )
+    db.add(new_art)
+    db.commit()
+    db.refresh(new_art)
+    return {"id": new_art.id, "title": new_art.title, "review_status": "pending"}
+
+
 # ---------------------- 管理员文章管理接口 ----------------------
 
-@router.get("/admin/articles", summary="管理员获取所有文章 (含草稿)")
+@router.get("/admin/articles", summary="管理员获取所有文章 (含草稿与待审核)")
 def admin_list_articles(
     page: int = Query(1, ge=1),
     page_size: int = Query(15, ge=1, le=100),
     keyword: Optional[str] = Query(None),
+    review_status: Optional[str] = Query(None),
     admin: AdminUser = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
     query = db.query(Article)
     if keyword:
         kw = f"%{keyword.strip()}%"
-        query = query.filter((Article.title.ilike(kw)) | (Article.category.ilike(kw)))
+        query = query.filter((Article.title.ilike(kw)) | (Article.category.ilike(kw)) | (Article.author_name.ilike(kw)))
+    if review_status and review_status != "all":
+        query = query.filter(Article.review_status == review_status)
 
     total = query.count()
+    pending_count = db.query(Article).filter(Article.review_status == "pending").count()
     records = query.order_by(Article.is_pinned.desc(), Article.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
 
     items = []
@@ -129,15 +194,81 @@ def admin_list_articles(
         items.append({
             "id": a.id,
             "title": a.title,
+            "summary": a.summary,
             "category": a.category,
+            "author_emp_no": a.author_emp_no,
             "author_name": a.author_name,
             "view_count": a.view_count,
             "is_pinned": a.is_pinned,
             "is_published": a.is_published,
+            "review_status": a.review_status,
+            "review_comment": a.review_comment,
             "created_at": a.created_at.strftime("%Y-%m-%d %H:%M"),
         })
 
-    return {"success": True, "total": total, "items": items}
+    return {"success": True, "total": total, "pending_count": pending_count, "items": items}
+
+
+@router.get("/admin/articles/{article_id}", summary="管理员获取文章完整详情 (含待审核)")
+def admin_get_article_detail(
+    article_id: int,
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    a = db.query(Article).filter(Article.id == article_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="文章未找到")
+    try:
+        tags_list = json.loads(a.tags) if a.tags else []
+    except Exception:
+        tags_list = []
+    return {
+        "success": True,
+        "data": {
+            "id": a.id,
+            "title": a.title,
+            "summary": a.summary,
+            "category": a.category,
+            "tags": tags_list,
+            "content_md": a.content_md,
+            "author_emp_no": a.author_emp_no,
+            "author_name": a.author_name,
+            "view_count": a.view_count,
+            "is_pinned": a.is_pinned,
+            "is_published": a.is_published,
+            "review_status": a.review_status,
+            "review_comment": a.review_comment,
+            "created_at": a.created_at.strftime("%Y-%m-%d %H:%M"),
+        },
+    }
+
+
+@router.post("/admin/articles/{article_id}/review", summary="管理员审核员工投稿文章")
+def admin_review_article(
+    article_id: int,
+    data: ArticleReviewRequest,
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    art = db.query(Article).filter(Article.id == article_id).first()
+    if not art:
+        raise HTTPException(status_code=404, detail="文章未找到")
+    if data.action == "approve":
+        art.review_status = "published"
+        art.is_published = True
+    else:
+        art.review_status = "rejected"
+        art.is_published = False
+    art.review_comment = data.comment.strip() if data.comment else None
+    db.commit()
+    db.refresh(art)
+    return {
+        "success": True,
+        "id": art.id,
+        "review_status": art.review_status,
+        "is_published": art.is_published,
+        "review_comment": art.review_comment,
+    }
 
 
 @router.post("/admin/articles", summary="管理员发布/创建文章")
@@ -155,6 +286,7 @@ def admin_create_article(
         author_name=data.author_name.strip() if data.author_name else "AI 赋能工作组",
         is_pinned=data.is_pinned,
         is_published=data.is_published,
+        review_status="published",
     )
     db.add(new_art)
     db.commit()
@@ -181,6 +313,8 @@ def admin_update_article(
     art.author_name = data.author_name.strip()
     art.is_pinned = data.is_pinned
     art.is_published = data.is_published
+    if data.is_published:
+        art.review_status = "published"
 
     db.commit()
     return {"success": True, "message": "文章已更新"}

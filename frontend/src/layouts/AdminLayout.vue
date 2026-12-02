@@ -15,6 +15,7 @@ import {
   Moon,
   Blocks,
   Puzzle,
+  MessageSquarePlus,
 } from 'lucide-vue-next'
 import { api } from '@/api'
 import { getAdminPermissionRequests } from '@/api/mcp'
@@ -31,6 +32,8 @@ const themeStore = useThemeStore()
 const showLoginModal = ref(!authStore.isAdminLoggedIn)
 const pendingMcpCount = ref(0)
 const pendingPluginCount = ref(0)
+const pendingFeedbackCount = ref(0)
+const pendingArticleCount = ref(0)
 
 const menuItems = [
   { label: '总览仪表盘', path: '/admin/dashboard', icon: LayoutDashboard },
@@ -41,6 +44,7 @@ const menuItems = [
   { label: 'MCP 能力治理', path: '/admin/mcp-hub', icon: Blocks },
   { label: '工作台磁贴', path: '/admin/workbench', icon: LayoutDashboard },
   { label: '插件市场治理', path: '/admin/plugins', icon: Puzzle },
+  { label: '员工反馈', path: '/admin/feedback', icon: MessageSquarePlus },
   { label: '系统与网关配置', path: '/admin/settings', icon: Settings },
 ]
 
@@ -48,19 +52,29 @@ async function refreshPendingBadges() {
   if (!authStore.isAdminLoggedIn) {
     pendingMcpCount.value = 0
     pendingPluginCount.value = 0
+    pendingFeedbackCount.value = 0
+    pendingArticleCount.value = 0
     return
   }
-  const [mcpReqs, pluginRes] = await Promise.all([
+  const [mcpReqs, pluginRes, feedbackRes, articleRes] = await Promise.all([
     getAdminPermissionRequests({ status: 'pending' }).catch(() => []),
     api.getAdminPlugins('pending').catch(() => ({ items: [] })),
+    api.getAdminFeedback('open').catch(() => ({ open_count: 0 })),
+    api.getAdminArticles(1, undefined, 'pending').catch(() => ({ pending_count: 0 })),
   ])
   pendingMcpCount.value = Array.isArray(mcpReqs) ? mcpReqs.length : 0
   pendingPluginCount.value = Array.isArray(pluginRes.items) ? pluginRes.items.length : 0
+  pendingFeedbackCount.value = typeof feedbackRes.open_count === 'number' ? feedbackRes.open_count : 0
+  pendingArticleCount.value = typeof (articleRes as { pending_count?: number }).pending_count === 'number'
+    ? (articleRes as { pending_count: number }).pending_count
+    : 0
 }
 
 function getMenuBadge(path: string): number {
   if (path === '/admin/mcp-hub') return pendingMcpCount.value
   if (path === '/admin/plugins') return pendingPluginCount.value
+  if (path === '/admin/feedback') return pendingFeedbackCount.value
+  if (path === '/admin/articles') return pendingArticleCount.value
   return 0
 }
 

@@ -21,7 +21,18 @@ function receivedPrompt(event, frame, origin) {
   return message.prompt.trim() ? message.prompt : undefined
 }
 
-async function portalFromMarket(market) {
+function searchWithTimeout(market, url, timeoutMs = 2500) {
+  let timerId
+  const searchPromise = market.search(url, {
+    text: '@rgone/workbench', sort: { kind: 'index' }, offset: 0, limit: 8,
+  })
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error('market_search_timeout')), timeoutMs)
+  })
+  return Promise.race([searchPromise, timeoutPromise]).finally(() => clearTimeout(timerId))
+}
+
+async function portalFromMarket(market, options = {}) {
   const result = await market?.listIndexes()
   if (!result?.ok) return
 
@@ -29,11 +40,18 @@ async function portalFromMarket(market) {
     const candidate = workbenchUrl(url)
     return candidate && new URL(url).pathname === '/market/index.json' ? [url] : []
   })
+  if (!indexes.length) return
+
+  const fallbackOrigins = []
+  for (const url of indexes) {
+    const origin = new URL(url).origin
+    if (!fallbackOrigins.includes(origin)) fallbackOrigins.push(origin)
+  }
+
+  const timeoutMs = Number.isFinite(options.searchTimeoutMs) ? options.searchTimeoutMs : 2500
   const matches = await Promise.allSettled(indexes.map(async url => {
-    const result = await market.search(url, {
-      text: '@rgone/workbench', sort: { kind: 'index' }, offset: 0, limit: 8,
-    })
-    const plugin = result.ok && result.value.entries.find(entry => entry.name === '@rgone/workbench')
+    const res = await searchWithTimeout(market, url, timeoutMs)
+    const plugin = res?.ok && res.value.entries.find(entry => entry.name === '@rgone/workbench')
     if (!plugin) return
     const origin = new URL(url).origin
     const verified = plugin.versions?.some(({ source }) => (
@@ -41,11 +59,12 @@ async function portalFromMarket(market) {
     ))
     return { origin, verified: Boolean(verified) }
   }))
-  const found = matches.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : [])
-  const verifiedOrigins = new Set(found.filter(item => item.verified).map(item => item.origin))
-  if (verifiedOrigins.size === 1) return verifiedOrigins.values().next().value
-  const matchedOrigins = new Set(found.map(item => item.origin))
-  if (matchedOrigins.size === 1) return matchedOrigins.values().next().value
+  const found = matches.flatMap(item => item.status === 'fulfilled' && item.value ? [item.value] : [])
+  const verifiedOrigin = found.find(item => item.verified)?.origin
+  if (verifiedOrigin) return verifiedOrigin
+  const matchedOrigin = found[0]?.origin
+  if (matchedOrigin) return matchedOrigin
+  return fallbackOrigins[0]
 }
 
 module.exports = { workbenchUrl, receivedPrompt, portalFromMarket }

@@ -8,6 +8,17 @@ const frontendRequire = createRequire(new URL('../../../frontend/package.json', 
 const { build } = frontendRequire('esbuild')
 const { name } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 
+const buildPortalOrigin = (() => {
+  const raw = (process.env.RGONE_PUBLIC_URL || '').trim()
+  if (!raw) return ''
+  try {
+    const url = new URL(raw)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.origin : ''
+  } catch {
+    return ''
+  }
+})()
+
 const result = await build({
   absWorkingDir: root,
   entryPoints: ['src/client.cjs'],
@@ -16,6 +27,9 @@ const result = await build({
   platform: 'browser',
   target: 'chrome120',
   external: ['react'],
+  define: {
+    __RGONE_DEFAULT_PORTAL_URL__: JSON.stringify(buildPortalOrigin),
+  },
   write: false,
   metafile: true,
 })

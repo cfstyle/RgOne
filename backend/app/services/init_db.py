@@ -13,6 +13,7 @@ from backend.app.models.setting import SystemSetting
 from backend.app.models.article import Article
 from backend.app.models.shared_file import SharedFile
 from backend.app.models.plugin import Plugin, PluginVersion
+from backend.app.models.feedback import UserFeedback
 from backend.app.models.workbench_tile import WorkbenchTile, WorkbenchTileStar, WorkbenchTileUsageLog
 
 logger = logging.getLogger("init_db")
@@ -420,6 +421,16 @@ def init_database():
             )
             for col_name, ddl in tile_migrations:
                 if col_name not in tile_cols:
+                    conn.exec_driver_sql(ddl)
+        article_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(articles)").fetchall()}
+        if article_cols:
+            article_migrations = (
+                ("review_status", "ALTER TABLE articles ADD COLUMN review_status VARCHAR(32) NOT NULL DEFAULT 'published'"),
+                ("author_emp_no", "ALTER TABLE articles ADD COLUMN author_emp_no VARCHAR(64)"),
+                ("review_comment", "ALTER TABLE articles ADD COLUMN review_comment TEXT"),
+            )
+            for col_name, ddl in article_migrations:
+                if col_name not in article_cols:
                     conn.exec_driver_sql(ddl)
     db: Session = SessionLocal()
     try:

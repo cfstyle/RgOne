@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
-import { BarChart3, Check, Copy, Eye, EyeOff, LayoutGrid, Puzzle, RotateCcw, UserCheck } from 'lucide-vue-next'
+import { BarChart3, Check, Copy, Eye, EyeOff, LayoutGrid, MessageSquarePlus, Puzzle, RotateCcw, UserCheck } from 'lucide-vue-next'
+import { useRoute } from 'vue-router'
 import { MdCard } from '@/components/m3'
+import FeedbackModal from '@/components/FeedbackModal.vue'
 import { useEmployeeToken } from '@/composables/useEmployeeToken'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -10,10 +12,12 @@ import WorkbenchMcp from './WorkbenchMcp.vue'
 import WorkbenchUsage from './WorkbenchUsage.vue'
 import WorkbenchMcpUsage from './WorkbenchMcpUsage.vue'
 
-defineProps<{ embed?: boolean }>()
+const props = defineProps<{ embed?: boolean }>()
 
+const route = useRoute()
 const authStore = useAuthStore()
 const activeTab = ref<'tiles' | 'mcp' | 'usage'>('tiles')
+const showFeedbackModal = ref(false)
 
 const {
   detail: tokenDetail,
@@ -119,9 +123,23 @@ onBeforeUnmount(() => {
               <span>{{ copiedKey ? '已复制' : '复制' }}</span>
             </button>
           </div>
+          <button
+            type="button"
+            class="cred-icon-btn md-state-layer"
+            aria-label="意见与需求反馈"
+            @click="showFeedbackModal = true"
+          >
+            <MessageSquarePlus :size="13" />
+            <span>反馈</span>
+          </button>
         </div>
       </div>
     </MdCard>
+
+    <FeedbackModal
+      v-model="showFeedbackModal"
+      :page-context="props.embed ? `/embed/workbench?tab=${activeTab}` : `${route.fullPath}#${activeTab}`"
+    />
 
     <!-- 3 个平级 Tab -->
     <nav class="workbench-tabs" role="tablist" aria-label="工作台视图切换">
@@ -247,6 +265,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
   min-width: 0;
 }
 

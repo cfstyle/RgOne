@@ -74,7 +74,7 @@ test('accepts unique /market/index.json origin even when registry port differs u
   assert.equal(result, 'http://127.0.0.1:5173')
 })
 
-test('falls back to manual setup when two different matching portals are configured', async () => {
+test('falls back to first /market/index.json origin when multiple matching portals or timeout occur', async () => {
   const result = await protocol.portalFromMarket({
     async listIndexes() {
       return { ok: true, value: ['https://one.intra', 'https://two.intra'].map(origin => ({
@@ -88,7 +88,17 @@ test('falls back to manual setup when two different matching portals are configu
       }] } }
     },
   })
-  assert.equal(result, undefined)
+  assert.equal(result, 'https://one.intra')
+
+  const timeoutFallback = await protocol.portalFromMarket({
+    async listIndexes() {
+      return { ok: true, value: [{ url: 'https://slow-market.intra/market/index.json' }] }
+    },
+    search() {
+      return new Promise(() => {})
+    },
+  }, { searchTimeoutMs: 15 })
+  assert.equal(timeoutFallback, 'https://slow-market.intra')
 })
 
 function createStrictCtx(target, injectList) {
@@ -513,4 +523,94 @@ test('keeps iframe mounted in fixed body overlay without moving DOM nodes across
   assert.equal(frameWrapper.style.pointerEvents, 'auto')
   assert.equal(appendCount, 2)
   unmount2()
+})
+
+test('persists resolved portal origin to localStorage and never auto-opens address input on failure', async () => {
+  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
+  const storage = new Map()
+  let states = []
+  let stateIdx = 0
+  let effects = []
+  const reactStub = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(init) {
+      const idx = stateIdx++
+      if (states[idx] === undefined) states[idx] = typeof init === 'function' ? init() : init
+      return [states[idx], val => { states[idx] = typeof val === 'function' ? val(states[idx]) : val }]
+    },
+    useRef(init) {
+      return { current: init }
+    },
+    useEffect(fn, deps) {
+      effects.push({ fn, deps })
+    },
+  }
+  const globals = {
+    exports: {},
+    Symbol,
+    Set,
+    Map,
+    URL,
+    URLSearchParams,
+    document: {
+      documentElement: { hasAttribute: () => false },
+      body: { hasAttribute: () => false },
+    },
+    window: {
+      localStorage: {
+        getItem: key => storage.get(key) ?? null,
+        setItem: (key, value) => { storage.set(key, value) },
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+    },
+    require: name => name === 'react' ? reactStub : protocol,
+  }
+  runInNewContext(source, globals)
+  const registrations = []
+  globals.exports.apply({
+    get: () => undefined,
+    slots: {
+      inject(slot, register) { registrations.push({ slot, entry: register() }) },
+      register: registerWithKeyedCheck,
+    },
+  })
+  const Panel = registrations.find(item => item.slot === 'main').entry.Component
+
+  function findByType(node, type) {
+    if (!node || typeof node !== 'object') return []
+    const hits = node.type === type ? [node] : []
+    for (const child of node.children ?? []) {
+      hits.push(...findByType(child, type))
+    }
+    return hits
+  }
+
+  // Case 1: resolvePortal succeeds -> saved to localStorage
+  states = []
+  stateIdx = 0
+  effects = []
+  Panel({ resolvePortal: async () => 'https://portal.intra', defaultOrigin: '', mode: '' })
+  for (const eff of effects) eff.fn()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(storage.get('rgone-workbench.portal'), 'https://portal.intra')
+
+  // Case 2: resolvePortal fails -> never auto-opens <form>, shows retry + manual setup button
+  storage.clear()
+  states = []
+  stateIdx = 0
+  effects = []
+  Panel({ resolvePortal: async () => undefined, defaultOrigin: '', mode: '' })
+  for (const eff of effects) eff.fn()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  stateIdx = 0
+  const tree = Panel({ resolvePortal: async () => undefined, defaultOrigin: '', mode: '' })
+  assert.equal(findByType(tree, 'form').length, 0)
+  const buttons = findByType(tree, 'button').map(btn => btn.children.join(''))
+  assert.ok(buttons.includes('重试'))
+  assert.ok(buttons.includes('手动设置地址'))
 })
