@@ -241,53 +241,54 @@ Verdaccio 恢复后，可在「DSH 插件市场治理」点击「同步内置插
 
 ---
 
-## 从初版平滑升级与双仓联动部署手册
+## 内网平滑升级与双仓联动部署手册
 
-本手册面向从**初版 RgOne**平滑升级至**整合版（RgOne + Verdaccio 离线插件市场 + AI Capability Hub 双仓联动）**的生产运维操作，所有命令均可在目标 Linux 宿主机直接复制执行。
+本手册面向从**初版 RgOne**平滑升级或首次部署**整合版（RgOne + Verdaccio 离线插件市场 + AI Capability Hub 双仓联动）**的生产运维操作。所有镜像校验、旧版 `compose.yaml` / `nginx.conf` 自动备份升级、`10001:10001` 目录权限修正、Verdaccio `htpasswd` 初始化及健康探测均已收口进安装脚本，人工只需完成以下 4 步。
 
-### 1. 升级前 3 条必守铁律与数据热备
+### 1. 升级前必做 1 件事：备份 `data/` 与锁定加密密钥
 
-1. **严禁执行 `docker compose down -v`**：升级全程必须保留原有 `./data` 持久卷与命名卷；停服仅允许使用 `docker compose down` 或直接 `docker compose up -d --wait` 滚动重建容器。
-2. **保留双仓核心加密密钥**：
-   - 必须保留原 `RgOne/.env` 中的 `APP_SECRET_KEY`，否则旧库中员工已申领的 API Key 密文将无法解密；
-   - 若 `ai-capability-hub/.env` 已存在，必须保留其中的 `HUB_CREDENTIAL_ENCRYPTION_KEY`，否则已托管的下游凭证无法解密。
-3. **升级前立即执行在线热备**：在停服或更新镜像前，先对 `app.db`（及已部署的 `hub.db`）执行 WAL 安全在线热备：
+- **严禁执行 `docker compose down -v`**（停服仅允许 `docker compose down` 或直接由安装脚本滚动重建）。
+- **严禁修改 `RgOne/.env` 的 `APP_SECRET_KEY`** 与 **`ai-capability-hub/.env` 的 `HUB_CREDENTIAL_ENCRYPTION_KEY`**，否则历史加密的 API Key 与下游凭据将无法解密。
+- **立即在线热备现有数据库与目录**（WAL 模式支持不停机热备）：
 
 ```bash
-cd /opt/rgone
+# 1. 热备 RgOne（及已存在的 Hub）SQLite 数据库
 RGONE_DB=/opt/rgone/data/app.db \
 HUB_DB=/opt/ai-capability-hub/data/hub.db \
 BACKUP_DIR=/opt/backups/sqlite \
-  bash deploy/backup-sqlite.sh
+  bash /opt/rgone/backup-sqlite.sh
+
+# 2. 额外打包一份完整 data/ 目录快照以防万一
+tar -czf /opt/backups/rgone-data-$(date +%Y%m%d_%H%M%S).tar.gz -C /opt/rgone data
 ```
 
-> 确认 `/opt/backups/sqlite/` 下已生成带当前时间戳的 `rgone-app-*.db`（及 `hub-*.db`）后再继续后续操作。
+> 若使用源码仓路径，脚本位于 `/opt/rgone/deploy/backup-sqlite.sh`；使用离线包解压后已自动随包释放至 `/opt/rgone/backup-sqlite.sh`。
 
 ---
 
-### 2. 双仓 `.env` 升级对照清单
+### 2. 必要人工配置（双仓 `.env` 对照表 + 防错口诀）
 
-#### 2.1 `RgOne/.env` 对照清单
+#### 2.1 `RgOne/.env` 升级/新增配置
 
-| 分类 | 变量名 | 升级处理要求 | 示例 / 说明 |
-| --- | --- | --- | --- |
-| **保留原值** | `APP_SECRET_KEY` | **严禁修改** | 沿用初版 `.env` 原值 |
-| **保留原值** | `JWT_SECRET` | **保持原值**（若无则生成 32 位以上随机串） | 需与 Hub 侧 `HUB_RGONE_JWT_SECRET` 一致 |
-| **保留原值** | `INIT_ADMIN_USERNAME` / `INIT_ADMIN_PASSWORD` | 保持原值 | 已有管理员继续使用库内密码 |
-| **保留原值** | `NEW_API_*` / `XIAOMISHU_*` / `APP_ENV` / `RGONE_PORT` | 保持原值 | 沿用初版网关与端口配置 |
-| **新增/修改** | `JWT_ISSUER` | 固定设为 `rgone` | `JWT_ISSUER=rgone` |
-| **新增/修改** | `JWT_EXPIRE_DAYS` | 设为 `90`（员工 90 天免重登） | `JWT_EXPIRE_DAYS=90` |
-| **新增/修改** | `RGONE_PUBLIC_URL` | 填客户端可达的门户地址（勿填 `127.0.0.1`） | `RGONE_PUBLIC_URL=http://10.20.30.40:8000` |
-| **新增/修改** | `CAPABILITY_HUB_BASE_URL` | 固定填同网络内部地址 | `CAPABILITY_HUB_BASE_URL=http://hub-core:8080` |
-| **新增/修改** | `CAPABILITY_HUB_INTERNAL_SECRET` | 填 32 位以上随机密钥 | `CAPABILITY_HUB_INTERNAL_SECRET=<随机密钥>` |
-| **新增/修改** | `VERDACCIO_URL` | 固定填内部服务地址 | `VERDACCIO_URL=http://verdaccio:4873` |
-| **新增/修改** | `AUTO_SYNC_BUILTIN_PLUGINS` | 固定开启 | `AUTO_SYNC_BUILTIN_PLUGINS=true` |
-| **新增/修改** | `VERDACCIO_AUTH_USERNAME` | 自定发布账号（与 `htpasswd` 一致） | `VERDACCIO_AUTH_USERNAME=rgone-publisher` |
-| **新增/修改** | `VERDACCIO_AUTH_PASSWORD` | 自定发布密码（与 `htpasswd` 一致） | `VERDACCIO_AUTH_PASSWORD=<强密码>` |
-| **新增/修改** | `PLUGIN_REVIEWER_EMP_NOS` | 案例/插件审核员工号（逗号分隔） | `PLUGIN_REVIEWER_EMP_NOS=10001,10002` |
-| **新增/修改** | `RGONE_VERDACCIO_IMAGE` | 指定离线 Verdaccio 镜像 | `RGONE_VERDACCIO_IMAGE=verdaccio/verdaccio:5` |
+> 原有 `APP_SECRET_KEY`、`JWT_SECRET`、`INIT_ADMIN_*`、`NEW_API_*`、`XIAOMISHU_*`、`APP_ENV`、`RGONE_PORT` **全部保留原值**。
 
-#### 2.2 `ai-capability-hub/.env` 生产必填清单
+| 变量名 | 填写要求 | 示例 / 说明 |
+| --- | --- | --- |
+| `JWT_ISSUER` | 固定填 `rgone` | `JWT_ISSUER=rgone` |
+| `JWT_EXPIRE_DAYS` | 设 `90`（员工 90 天免登） | `JWT_EXPIRE_DAYS=90` |
+| `RGONE_PUBLIC_URL` | 客户端可达的门户地址（**严禁填 `127.0.0.1`**） | `RGONE_PUBLIC_URL=http://10.20.30.40:8000` |
+| `CAPABILITY_HUB_BASE_URL` | 固定填同网络内部地址 | `CAPABILITY_HUB_BASE_URL=http://hub-core:8080` |
+| `CAPABILITY_HUB_INTERNAL_SECRET` | 32 位以上随机密钥 | 与 Hub 侧 `HUB_INTERNAL_SERVICE_SECRET` 一致 |
+| `VERDACCIO_URL` | 固定填内部仓库地址 | `VERDACCIO_URL=http://verdaccio:4873` |
+| `AUTO_SYNC_BUILTIN_PLUGINS` | 固定填 `true` | 启动自动同步内置插件 |
+| `VERDACCIO_AUTH_USERNAME` | **管理员自定机机发布账号** | `VERDACCIO_AUTH_USERNAME=rgone-publisher` |
+| `VERDACCIO_AUTH_PASSWORD` | **管理员自定机机发布密码** | 脚本自动用容器 `bcrypt` 写入 `htpasswd`，员工端免密下载 |
+| `PLUGIN_REVIEWER_EMP_NOS` | 案例/插件审核员工号（逗号分隔） | `PLUGIN_REVIEWER_EMP_NOS=06700956,06701099` |
+| `RGONE_VERDACCIO_IMAGE` | 离线 Verdaccio 镜像引用 | `RGONE_VERDACCIO_IMAGE=verdaccio/verdaccio:5` |
+
+> **白话说明**：`VERDACCIO_AUTH_USERNAME` / `VERDACCIO_AUTH_PASSWORD` 是 **RgOne 后端** 自动把内置/过审插件推送到 Verdaccio 私有仓时使用的**机机账号**，管理员在 `.env` 里自定义任意账号密码即可，首次运行 `install.sh` 会自动生成 `data/verdaccio/storage/htpasswd` 并设好 `10001:10001` 权限；**员工在 DSH 安装插件全程免密**。
+
+#### 2.2 `ai-capability-hub/.env` 生产必填配置
 
 ```ini
 HUB_ENV=production
@@ -302,97 +303,49 @@ HUB_AUTO_SYNC_BUILTIN_SERVICES=true
 
 > [!CAUTION]
 > **双仓密钥防错口诀：3 对必须完全一致 + 1 对必须不同**
-> - **3 对必须完全一致**：
->   1. `ai-capability-hub/.env` 的 `HUB_RGONE_JWT_SECRET` **===** `RgOne/.env` 的 `JWT_SECRET`
->   2. `ai-capability-hub/.env` 的 `HUB_INTERNAL_SERVICE_SECRET` **===** `RgOne/.env` 的 `CAPABILITY_HUB_INTERNAL_SECRET`
->   3. `ai-capability-hub/.env` 的 `HUB_RGONE_JWT_ISSUER` **===** `RgOne/.env` 的 `JWT_ISSUER`（默认 `rgone`）
-> - **1 对必须不同**：
->   - `ai-capability-hub/.env` 的 `HUB_MCP_JWT_SECRET` **!=** `HUB_RGONE_JWT_SECRET`（两者分别为 MCP 长期凭证与门户登录态签名密钥，混用会导致验签边界失效）
+> 1. `HUB_RGONE_JWT_SECRET` **===** `RgOne` 的 `JWT_SECRET`
+> 2. `HUB_INTERNAL_SERVICE_SECRET` **===** `RgOne` 的 `CAPABILITY_HUB_INTERNAL_SECRET`
+> 3. `HUB_RGONE_JWT_ISSUER` **===** `RgOne` 的 `JWT_ISSUER`（默认 `rgone`）
+> - **1 对必须不同**：`HUB_MCP_JWT_SECRET` **!=** `HUB_RGONE_JWT_SECRET`（长期 MCP 凭证与门户登录态签名密钥必须隔离）
 
 ---
 
-### 3. 首次启用 Verdaccio 私有仓库的 `htpasswd` 发布账号初始化
+### 3. 两行一键启动（全自动升级、初始化与健康检查）
 
-**白话说明**：这里的发布账号是 **RgOne 后端** 把内置/审核通过的插件 `.tgz` 包推送到 Verdaccio 私有仓库时使用的**机机账号**；**员工在 DSH 客户端下载、安装插件全程免密**。账号和密码由管理员自行指定，只需确保 `RgOne/.env` 中的 `VERDACCIO_AUTH_USERNAME` / `VERDACCIO_AUTH_PASSWORD` 与 `data/verdaccio/storage/htpasswd` 文件内容一致即可。
-
-#### 零额外依赖生成命令（使用 `RgOne` 容器内置 `bcrypt`）
-
-在已导入新版 `RgOne` 镜像后、启动服务前，于 `/opt/rgone` 目录执行（将示例密码 `ChangeMe_RgOne_2026` 替换为与 `RgOne/.env` 中 `VERDACCIO_AUTH_PASSWORD` 一致的密码）：
+将离线包解压到目标目录（如 `/opt/rgone` 与 `/opt/ai-capability-hub`）并配置好双仓 `.env` 后，严格按先 RgOne、后 Hub 的顺序执行：
 
 ```bash
-cd /opt/rgone
-mkdir -p data/verdaccio/storage
+# 第一步：升级/启动 RgOne（自动备份旧 compose.yaml / nginx.conf、修正 10001 权限、生成 htpasswd、校验 / /health /market/index.json 返回 200）
+cd /opt/rgone && sh install.sh
 
-# 先释放应用代码与内置 Python bcrypt 依赖到 app-release 卷
-docker compose up -d app-release
-
-# 使用容器内置 bcrypt 写入 htpasswd，并修正目录属主为容器 UID/GID 10001:10001
-docker compose run --rm --no-deps --user 0 -T --entrypoint /bin/sh backend -ec '
-  PYTHONPATH=/srv/rgone/current/deps python -c "
-import bcrypt
-user = \"rgone-publisher\"
-pw = b\"ChangeMe_RgOne_2026\"
-hashed = bcrypt.hashpw(pw, bcrypt.gensalt(rounds=10)).decode()
-with open(\"/app/data/verdaccio/storage/htpasswd\", \"w\", encoding=\"utf-8\") as f:
-    f.write(f\"{user}:{hashed}\n\")
-" && chown -R 10001:10001 /app/data/verdaccio
-'
+# 第二步：启动 AI Capability Hub（解压离线包后同级即有 images.tar，直接 sh install.sh；源码目录则运行 sh scripts/install.sh）
+cd /opt/ai-capability-hub && sh install.sh
 ```
 
-> [!IMPORTANT]
-> `verdaccio/verdaccio:5` 与 `rgone` 后端容器均以非 root UID `10001:10001` 运行，务必保证 `data/verdaccio` 目录及其下 `htpasswd` 属主为 `10001:10001`，否则 Verdaccio 启动会报权限错误导致内置插件无法同步。
+> [!NOTE]
+> `ai-capability-hub` 解压离线包 `ach-offline-amd64.tar.gz` 后，根目录自带 `install.sh` 与同级 `images.tar`，直接执行 `sh install.sh` 即可完成 `.env` 必填项/密钥校验、`rgone-net` 检测、`docker load`、离线 `--no-build` 拉起及 `/healthz` 200 探测；若在 Git 源码目录操作，执行 `sh scripts/install.sh` 效果相同。
 
 ---
 
-### 4. 离线镜像导入、启动顺序与每日定时热备
+### 4. 每日热备 `crontab` 与上线后 10 项端到端验收清单
 
-#### 4.1 导入离线镜像包
+#### 4.1 宿主机每日凌晨 3:00 自动热备
 
-在联网机打包并传输离线镜像包到目标服务器后，分别导入双仓镜像：
-
-```bash
-# 1. 导入 RgOne 离线包（或按组件包分别 docker image load）
-cd /opt/rgone
-docker load -i rgone-offline-amd64.tar.gz
-
-# 2. 导入 AI Capability Hub 离线包
-cd /opt/ai-capability-hub
-docker load -i ai-capability-hub-offline-amd64.tar.gz
-```
-
-#### 4.2 严格按顺序启动双仓
-
-```bash
-# 第一步：先启动 RgOne
-# 自动创建共享网络 rgone-net、执行 SQLite 无损增量迁移，并同步 4 个内置插件 + 3 个离线依赖到 Verdaccio
-cd /opt/rgone
-docker compose up -d --wait
-
-# 第二步：再启动 ai-capability-hub
-# 自动接入 rgone-net 网络，并拉起同步 5 个内置 MCP 服务
-cd /opt/ai-capability-hub
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-```
-
-#### 4.3 配置宿主机每日凌晨 3:00 自动热备
-
-执行 `crontab -e` 添加以下定时任务：
+执行 `crontab -e` 添加：
 
 ```cron
-0 3 * * * RGONE_DB=/opt/rgone/data/app.db HUB_DB=/opt/ai-capability-hub/data/hub.db BACKUP_DIR=/opt/backups/sqlite /bin/bash /opt/rgone/deploy/backup-sqlite.sh >> /var/log/rgone-sqlite-backup.log 2>&1
+0 3 * * * RGONE_DB=/opt/rgone/data/app.db HUB_DB=/opt/ai-capability-hub/data/hub.db BACKUP_DIR=/opt/backups/sqlite /bin/bash /opt/rgone/backup-sqlite.sh >> /var/log/rgone-sqlite-backup.log 2>&1
 ```
 
----
+#### 4.2 10 项端到端验收清单
 
-### 5. 上线后 10 项端到端验收清单
-
-1. **门户登录 90 天有效期**：使用员工工号 + 小秘书验证码登录门户，解析签发 JWT 确认 `iss` 为 `rgone`、`exp - iat` 为 90 天（管理员仍为 24 小时）。
-2. **四合一 `cordis.patch.yml` 无 `127.0.0.1`**：在门户下载客户端补丁 `cordis.patch.yml`，核对插件市场 `index.json` 与 `mcp-rgone-hub` 的 `url` 均为 `RGONE_PUBLIC_URL` / `HUB_PUBLIC_MCP_URL` 对外可达地址，不存在 `127.0.0.1`。
-3. **DSH 离线安装 4 大首发插件**：在纯离线内网环境下，通过 DSH 客户端成功安装并启用 `@rgone/workbench`、`@rgone/echarts-renderer`、`dsh-context`、`@liustack/modlens`。
-4. **`One工作台` 0ms 真保活与右侧边栏全屏**：打开 `One工作台` 插件，切换面板或会话无白屏重载延迟，右侧边栏与全屏切换交互正常。
-5. **20 条磁贴与用户反馈闭环**：工作台 20 条快捷磁贴展示完整，员工提交一条问题反馈后，管理员在后台可见并可完成状态流转闭环。
-6. **后台配置 5 个内置 MCP**：在管理后台与 Capability Hub 中确认 `xiaomishu`、`echarts-viz`、`db-query`、`daas-query`、`rgone-portal` 5 个内置 MCP 均已自动注册且可编辑运行配置。
-7. **查数画图联动**：在 DSH 对话中调用 `db-query`（或 `daas-query`）查询数据，并联动 `echarts-viz` / `echarts-renderer` 正常渲染交互式图表。
-8. **对话投稿案例广场审核**：员工从对话一键投稿案例，使用 `PLUGIN_REVIEWER_EMP_NOS` 中配置的审核员工号在后台审核通过后，案例广场列表正常展示该案例。
-9. **员工停用即时 401 吊销**：在 RgOne 后台停用某测试员工账号，该员工持有的门户会话及 DSH 内的 `rgone-hub` MCP 调用应立即返回 `401 Unauthorized`。
-10. **热备脚本与定时任务试跑**：手动执行一次 `bash /opt/rgone/deploy/backup-sqlite.sh`，确认 `/opt/backups/sqlite` 下成功产出 `rgone-app-*.db` 与 `hub-*.db` 且无报错。
+1. **90 天免登**：员工工号 + 小秘书验证码登录门户，校验签发 JWT `iss=rgone` 且 `exp - iat = 90 天`（管理员保持 24 小时）。
+2. **四合一补丁无 `127.0.0.1`**：门户下载 `cordis.patch.yml`，确认插件市场 `index.json` 与 `mcp-rgone-hub` 的 `url` 均为 `RGONE_PUBLIC_URL` / `HUB_PUBLIC_MCP_URL` 对外地址，无 `127.0.0.1`。
+3. **4 大内置插件离线安装**：DSH 客户端纯离线成功安装并启用 `@rgone/workbench`、`@rgone/echarts-renderer`、`dsh-context`、`@liustack/modlens`。
+4. **`One工作台` 0ms 真保活**：切换侧边栏或会话无白屏重载延迟，右侧边栏与全屏切换正常。
+5. **20 条磁贴与用户反馈闭环**：工作台 20 条快捷磁贴展示完整，提交问题反馈后管理员后台可见并能流转状态闭环。
+6. **5 个内置 MCP 就绪**：Hub 与管理端确认 `xiaomishu`、`echarts-viz`、`db-query`、`daas-query`、`rgone-portal` 全部自动注册且可编辑环境变量。
+7. **查数画图联动**：DSH 对话调用 `db-query`（或 `daas-query`）取数并联动 `echarts-viz` / `echarts-renderer` 正常出图。
+8. **对话投稿案例广场审核**：员工从对话一键投稿案例，使用 `PLUGIN_REVIEWER_EMP_NOS` 审核员账号在后台过审后，案例广场正常展示。
+9. **停用员工 401 即时吊销**：RgOne 后台停用测试员工账号，其门户会话与 DSH 内 `rgone-hub` MCP 调用立即返回 `401 Unauthorized`。
+10. **热备定时试跑**：手动执行 `bash /opt/rgone/backup-sqlite.sh`，确认 `/opt/backups/sqlite` 成功产出 `rgone-app-*.db` 与 `hub-*.db`。

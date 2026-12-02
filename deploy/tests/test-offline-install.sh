@@ -5,8 +5,9 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 tmp_dir="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)"
 fixture="$(mktemp -d "$tmp_dir/rgone-install-test.XXXXXX")"
 trap 'case "$(cd "$fixture" && pwd -P)" in "$tmp_dir"/rgone-install-test.*) rm -rf -- "$fixture";; esac' EXIT
-mkdir -- "$fixture/deploy" "$fixture/docs" "$fixture/bin"
-cp -- deploy/{export-images.sh,install.sh,nginx.conf} "$fixture/deploy/"
+mkdir -p -- "$fixture/deploy/verdaccio" "$fixture/docs" "$fixture/bin"
+cp -- deploy/{export-images.sh,install.sh,nginx.conf,backup-sqlite.sh} "$fixture/deploy/"
+cp -- deploy/verdaccio/config.yaml "$fixture/deploy/verdaccio/config.yaml"
 cp -- compose.yaml .env.docker.example "$fixture/"
 cp -- docs/DEPLOYMENT.md "$fixture/docs/"
 cd -- "$fixture"
@@ -44,10 +45,18 @@ case "$1 $2" in
         ;;
     'compose version') test "${DOCKER_TEST_COMPOSE_PLUGIN:-1}" = 1 ;;
     'compose run')
-        [[ "$*" == *'app-release -ec '* ]]
-        command="${!#}"
-        command="${command//\/release\/current/$DOCKER_TEST_RELEASE/current}"
-        sh -ec "$command"
+        if [[ "$*" == *'app-release -ec '* ]]; then
+            command="${!#}"
+            command="${command//\/release\/current/$DOCKER_TEST_RELEASE/current}"
+            sh -ec "$command"
+        elif [[ "$*" == *' app-release' ]]; then
+            :
+        elif [[ "$*" == *' backend -ec '* ]]; then
+            mkdir -p -- data/verdaccio/storage
+            printf '%s:$2b$10$mockhashforofflineinstalltest\n' "${VERDACCIO_AUTH_USERNAME:-publisher}" > data/verdaccio/storage/htpasswd
+        else
+            exit 1
+        fi
         ;;
     'compose up') test "${DOCKER_TEST_FAIL_UP:-0}" = 0 ;;
     'compose stop') test "$3" = backend ;;
@@ -72,12 +81,15 @@ export DOCKER_TEST_RELEASE="$fixture/release-volume"
 mkdir -- "$DOCKER_TEST_RELEASE"
 export RGONE_PYTHON_IMAGE=registry.test/shared/python:3.11
 export RGONE_NGINX_IMAGE=registry.test/shared/nginx:stable
+export RGONE_VERDACCIO_IMAGE=registry.test/shared/verdaccio:5
 
 bash deploy/export-images.sh all linux/arm64
 grep -Fq 'buildx build --platform linux/arm64 --load' docker.log
 test "$(find build -maxdepth 1 -name 'rgone-*.tar.gz' | wc -l)" -eq 1
+test -s build/rgone-offline-arm64.tar.gz.sha256
 tar --no-same-owner -xzf build/rgone-offline-arm64.tar.gz
 cmp deploy/install.sh rgone/install.sh
+cmp deploy/backup-sqlite.sh rgone/backup-sqlite.sh
 if sh rgone/install.sh app > app-preflight.log 2>&1; then
     echo "App update accepted an uninstalled deployment" >&2
     exit 1
@@ -119,11 +131,12 @@ if grep -Fq "$fixture_password" install.log; then
     exit 1
 fi
 grep -Fxq 'INIT_ADMIN_PASSWORD="test $${FIXTURE_VAR} \"quoted\" \\path"' rgone/.env
-test "$(grep -c '^image load ' docker.log)" -eq 3
+test "$(grep -c '^image load ' docker.log)" -eq 4
 grep -Fxq 'compose up -d --wait' docker.log
 grep -Fq 'compose exec -T backend python -c' docker.log
 grep -Fxq "RGONE_PYTHON_IMAGE=$RGONE_PYTHON_IMAGE" rgone/.env
 grep -Fxq "RGONE_NGINX_IMAGE=$RGONE_NGINX_IMAGE" rgone/.env
+grep -Fxq "RGONE_VERDACCIO_IMAGE=$RGONE_VERDACCIO_IMAGE" rgone/.env
 for key in APP_SECRET_KEY JWT_SECRET; do
     grep -Eq "^${key}=[0-9a-f]{64}$" rgone/.env
 done
@@ -181,7 +194,9 @@ test "$loads" -eq "$(grep -c '^image load ' docker.log)"
 
 DOCKER_TEST_BUILDX=0 sh deploy/export-images.sh app
 grep -Fxq "build --build-arg PY311_BASE_IMAGE=$RGONE_PYTHON_IMAGE --tag rgone-app:latest ." docker.log
-tar -tzf build/rgone-app-amd64.tar.gz | grep -Fxq app/image.tar
+tar -tzf build/rgone-app-amd64.tar.gz > app-archive.list
+grep -Fxq app/image.tar app-archive.list
+grep -Fxq app/backup-sqlite.sh app-archive.list
 cp -- build/rgone-app-amd64.tar.gz .
 tar -xzf rgone-app-amd64.tar.gz -C rgone --strip-components=1 app/install.sh
 cmp deploy/install.sh rgone/install.sh
@@ -243,4 +258,29 @@ if RGONE_USE_LOCAL_BASE_IMAGES=1 DOCKER_TEST_IMAGE_MISSING=busybox:1.37.0 bash d
     exit 1
 fi
 test "$builds" -eq "$(grep -c '^build --build-arg ' docker.log)"
+
+# Test legacy compose.yaml / nginx.conf auto-backup & upgrade + htpasswd initialization
+tar --no-same-owner -xzf build/rgone-offline-amd64.tar.gz rgone/incoming/app/image.tar
+cat > rgone/compose.yaml <<'LEGACY_COMPOSE'
+services:
+  backend:
+    image: python:3.11-slim-bookworm
+LEGACY_COMPOSE
+cat > rgone/nginx.conf <<'LEGACY_NGINX'
+server {
+    listen 80;
+}
+LEGACY_NGINX
+printf 'VERDACCIO_AUTH_USERNAME=rgone-pub\nVERDACCIO_AUTH_PASSWORD=secret-pass\n' >> rgone/.env
+rm -f rgone/data/verdaccio/storage/htpasswd
+sh rgone/install.sh > upgrade.log 2>&1
+test -n "$(find rgone -maxdepth 1 -name 'compose.yaml.bak.*' -print -quit)"
+test -n "$(find rgone -maxdepth 1 -name 'nginx.conf.bak.*' -print -quit)"
+grep -Fq 'verdaccio:' rgone/compose.yaml
+grep -Fq 'rgone-net' rgone/compose.yaml
+grep -Fq '/npm/' rgone/nginx.conf
+grep -Fq '/mcp' rgone/nginx.conf
+grep -Fq 'Backed up legacy compose.yaml' upgrade.log
+grep -Fq 'Backed up legacy nginx.conf' upgrade.log
+grep -Fq 'rgone-pub:' rgone/data/verdaccio/storage/htpasswd
 echo "Offline installation tests passed"

@@ -99,7 +99,7 @@ if [[ "$mode" == all ]]; then
     filename="rgone-offline-$arch.tar.gz"
     payload_dir="$stage/$archive_root/incoming"
     mkdir -p -- "$payload_dir"
-    cp -- deploy/install.sh "$stage/$archive_root/"
+    cp -- deploy/install.sh deploy/backup-sqlite.sh "$stage/$archive_root/"
 fi
 
 for component in "${components[@]}"; do
@@ -134,11 +134,11 @@ for component in "${components[@]}"; do
                     "${build_args[@]}" --tag "$image" .
             fi
             mkdir -p -- "$payload/verdaccio"
-            cp -- compose.yaml .env.docker.example deploy/nginx.conf docs/DEPLOYMENT.md "$payload/"
+            cp -- compose.yaml .env.docker.example deploy/nginx.conf docs/DEPLOYMENT.md deploy/backup-sqlite.sh "$payload/"
             cp -- deploy/verdaccio/config.yaml "$payload/verdaccio/config.yaml"
             printf '\nRGONE_PYTHON_IMAGE=%s\nRGONE_NGINX_IMAGE=%s\nRGONE_VERDACCIO_IMAGE=%s\n' \
                 "$python_image" "$nginx_image" "$verdaccio_image" >> "$payload/.env.docker.example"
-            package_files+=(compose.yaml .env.docker.example nginx.conf DEPLOYMENT.md verdaccio/config.yaml)
+            package_files+=(compose.yaml .env.docker.example nginx.conf DEPLOYMENT.md backup-sqlite.sh verdaccio/config.yaml)
             if [[ "$mode" == app ]]; then
                 cp -- deploy/install.sh "$payload/"
                 package_files+=(install.sh)
@@ -151,4 +151,5 @@ done
 
 tar -czf "$stage/$filename" -C "$stage" "$archive_root"
 mv -f -- "$stage/$filename" "$build_dir/$filename"
-echo "Created build/$filename"
+(cd -- "$build_dir" && sha256sum -- "$filename" > "${filename}.sha256")
+echo "Created build/$filename and build/${filename}.sha256"

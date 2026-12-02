@@ -35,7 +35,7 @@ start_and_check() {
 from urllib.request import build_opener, ProxyHandler
 
 opener = build_opener(ProxyHandler({}))
-for path in ("/", "/health"):
+for path in ("/", "/health", "/market/index.json"):
     with opener.open("http://nginx" + path, timeout=5) as response:
         if response.status != 200:
             raise RuntimeError(f"{path}: HTTP {response.status}")
@@ -69,6 +69,10 @@ if [[ "${1:-}" == app ]]; then
     tar --no-same-owner -xzf "$app_archive" -C "$stage" app
     (cd -- "$stage/app" && sha256sum -c SHA256SUMS)
     docker image load -i "$stage/app/image.tar"
+    if [[ -f "$stage/app/backup-sqlite.sh" ]]; then
+        cp -- "$stage/app/backup-sqlite.sh" backup-sqlite.sh
+        chmod +x backup-sqlite.sh
+    fi
     "${compose[@]}" stop backend
     start_and_check --force-recreate app-release backend
     echo "RgOne application updated. Published address:"
@@ -173,13 +177,37 @@ for component in python nginx verdaccio app; do
     docker image load -i "incoming/$component/image.tar"
 done
 
-for config in compose.yaml nginx.conf; do
-    if [[ ! -e "$config" ]]; then
-        cp -- "incoming/app/$config" "$config"
-    fi
-done
+upgrade_stamp="$(date +%Y%m%d_%H%M%S)"
+if [[ ! -e compose.yaml ]]; then
+    cp -- incoming/app/compose.yaml compose.yaml
+elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-net' compose.yaml; then
+    backup_compose="compose.yaml.bak.${upgrade_stamp}"
+    while [[ -e "$backup_compose" ]]; do
+        backup_compose="compose.yaml.bak.${upgrade_stamp}.$$"
+    done
+    cp -p -- compose.yaml "$backup_compose"
+    cp -- incoming/app/compose.yaml compose.yaml
+    printf '==> [UPGRADE] Backed up legacy compose.yaml -> %s (replaced with new version)\n' "$backup_compose"
+fi
 
-mkdir -p -- verdaccio
+if [[ ! -e nginx.conf ]]; then
+    cp -- incoming/app/nginx.conf nginx.conf
+elif ! grep -q '/npm/' nginx.conf || ! grep -q '/mcp' nginx.conf; then
+    backup_nginx="nginx.conf.bak.${upgrade_stamp}"
+    while [[ -e "$backup_nginx" ]]; do
+        backup_nginx="nginx.conf.bak.${upgrade_stamp}.$$"
+    done
+    cp -p -- nginx.conf "$backup_nginx"
+    cp -- incoming/app/nginx.conf nginx.conf
+    printf '==> [UPGRADE] Backed up legacy nginx.conf -> %s (replaced with new version)\n' "$backup_nginx"
+fi
+
+if [[ -f incoming/app/backup-sqlite.sh ]]; then
+    cp -- incoming/app/backup-sqlite.sh backup-sqlite.sh
+    chmod +x backup-sqlite.sh
+fi
+
+mkdir -p -- verdaccio data/verdaccio/storage/data data/storage/plugins
 if [[ ! -e verdaccio/config.yaml && -f incoming/app/verdaccio/config.yaml ]]; then
     cp -- incoming/app/verdaccio/config.yaml verdaccio/config.yaml
 fi
@@ -238,16 +266,22 @@ fi
 export RGONE_PORT="$port"
 
 "${compose[@]}" config --quiet
-mkdir -p -- data/verdaccio/storage
+mkdir -p -- data/verdaccio/storage/data data/storage/plugins
 docker run --rm --pull=never --network none --user 0 \
     --mount "type=bind,src=$PWD/data,dst=/data" --entrypoint /bin/sh rgone-app:latest -ec '
-        entries="$(ls -A /data)"
-        if [ -z "$entries" ] || [ "$(ls -A /data)" = "verdaccio" ]; then
+        mkdir -p /data/verdaccio/storage/data /data/storage/plugins
+        only_init_dirs=1
+        for item in /data/* /data/.[!.]* /data/..?*; do
+            [ -e "$item" ] || continue
+            case "${item##*/}" in
+                verdaccio|storage) ;;
+                *) only_init_dirs=0; break ;;
+            esac
+        done
+        if [ "$only_init_dirs" -eq 1 ]; then
             chown 10001:10001 /data
         fi
-        if [ -z "$(ls -A /data/verdaccio/storage 2>/dev/null || true)" ]; then
-            chown -R 10001:10001 /data/verdaccio
-        fi
+        chown -R 10001:10001 /data/verdaccio /data/storage
     '
 "${compose[@]}" run --rm --no-deps -T --entrypoint /bin/sh app-release -ec '
     current=/release/current
@@ -258,6 +292,54 @@ docker run --rm --pull=never --network none --user 0 \
         fi
     fi
 '
+read_env_var() {
+    local key="$1"
+    awk -v k="$key" '
+        /^[[:space:]]*(#|$)/ { next }
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
+            idx = index(line, "=")
+            if (idx == 0) next
+            name = substr(line, 1, idx - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            if (name != k) next
+            val = substr(line, idx + 1)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+            if ((val ~ /^".*"$/) || (val ~ /^\047.*\047$/)) {
+                val = substr(val, 2, length(val) - 2)
+            } else {
+                sub(/[[:space:]]+#.*/, "", val)
+                gsub(/[[:space:]]+$/, "", val)
+            }
+            found = val
+        }
+        END { printf "%s", found }
+    ' .env
+}
+verdaccio_user="$(read_env_var VERDACCIO_AUTH_USERNAME)"
+verdaccio_pass="$(read_env_var VERDACCIO_AUTH_PASSWORD)"
+if [[ -n "$verdaccio_user" && -n "$verdaccio_pass" && ! -s data/verdaccio/storage/htpasswd ]]; then
+    "${compose[@]}" run --rm --no-deps -T app-release
+    VERDACCIO_AUTH_USERNAME="$verdaccio_user" VERDACCIO_AUTH_PASSWORD="$verdaccio_pass" \
+        "${compose[@]}" run --rm --no-deps -T --user 0 \
+        -e VERDACCIO_AUTH_USERNAME -e VERDACCIO_AUTH_PASSWORD \
+        --entrypoint /bin/sh backend -ec '
+            PYTHONPATH=/srv/rgone/current/deps python -c "
+import os, bcrypt
+user = os.environ[\"VERDACCIO_AUTH_USERNAME\"]
+pw = os.environ[\"VERDACCIO_AUTH_PASSWORD\"].encode(\"utf-8\")
+hashed = bcrypt.hashpw(pw, bcrypt.gensalt(rounds=10)).decode(\"utf-8\")
+os.makedirs(\"/app/data/verdaccio/storage\", exist_ok=True)
+with open(\"/app/data/verdaccio/storage/htpasswd\", \"w\", encoding=\"utf-8\") as f:
+    f.write(f\"{user}:{hashed}\n\")
+"
+            chown -R 10001:10001 /app/data/verdaccio
+        '
+    unset verdaccio_user verdaccio_pass
+    echo "Initialized Verdaccio htpasswd for configured publisher account."
+fi
 start_and_check
 
 echo "RgOne installed. Published address:"
