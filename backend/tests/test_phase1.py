@@ -425,5 +425,23 @@ def test_mock_xiaomishu_otp_dev_only_and_prod_lock(client: TestClient, db_sessio
     assert "小秘书" in resp_prod_send.json().get("detail", "")
 
 
+def test_sqlite_wal_and_busy_timeout_configured(tmp_path):
+    from sqlalchemy import create_engine, event, text
+    from backend.app.core.database import connect_args, set_sqlite_pragma
+
+    assert connect_args.get("timeout", 0) >= 5.0
+    db_file = tmp_path / "wal_check.db"
+    test_engine = create_engine(f"sqlite:///{db_file.as_posix()}", connect_args=connect_args)
+    event.listen(test_engine, "connect", set_sqlite_pragma)
+    try:
+        with test_engine.connect() as conn:
+            journal_mode = conn.execute(text("PRAGMA journal_mode")).scalar_one()
+            busy_timeout = conn.execute(text("PRAGMA busy_timeout")).scalar_one()
+            assert str(journal_mode).lower() == "wal"
+            assert int(busy_timeout) >= 5000
+    finally:
+        test_engine.dispose()
+
+
 if __name__ == "__main__":
     pytest.main(["-v", __file__])

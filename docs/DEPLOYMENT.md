@@ -228,3 +228,13 @@ Verdaccio 恢复后，可在「DSH 插件市场治理」点击「同步内置插
 从同一门户地址读取 `/market/index.json`，检查安装条目的 `versions[].source.registry` 指向客户端能访问的 `/npm`。对照 Verdaccio 的包元数据和 `dist-tags`，确认版本一致。源码投稿审核记录要等 `.tgz` 安装包发布后才会出现在安装索引。
 
 用已授权的 MCP Token 验证 `initialize` 和 `tools/list`，再调用一个只读工具。验证数据库能力时，先由管理员在「环境变量」启用 `MOCK_MODE` 并保存重启，工具 `list_datasources` 应列出 `demo_bank`。这些检查无需发送模型会话。
+
+## SQLite 每日在线热备
+
+使用内置 Python 标准库 `sqlite3.Connection.backup()` 的热备脚本 [`deploy/backup-sqlite.sh`](../deploy/backup-sqlite.sh)，无需停服或安装 `sqlite3` 命令行工具，可安全备份 WAL 模式下的 `app.db` 与 `hub.db` 并自动清理超过 30 天的旧备份。
+
+在宿主机执行 `crontab -e` 添加每日凌晨 3:00 定时任务（按实际数据卷路径调整环境变量）：
+
+```cron
+0 3 * * * RGONE_DB=/opt/rgone/data/app.db HUB_DB=/opt/ai-capability-hub/data/hub.db BACKUP_DIR=/opt/backups/sqlite /bin/bash /opt/rgone/deploy/backup-sqlite.sh >> /var/log/rgone-sqlite-backup.log 2>&1
+```
