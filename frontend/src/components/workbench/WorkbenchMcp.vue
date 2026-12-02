@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, watch } from 'vue'
-import { Compass } from 'lucide-vue-next'
+import { Compass, Plug } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import {
   getPortalCapabilityDetail, getPortalMyMcps, togglePortalServiceEnabled, updatePortalServiceBinding,
 } from '@/api/mcp'
-import { AdaptiveModal, MdButton, MdCard, MdInput, MdSwitch } from '@/components/m3'
+import { AdaptiveModal, MdButton, MdInput, MdSwitch } from '@/components/m3'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import type { CredentialFieldSchema, UserMcpDetail } from '@/types/mcp'
@@ -33,12 +33,22 @@ const accountFields: CredentialFieldSchema[] = [
 const configured = (item: UserMcpDetail) => ['saved', 'verified', 'active'].includes(item.credential_status)
 const configAction = (item: UserMcpDetail) => configured(item) ? '修改配置' : '填写配置'
 
-function credentialText(item: UserMcpDetail) {
+function isServiceRunning(item: UserMcpDetail): boolean {
+  return item.user_enabled !== false && item.downstream_status !== 'unavailable' && item.service_status !== 'inactive'
+}
+
+function statusPill(item: UserMcpDetail): { label: string; tone: 'success' | 'warning' | 'neutral' } {
+  if (!item.requires_credentials) return { label: '无需配置', tone: 'neutral' }
+  if (configured(item)) return { label: '已配置', tone: 'success' }
+  return { label: '待填写', tone: 'warning' }
+}
+
+function credentialSummaryText(item: UserMcpDetail): string {
   const summary = item.credential_summary
-  if (!item.requires_credentials) return '无需专属配置'
+  if (!item.requires_credentials) return ''
   if (summary?.display_label && summary?.display_value) return `${summary.display_label}：${summary.display_value}`
-  if (summary?.username) return `业务账号：${summary.username}`
-  return '专属配置：待填写'
+  if (summary?.username) return `账号：${summary.username}`
+  return ''
 }
 
 async function load(signal = session.signal) {
@@ -166,10 +176,10 @@ async function saveBinding() {
 
 <template>
   <section :class="['mcp-workbench', { 'mcp-workbench--compact': embed }]" aria-label="我的 MCP 快捷装配">
-    <header class="mcp-workbench__row">
+    <header class="mcp-workbench__header">
       <h2>我的 MCP 快捷装配</h2>
-      <MdButton variant="outlined" @click="discover">
-        <template #icon><Compass :size="15" /></template>
+      <MdButton variant="outlined" class="mcp-workbench__discover-btn" @click="discover">
+        <template #icon><Compass :size="14" /></template>
         前往能力中心发现更多
       </MdButton>
     </header>
@@ -180,24 +190,51 @@ async function saveBinding() {
     <p v-else-if="!services.length" class="mcp-workbench__hint">暂无已开通的 MCP 服务。</p>
     <p v-if="actionError && !editing" class="mcp-workbench__error" role="alert">{{ actionError }}</p>
 
-    <template v-if="!unavailable">
-      <MdCard v-for="service in services" :key="service.service_id" variant="filled">
-        <div class="mcp-workbench__row">
-          <div>
-            <h3>{{ service.service_name }}</h3>
-            <p class="mcp-workbench__hint">{{ credentialText(service) }}</p>
-          </div>
-          <div class="mcp-workbench__actions">
-            <MdButton v-if="service.requires_credentials" variant="tonal" :disabled="pending || loading"
-              :aria-label="`${configAction(service)} ${service.service_name}`"
-              @click="openBinding(service)">{{ configAction(service) }}</MdButton>
-            <MdSwitch :model-value="service.user_enabled !== false" :disabled="pending || loading"
-              :aria-label="`启用 ${service.service_name}`"
-              @update:model-value="enabled => toggle(service, enabled)" />
+    <div v-if="!unavailable && services.length" class="mcp-workbench__grid">
+      <article v-for="service in services" :key="service.service_id" class="mcp-card">
+        <div class="mcp-card__left">
+          <span :class="['mcp-card__icon-box', { 'is-active': service.user_enabled !== false }]">
+            <Plug :size="17" aria-hidden="true" />
+          </span>
+          <div class="mcp-card__info">
+            <div class="mcp-card__title-row">
+              <strong class="mcp-card__name">{{ service.service_name }}</strong>
+              <span
+                :class="['mcp-card__dot', { 'is-running': isServiceRunning(service) }]"
+                :aria-label="isServiceRunning(service) ? '运行中' : '未启用'"
+              />
+            </div>
+            <div class="mcp-card__meta-row">
+              <span :class="['mcp-card__pill', `mcp-card__pill--${statusPill(service).tone}`]">
+                {{ statusPill(service).label }}
+              </span>
+              <span v-if="credentialSummaryText(service)" class="mcp-card__summary">
+                {{ credentialSummaryText(service) }}
+              </span>
+            </div>
           </div>
         </div>
-      </MdCard>
-    </template>
+
+        <div class="mcp-card__ops">
+          <MdButton
+            v-if="service.requires_credentials"
+            variant="tonal"
+            class="mcp-card__cfg-btn"
+            :disabled="pending || loading"
+            :aria-label="`${configAction(service)} ${service.service_name}`"
+            @click="openBinding(service)"
+          >
+            {{ configAction(service) }}
+          </MdButton>
+          <MdSwitch
+            :model-value="service.user_enabled !== false"
+            :disabled="pending || loading"
+            :aria-label="`启用 ${service.service_name}`"
+            @update:model-value="enabled => toggle(service, enabled)"
+          />
+        </div>
+      </article>
+    </div>
 
     <AdaptiveModal :model-value="!!editing" :title="editing ? configAction(editing) : '个人配置'"
       @update:model-value="!pending && closeBinding()">
@@ -221,19 +258,185 @@ async function saveBinding() {
 </template>
 
 <style scoped>
-.mcp-workbench { display: grid; gap: 10px; min-width: 0; }
-.mcp-workbench--compact { --md-card-padding: 12px; }
-.mcp-workbench__row, .mcp-workbench__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mcp-workbench__row { justify-content: space-between; overflow-wrap: anywhere; }
+.mcp-workbench {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mcp-workbench__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
 .mcp-workbench h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
 }
-.mcp-workbench h3 { font-size: 1rem; margin-bottom: 4px; }
-.mcp-workbench__hint { color: var(--md-sys-color-on-surface-variant); }
-.mcp-workbench__error { color: var(--md-sys-color-error); }
+
+.mcp-workbench__discover-btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.mcp-workbench__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 10px;
+}
+
+.mcp-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  transition: border-color 0.18s var(--md-easing-emphasized),
+              box-shadow 0.18s var(--md-easing-emphasized);
+  min-width: 0;
+}
+
+.mcp-card:hover {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-outline-variant));
+  box-shadow: var(--md-sys-elevation-level1);
+}
+
+.mcp-card__left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.mcp-card__icon-box {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-card__icon-box.is-active {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.mcp-card__info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mcp-card__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mcp-card__name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-card__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-outline);
+  flex-shrink: 0;
+}
+
+.mcp-card__dot.is-running {
+  background-color: var(--sys-status-success-text);
+}
+
+.mcp-card__meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mcp-card__pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--md-sys-shape-corner-full);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.mcp-card__pill--success {
+  background-color: var(--sys-status-success-bg);
+  color: var(--sys-status-success-text);
+}
+
+.mcp-card__pill--warning {
+  background-color: var(--sys-status-warning-bg);
+  color: var(--sys-status-warning-text);
+}
+
+.mcp-card__pill--neutral {
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-card__summary {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-card__ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mcp-card__cfg-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.mcp-workbench__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-workbench__error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--md-sys-color-error);
+}
+
 .mcp-workbench__form, .mcp-workbench__form label { display: grid; gap: 6px; }
 .mcp-workbench__form { gap: 14px; }
 </style>

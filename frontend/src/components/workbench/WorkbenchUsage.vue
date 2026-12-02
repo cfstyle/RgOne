@@ -130,9 +130,12 @@ async function updateCharts() {
 function initCharts(init: typeof import('echarts/core')['init']) {
   const styles = getComputedStyle(document.documentElement)
   const color = (name: string) => styles.getPropertyValue('--md-sys-color-' + name).trim()
+  const chartColor = (index: number) => styles.getPropertyValue(`--md-chart-series-${index}`).trim() || color('primary')
   const axisTextColor = color('on-surface-variant')
   const splitLineColor = color('outline-variant')
-  const primaryColor = color('primary')
+  const series1 = chartColor(1)
+  const series2 = chartColor(2)
+  const series1Soft = styles.getPropertyValue('--md-chart-series-1-soft').trim()
   const tooltipColor = color('inverse-surface')
   const tooltipText = color('inverse-on-surface')
 
@@ -197,9 +200,9 @@ function initCharts(init: typeof import('echarts/core')['init']) {
           type: 'line',
           smooth: true,
           data: tokenSeries,
-          itemStyle: { color: primaryColor },
-          lineStyle: { width: 2.5, color: primaryColor },
-          areaStyle: { opacity: 0.12 }
+          itemStyle: { color: series1 },
+          lineStyle: { width: 2.5, color: series1 },
+          areaStyle: series1Soft ? { color: series1Soft } : { opacity: 0.14 }
         },
         {
           name: '请求次数',
@@ -207,7 +210,7 @@ function initCharts(init: typeof import('echarts/core')['init']) {
           yAxisIndex: 1,
           barWidth: 14,
           data: requestSeries,
-          itemStyle: { color: color('secondary'), borderRadius: [4, 4, 0, 0] }
+          itemStyle: { color: series2, borderRadius: [4, 4, 0, 0] }
         }
       ]
     })
@@ -224,7 +227,7 @@ function initCharts(init: typeof import('echarts/core')['init']) {
     }))
 
     modelChartInstance.setOption({
-      color: ['primary', 'secondary', 'tertiary', 'outline', 'inverse-surface'].map(color),
+      color: [1, 2, 3, 4, 5].map(chartColor),
       tooltip: {
         trigger: 'item',
         backgroundColor: tooltipColor,
@@ -434,14 +437,15 @@ onBeforeUnmount(() => {
         </MdButton>
       </div>
       <div class="period-grid">
-        <MdCard v-for="period in [{ title: '今日', value: daily }, { title: '本月', value: monthly }]"
-          :key="period.title" variant="filled">
-          <strong>{{ period.title }}</strong>
-          <div class="period-metrics tabular-nums">
-            <span>{{ period.value?.total_tokens?.toLocaleString() ?? '—' }} Token</span>
-            <span>{{ period.value?.total_requests?.toLocaleString() ?? '—' }} 次调用</span>
-          </div>
-        </MdCard>
+        <div
+          v-for="period in [{ title: '今日 Token', value: daily }, { title: '本月 Token', value: monthly }]"
+          :key="period.title"
+          class="wb-kpi-card"
+        >
+          <span class="wb-kpi-card__label">{{ period.title }}</span>
+          <strong class="wb-kpi-card__value tabular-nums">{{ period.value?.total_tokens?.toLocaleString() ?? '—' }}</strong>
+          <span class="wb-kpi-card__sub tabular-nums">{{ period.value?.total_requests?.toLocaleString() ?? '—' }} 次调用</span>
+        </div>
       </div>
     </div>
     <p v-if="summaryError" role="status">
@@ -1102,16 +1106,36 @@ onBeforeUnmount(() => {
 
 .period-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 10px;
 }
 
-.period-metrics {
+.wb-kpi-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin-top: 6px;
-  overflow-wrap: anywhere;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.wb-kpi-card__label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.wb-kpi-card__value {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--md-sys-color-on-surface);
+}
+
+.wb-kpi-card__sub {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 .compact { gap: 12px; --md-card-padding: 12px; }

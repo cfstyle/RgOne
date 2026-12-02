@@ -272,18 +272,17 @@ async function activate(tile: WorkbenchTile) {
     :class="['tiles', { 'tiles--compact': embed, 'tiles--sidebar': tilesOnly }]"
     :aria-label="admin ? '全行推荐磁贴' : '业务磁贴'"
   >
-    <header class="tiles__header">
-      <h2 v-if="admin">全行推荐磁贴</h2>
-      <p v-else class="tiles__lead">点击提示词或技能即可一键填入对话，链接将在浏览器中打开</p>
+    <header v-if="admin" class="tiles__header">
+      <h2>全行推荐磁贴</h2>
       <MdButton class="tiles__add-btn" :disabled="loading || busy" @click="openEditor()">
         <template #icon><Plus :size="15" /></template>
         新增磁贴
       </MdButton>
     </header>
 
-    <div v-if="data.tiles.length" class="tiles__filters-wrap">
+    <div v-if="data.tiles.length || !admin" class="tiles__filters-wrap">
       <div class="tiles__filters">
-        <div class="tiles__filter-pills" role="group" aria-label="磁贴归属与类型筛选">
+        <div v-if="data.tiles.length" class="tiles__filter-pills" role="group" aria-label="磁贴归属与类型筛选">
           <button
             type="button"
             class="tiles__filter-pill md-state-layer"
@@ -328,7 +327,7 @@ async function activate(tile: WorkbenchTile) {
         </div>
 
         <div class="tiles__tools">
-          <div class="tiles__search">
+          <div v-if="data.tiles.length" class="tiles__search">
             <MdInput
               v-model="searchQuery"
               size="sm"
@@ -338,7 +337,7 @@ async function activate(tile: WorkbenchTile) {
               <template #prefix><Search :size="14" /></template>
             </MdInput>
           </div>
-          <div v-if="!admin" class="tiles__sort-group" role="group" aria-label="磁贴排序">
+          <div v-if="data.tiles.length && !admin" class="tiles__sort-group" role="group" aria-label="磁贴排序">
             <button
               type="button"
               class="tiles__sort-btn md-state-layer"
@@ -364,10 +363,14 @@ async function activate(tile: WorkbenchTile) {
               最新
             </button>
           </div>
+          <MdButton v-if="!admin" class="tiles__add-btn" :disabled="loading || busy" @click="openEditor()">
+            <template #icon><Plus :size="15" /></template>
+            新增磁贴
+          </MdButton>
         </div>
       </div>
 
-      <div v-if="availableCategories.length" class="tiles__filter-pills" role="group" aria-label="业务标签筛选">
+      <div v-if="data.tiles.length && availableCategories.length" class="tiles__filter-pills" role="group" aria-label="业务标签筛选">
         <button
           type="button"
           class="tiles__filter-pill tiles__filter-pill--cat md-state-layer"
@@ -578,17 +581,11 @@ async function activate(tile: WorkbenchTile) {
   color: var(--md-sys-color-on-surface);
 }
 
-.tiles__lead {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
 .tiles__add-btn {
-  height: 32px;
+  height: 34px;
   padding: 0 12px;
   font-size: 12px;
+  flex-shrink: 0;
 }
 
 .tiles__filters-wrap {
@@ -643,24 +640,14 @@ async function activate(tile: WorkbenchTile) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex: 1 1 260px;
+  flex: 1 1 280px;
   justify-content: flex-end;
 }
 
 .tiles__search {
-  flex: 1 1 180px;
-  max-width: 240px;
-  min-width: 150px;
-}
-
-.tiles--sidebar .tiles__tools {
-  flex-basis: 100%;
-  justify-content: space-between;
-}
-
-.tiles--sidebar .tiles__search {
-  max-width: none;
-  flex: 1 1 140px;
+  flex: 1 1 160px;
+  max-width: 220px;
+  min-width: 140px;
 }
 
 .tiles__sort-group {
@@ -714,17 +701,8 @@ async function activate(tile: WorkbenchTile) {
 
 .tiles__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(248px, 100%), 1fr));
-  gap: 10px;
-}
-
-.tiles--compact .tiles__grid {
   grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
-}
-
-.tiles--sidebar .tiles__grid {
-  grid-template-columns: 1fr;
-  gap: 8px;
+  gap: 10px;
 }
 
 .tiles__card {

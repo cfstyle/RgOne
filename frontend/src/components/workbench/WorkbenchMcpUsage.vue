@@ -75,21 +75,26 @@ onScopeDispose(() => session.abort())
 
     <template v-else-if="usage">
       <div class="mcp-usage__metrics">
-        <MdCard variant="filled">
-          <span class="mcp-usage__label">今日调用</span>
-          <strong class="mcp-usage__value tabular-nums">{{ usage.today_calls.toLocaleString() }}</strong>
-        </MdCard>
-        <MdCard variant="filled">
-          <span class="mcp-usage__label">本月调用</span>
-          <strong class="mcp-usage__value tabular-nums">{{ usage.month_calls.toLocaleString() }}</strong>
-        </MdCard>
-        <MdCard variant="filled">
-          <span class="mcp-usage__label">成功率</span>
-          <strong class="mcp-usage__value tabular-nums">
-            <CheckCircle2 :size="15" class="mcp-usage__ok-icon" />
-            {{ usage.total_calls > 0 ? `${usage.success_rate}%` : '—' }}
+        <div class="wb-kpi-card">
+          <span class="wb-kpi-card__label">今日调用</span>
+          <strong class="wb-kpi-card__value tabular-nums">{{ usage.today_calls.toLocaleString() }}</strong>
+          <span class="wb-kpi-card__sub tabular-nums">累计 {{ usage.total_calls.toLocaleString() }} 次调用</span>
+        </div>
+        <div class="wb-kpi-card">
+          <span class="wb-kpi-card__label">本月调用</span>
+          <strong class="wb-kpi-card__value tabular-nums">{{ usage.month_calls.toLocaleString() }}</strong>
+          <span class="wb-kpi-card__sub tabular-nums">累计 {{ usage.total_calls.toLocaleString() }} 次调用</span>
+        </div>
+        <div class="wb-kpi-card">
+          <span class="wb-kpi-card__label">成功率</span>
+          <strong class="wb-kpi-card__value tabular-nums">
+            <CheckCircle2 :size="18" class="mcp-usage__ok-icon" />
+            <span>{{ usage.total_calls > 0 ? `${usage.success_rate}%` : '—' }}</span>
           </strong>
-        </MdCard>
+          <span class="wb-kpi-card__sub">
+            {{ usage.top_services.length ? `已调用 ${usage.top_services.length} 项服务` : '暂无调用记录' }}
+          </span>
+        </div>
       </div>
 
       <div class="mcp-usage__panels">
@@ -175,24 +180,39 @@ onScopeDispose(() => session.abort())
 
 .mcp-usage__metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
 }
 
-.mcp-usage__label {
-  display: block;
+.wb-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.wb-kpi-card__label {
   font-size: 12px;
+  font-weight: 500;
   color: var(--md-sys-color-on-surface-variant);
-  margin-bottom: 4px;
 }
 
-.mcp-usage__value {
+.wb-kpi-card__value {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 20px;
+  gap: 6px;
+  font-size: 24px;
   font-weight: 700;
+  line-height: 1.15;
   color: var(--md-sys-color-on-surface);
+}
+
+.wb-kpi-card__sub {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 .mcp-usage__ok-icon {
@@ -292,7 +312,11 @@ onScopeDispose(() => session.abort())
 .mcp-usage__bar-fill {
   width: 100%;
   border-radius: 6px;
-  background-color: var(--md-sys-color-primary);
+  background: linear-gradient(
+    180deg,
+    var(--md-chart-series-1) 0%,
+    color-mix(in srgb, var(--md-chart-series-1) 68%, var(--md-chart-series-2)) 100%
+  );
   transition: height 0.2s ease;
 }
 

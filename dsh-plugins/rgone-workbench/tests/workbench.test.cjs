@@ -152,7 +152,7 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
     name: 'sidebar.panellist',
     id: 'rgone-workbench',
     order: 20,
-    label: '工作台',
+    label: 'One工作台',
   })
   const icon = sidebar.entry.Component()
   assert.equal(icon.type, 'svg')
@@ -352,8 +352,12 @@ test('keeps iframe mounted in fixed body overlay without moving DOM nodes across
   const docEl = makeEl('html')
   const body = makeEl('body')
   body.parentNode = docEl
+  const fullscreenShell = makeEl('div')
+  fullscreenShell.style.zIndex = '100'
+  fullscreenShell.parentNode = body
   const hostEl = makeEl('div')
-  hostEl.parentNode = body
+  hostEl.parentNode = fullscreenShell
+  hostEl.parentElement = fullscreenShell
 
   const windowListeners = new Map()
   const resizeObservers = []
@@ -382,7 +386,7 @@ test('keeps iframe mounted in fixed body overlay without moving DOM nodes across
       clearTimeout() {},
       requestAnimationFrame: fn => { fn(); return 1 },
       cancelAnimationFrame() {},
-      getComputedStyle: () => ({ visibility: 'visible' }),
+      getComputedStyle: el => el?.style ?? { visibility: 'visible', zIndex: 'auto' },
     },
     MutationObserver: class {
       observe() {}
@@ -473,22 +477,29 @@ test('keeps iframe mounted in fixed body overlay without moving DOM nodes across
   iframe.dispatchEvent('load')
   assert.equal(frameWrapper.style.visibility, 'visible')
   assert.equal(frameWrapper.style.pointerEvents, 'auto')
+  assert.equal(frameWrapper.style.zIndex, '101')
+  assert.equal(overlayRoot.style.zIndex, '101')
   assert.equal(frameWrapper.style.top, '48px')
   assert.equal(frameWrapper.style.left, '260px')
   assert.equal(frameWrapper.style.width, '920px')
   assert.equal(frameWrapper.style.height, '640px')
 
-  // ResizeObserver updates position
+  // ResizeObserver updates position and recalculates zIndex
+  fullscreenShell.style.zIndex = '240'
   rect = { top: 56, left: 80, width: 1100, height: 700 }
   resizeObservers.at(-1).cb()
   assert.equal(frameWrapper.style.top, '56px')
   assert.equal(frameWrapper.style.left, '80px')
   assert.equal(frameWrapper.style.width, '1100px')
+  assert.equal(frameWrapper.style.zIndex, '241')
+  assert.equal(overlayRoot.style.zIndex, '241')
 
-  // Unmount hides overlay without moving DOM nodes
+  // Unmount hides overlay and restores default zIndex without moving DOM nodes
   unmount1()
   assert.equal(frameWrapper.style.visibility, 'hidden')
   assert.equal(frameWrapper.style.pointerEvents, 'none')
+  assert.equal(frameWrapper.style.zIndex, '20')
+  assert.equal(overlayRoot.style.zIndex, '20')
   assert.equal(iframe.parentNode, frameWrapper)
   assert.equal(frameWrapper.parentNode, overlayRoot)
   assert.equal(appendCount, 2)

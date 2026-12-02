@@ -265,24 +265,60 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     const owner = Symbol('workbench-panel')
     entry.activeOwner = owner
 
-    const syncPosition = () => {
+    const maxAncestorZIndex = () => {
+      let maxZ = 0
+      if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+        return maxZ
+      }
+      let node = host
+      while (node && node !== document) {
+        try {
+          const raw = window.getComputedStyle(node)?.zIndex
+          if (raw && raw !== 'auto') {
+            const parsed = Number.parseInt(raw, 10)
+            if (Number.isFinite(parsed) && parsed > maxZ) maxZ = parsed
+          }
+        } catch {
+          // Ignore non-element nodes
+        }
+        node = node.parentElement ?? node.parentNode
+      }
+      return maxZ
+    }
+
+    const syncOverlayRootZIndex = () => {
+      if (!overlayRoot) return
+      let topZ = 20
+      for (const item of frameCache.values()) {
+        if (item.activeOwner) {
+          const z = Number.parseInt(item.wrapper.style.zIndex || '20', 10)
+          if (Number.isFinite(z) && z > topZ) topZ = z
+        }
+      }
+      overlayRoot.style.zIndex = String(topZ)
+    }
+
+    const syncRect = () => {
       if (entry.activeOwner !== owner) return
       const rect = host.getBoundingClientRect()
       const hostHidden = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
-        && window.getComputedStyle(host).visibility === 'hidden'
+        && window.getComputedStyle(host)?.visibility === 'hidden'
       const visible = !hostHidden && rect.width > 0 && rect.height > 0 && entry.loaded && !entry.errored
+      const targetZ = visible ? String(Math.max(20, maxAncestorZIndex() + 1)) : '20'
       entry.wrapper.style.top = `${rect.top}px`
       entry.wrapper.style.left = `${rect.left}px`
       entry.wrapper.style.width = `${rect.width}px`
       entry.wrapper.style.height = `${rect.height}px`
+      entry.wrapper.style.zIndex = targetZ
       entry.wrapper.style.visibility = visible ? 'visible' : 'hidden'
       entry.wrapper.style.pointerEvents = visible ? 'auto' : 'none'
+      syncOverlayRootZIndex()
     }
 
     const syncState = () => {
       setFrameState({ loaded: entry.loaded, errored: entry.errored })
       frameWindowRef.current = entry.el.contentWindow
-      syncPosition()
+      syncRect()
     }
 
     entry.listeners.add(syncState)
@@ -290,16 +326,30 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
 
     let resizeObserver = null
     if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(syncPosition)
+      resizeObserver = new ResizeObserver(syncRect)
       resizeObserver.observe(host)
+      if (host.parentElement) resizeObserver.observe(host.parentElement)
       if (document.body) resizeObserver.observe(document.body)
     }
+    let attrObserver = null
+    if (typeof MutationObserver !== 'undefined') {
+      attrObserver = new MutationObserver(syncRect)
+      let node = host
+      while (node && node !== document) {
+        try {
+          attrObserver.observe(node, { attributes: true, attributeFilter: ['class', 'style'] })
+        } catch {
+          // Ignore non-element nodes
+        }
+        node = node.parentElement ?? node.parentNode
+      }
+    }
     if (typeof window !== 'undefined') {
-      window.addEventListener('resize', syncPosition)
-      window.addEventListener('scroll', syncPosition, true)
+      window.addEventListener('resize', syncRect)
+      window.addEventListener('scroll', syncRect, true)
     }
     const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
-      ? window.requestAnimationFrame(syncPosition)
+      ? window.requestAnimationFrame(syncRect)
       : null
 
     let timeoutId = null
@@ -320,14 +370,17 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
         window.cancelAnimationFrame(rafId)
       }
       resizeObserver?.disconnect()
+      attrObserver?.disconnect()
       if (typeof window !== 'undefined') {
-        window.removeEventListener('resize', syncPosition)
-        window.removeEventListener('scroll', syncPosition, true)
+        window.removeEventListener('resize', syncRect)
+        window.removeEventListener('scroll', syncRect, true)
       }
       if (entry.activeOwner === owner) {
         entry.activeOwner = null
         entry.wrapper.style.visibility = 'hidden'
         entry.wrapper.style.pointerEvents = 'none'
+        entry.wrapper.style.zIndex = '20'
+        syncOverlayRootZIndex()
       }
     }
   }, [editing, origin, dark, mode, isTiles, reloadTick])
@@ -523,7 +576,7 @@ exports.apply = function apply(ctx, config) {
     name: sidebarSlot,
     id: pluginId,
     order: 20,
-    label: '工作台',
+    label: 'One工作台',
   }, WorkbenchSidebarIcon))
 
   ctx.slots.inject(mainSlot, () => ctx.slots.register({

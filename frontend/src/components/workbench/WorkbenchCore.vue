@@ -134,7 +134,7 @@ onBeforeUnmount(() => {
         @click="activeTab = 'tiles'"
       >
         <LayoutGrid :size="14" />
-        <span>业务磁贴</span>
+        <span>磁贴</span>
       </button>
       <button
         type="button"
@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
         @click="activeTab = 'mcp'"
       >
         <Puzzle :size="14" />
-        <span>MCP 装配</span>
+        <span>MCP</span>
       </button>
       <button
         type="button"
@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
         @click="activeTab = 'usage'"
       >
         <BarChart3 :size="14" />
-        <span>我的用量</span>
+        <span>用量</span>
       </button>
     </nav>
 
