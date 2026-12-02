@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   Download,
@@ -18,11 +18,14 @@ import {
   AlertTriangle,
   BookOpen,
   UserCheck,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-vue-next'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import LoginModal from '@/components/LoginModal.vue'
 import { copyToClipboard } from '@/utils/clipboard'
+import { extractPatchSection } from '@/utils/cordisPatch'
 import { useEmployeeToken } from '@/composables/useEmployeeToken'
 import { useToast } from '@/composables/useToast'
 
@@ -50,9 +53,13 @@ const route = useRoute()
 const toast = useToast()
 
 const showLoginModal = ref(false)
-const activeConfigTab = ref<'gui' | 'patch'>('gui')
+const activeConfigTab = ref<'patch' | 'gui'>('patch')
 watch(() => route.query.setup, setup => {
-  if (setup === 'patch') activeConfigTab.value = 'patch'
+  if (setup === 'gui') {
+    activeConfigTab.value = 'gui'
+  } else if (setup === 'patch') {
+    activeConfigTab.value = 'patch'
+  }
 }, { immediate: true })
 const showPlainKey = ref(false)
 const {
@@ -68,10 +75,55 @@ const {
 const models = ref<ModelItem[]>([])
 const installer = ref<InstallerData | null>(null)
 
+// 补丁预览与分块提取
+const patchText = ref('')
+const patchHasMcp = ref(false)
+const loadingPatch = ref(false)
+const patchError = ref('')
+const patchExpanded = ref(true)
+let patchAbortController: AbortController | null = null
+
+const modelPatchSection = computed(() => extractPatchSection(patchText.value, 2))
+const hasModelSection = computed(() => modelPatchSection.value.includes('- id: llm-pi-ai'))
+const marketPatchSection = computed(() => extractPatchSection(patchText.value, 3))
+const mcpPatchSection = computed(() => extractPatchSection(patchText.value, 4))
+
 // 复制状态记录
 const copiedField = ref<string>('')
 const downloadingPatch = ref(false)
 let copyFeedback: ReturnType<typeof setTimeout> | undefined
+
+async function loadCordisPatchPreview() {
+  if (!authStore.isEmployeeLoggedIn) {
+    patchText.value = ''
+    patchHasMcp.value = false
+    patchError.value = ''
+    return
+  }
+  if (patchAbortController) {
+    patchAbortController.abort()
+  }
+  const controller = new AbortController()
+  patchAbortController = controller
+  loadingPatch.value = true
+  patchError.value = ''
+  try {
+    const res = await api.getCordisPatchText(controller.signal)
+    if (controller.signal.aborted) return
+    patchText.value = res.text
+    patchHasMcp.value = res.hasMcp
+  } catch (err: unknown) {
+    if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      return
+    }
+    patchError.value = err instanceof Error ? err.message : '加载配置文件失败，请重试'
+  } finally {
+    if (patchAbortController === controller) {
+      loadingPatch.value = false
+      patchAbortController = null
+    }
+  }
+}
 
 async function handleDownloadPatch() {
   if (downloadingPatch.value) return
@@ -126,12 +178,19 @@ watch(() => authStore.empToken, () => {
   showPlainKey.value = false
   copiedField.value = ''
   clearTimeout(copyFeedback)
+  loadCordisPatchPreview()
 })
 
-onBeforeUnmount(() => clearTimeout(copyFeedback))
+onBeforeUnmount(() => {
+  clearTimeout(copyFeedback)
+  patchAbortController?.abort()
+})
 
 onMounted(() => {
   loadPortalData()
+  if (authStore.isEmployeeLoggedIn) {
+    loadCordisPatchPreview()
+  }
 })
 </script>
 
@@ -161,12 +220,12 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 三步式新手接入引导向导 -->
+    <!-- 两步式新手接入引导向导 -->
     <section class="stepper-section">
       <div class="section-title-box">
-        <h2 class="section-title">三步接入 DeepSeek Harness</h2>
+        <h2 class="section-title">两步接入 DeepSeek Harness</h2>
         <p class="section-desc">
-          按顺序完成客户端安装、密钥申领与配置导入即可开始使用
+          安装客户端后，登录工号即可一键获取专属 API Key 与完整配置文件
         </p>
       </div>
 
@@ -208,367 +267,359 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- Step 2: 工号登录获取专属 Key -->
-        <div class="step-card studio-elevated-card">
+        <!-- Step 2: 配置客户端（默认配置文件补丁，保留界面粘贴作为可选） -->
+        <div id="harness-config" class="step-card studio-elevated-card">
           <div class="step-badge-col">
             <div class="step-num-badge">2</div>
-            <div class="step-connector-line" />
           </div>
           <div class="step-card-content">
-            <div class="step-card-header">
-              <h3 class="step-heading">工号登录获取专属 Key</h3>
-              <span class="step-sub">小秘书动态验证 · 专属安全凭证</span>
-            </div>
-            <p class="step-text">
-              员工登录工号后直接申领长期有效的个人专属 API 密钥。
-            </p>
-
-            <div v-if="authStore.isEmployeeLoggedIn && myTokenDetail" class="logged-key-strip">
-              <div class="key-strip-top">
-                <span class="key-user-meta">
-                  <UserCheck :size="16" />
-                  {{ myTokenDetail.name }} · {{ myTokenDetail.emp_no }}
-                  <span v-if="myTokenDetail.department"> · {{ myTokenDetail.department }}</span>
-                </span>
-                <span v-if="myTokenDetail.status === 'pending_claim' || !myTokenDetail.api_key" class="status-pill warning">
-                  待申领 Key
-                </span>
-                <span v-else class="status-pill success">已授权就绪</span>
+            <div class="step-card-header step2-header-row">
+              <div>
+                <h3 class="step-heading">配置客户端</h3>
+                <span class="step-sub">默认配置文件补丁 · 保留界面粘贴作为可选</span>
               </div>
-
-              <!-- 若 Key 暂未申领成功（如网关故障），提供免验证码重新申领 -->
-              <div v-if="myTokenDetail.status === 'pending_claim' || !myTokenDetail.api_key" class="key-strip-bottom retry-row">
-                <span class="pending-tip-text">
-                  <AlertTriangle :size="15" />
-                  已登录，Key 暂未申领成功（网关服务可能未就绪）
-                </span>
-                <button
-                  type="button"
-                  class="copy-pill-btn primary md-state-layer"
-                  :disabled="isClaiming"
-                  @click="claimKey"
-                >
-                  <RotateCcw :size="14" :class="{ 'spin-icon': isClaiming }" />
-                  <span>{{ isClaiming ? '正在申领...' : '重新申领' }}</span>
-                </button>
-              </div>
-
-              <!-- 正常就绪态：默认掩码展示，支持显隐与复制 -->
-              <div v-else class="key-strip-bottom">
-                <code class="key-code-block">{{ showPlainKey ? myTokenDetail.api_key : (myTokenDetail.masked_key || 'sk-••••••••') }}</code>
-                <button
-                  type="button"
-                  class="toggle-eye-btn"
-                  title="显示/隐藏明文"
-                  @click="showPlainKey = !showPlainKey"
-                >
-                  <EyeOff v-if="showPlainKey" :size="14" />
-                  <Eye v-else :size="14" />
-                </button>
-                <button
-                  type="button"
-                  class="copy-pill-btn md-state-layer"
-                  :class="{ copied: copiedField === 'step2_key' }"
-                  @click="copyText(myTokenDetail.api_key, 'step2_key')"
-                >
-                  <Check v-if="copiedField === 'step2_key'" :size="14" />
-                  <Copy v-else :size="14" />
-                  <span>{{ copiedField === 'step2_key' ? '已复制' : '复制 Key' }}</span>
-                </button>
-              </div>
-              <p v-if="keyFailure" class="step-text" role="status">{{ keyFailure }}</p>
+              <RouterLink :to="{ name: 'harness-guide', hash: '#step-1' }" class="guide-link md-state-layer">
+                <BookOpen :size="16" />
+                <span>查看 12 步图文操作手册</span>
+              </RouterLink>
             </div>
-            <div v-else-if="authStore.isEmployeeLoggedIn" class="verify-trigger-strip">
-              <span class="trigger-intro" role="status">
-                {{ loadingKey ? '正在读取专属 Key…' : keyFailure || '专属 Key 尚未读取' }}
-              </span>
-              <button
-                v-if="!loadingKey"
-                type="button"
-                class="trigger-action-btn md-state-layer"
-                @click="reloadKey"
-              >
-                <RotateCcw :size="15" />
-                <span>重试读取</span>
-              </button>
-            </div>
-            <div v-else class="verify-trigger-strip">
-              <span class="trigger-intro">尚未登录工号，点击右侧工号登录即刻获取专属 API Key</span>
+
+            <!-- 未登录状态：直接显示前置引导与工号登录按钮 -->
+            <div v-if="!authStore.isEmployeeLoggedIn" class="verify-trigger-strip step2-login-gate">
+              <div class="login-gate-info">
+                <div class="login-gate-title">
+                  <KeyRound :size="16" />
+                  <span>先登录工号，自动生成个人专属配置</span>
+                </div>
+                <p class="trigger-intro">
+                  通过小秘书动态验证码登录后，即可自动签发长期有效的专属 API Key，并生成含个人 MCP 凭证的完整 <code>cordis.patch.yml</code> 配置文件。
+                </p>
+              </div>
               <button
                 type="button"
                 class="trigger-action-btn md-state-layer"
                 @click="showLoginModal = true"
               >
                 <KeyRound :size="15" />
-                <span>立即工号登录获取 Key</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Step 3: 配置客户端（双轨模式 Tab） -->
-        <div id="harness-config" class="step-card studio-elevated-card">
-          <div class="step-badge-col">
-            <div class="step-num-badge">3</div>
-          </div>
-          <div class="step-card-content">
-            <div class="step-card-header">
-              <h3 class="step-heading">配置客户端</h3>
-              <span class="step-sub">推荐配置文件补丁</span>
-            </div>
-            <RouterLink :to="{ name: 'harness-guide', hash: '#step-1' }" class="guide-link md-state-layer">
-              <BookOpen :size="16" />
-              <span>查看 12 步图文操作手册</span>
-            </RouterLink>
-
-            <!-- Tab 切换器 -->
-            <div class="config-tabs-nav">
-              <button
-                type="button"
-                class="config-tab-btn"
-                :class="{ active: activeConfigTab === 'gui' }"
-                @click="activeConfigTab = 'gui'"
-              >
-                <Sliders :size="15" />
-                <span>模式一：界面粘贴配置（对照客户端直接填）</span>
-              </button>
-              <button
-                type="button"
-                class="config-tab-btn"
-                :class="{ active: activeConfigTab === 'patch' }"
-                @click="activeConfigTab = 'patch'"
-              >
-                <FileCode :size="15" />
-                <span>模式二：配置文件补丁</span>
+                <span>工号登录（小秘书验证）</span>
               </button>
             </div>
 
-            <!-- Tab 1: GUI 复制配置 -->
-            <div v-if="activeConfigTab === 'gui'" class="tab-pane">
-              <p class="tab-instruction">
-                打开 DeepSeek Harness 客户端，点击左下角
-                <code>更多 → 设置 → 模型 → 添加模型提供商 → 自定义模型 API</code>。登录获取当前部署的参数后，逐项复制并填入。
-              </p>
-
-              <div class="gui-fields-list">
-                <!-- Field 1 -->
-                <div class="gui-field-row">
-                  <div class="f-info">
-                    <span class="f-name">Provider ID</span>
-                    <span class="f-tip">保持默认标识</span>
-                  </div>
-                  <div class="f-value-box">
-                    <code class="field-code">{{ myTokenDetail?.provider_id || '登录后查看' }}</code>
-                    <button
-                      type="button"
-                      class="f-copy-btn md-state-layer"
-                      :class="{ copied: copiedField === 'f_pid' }"
-                      :disabled="!myTokenDetail?.provider_id"
-                      @click="copyText(myTokenDetail?.provider_id || '', 'f_pid')"
-                    >
-                      <Check v-if="copiedField === 'f_pid'" :size="13" />
-                      <Copy v-else :size="13" />
-                      <span>{{ copiedField === 'f_pid' ? '已复制' : '复制' }}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Field 2 -->
-                <div class="gui-field-row">
-                  <div class="f-info">
-                    <span class="f-name">显示名称 (Display Name)</span>
-                    <span class="f-tip">客户端模型选择下拉框中的分组名</span>
-                  </div>
-                  <div class="f-value-box">
-                    <code class="field-code">{{ myTokenDetail?.provider_name || '登录后查看' }}</code>
-                    <button
-                      type="button"
-                      class="f-copy-btn md-state-layer"
-                      :class="{ copied: copiedField === 'f_pname' }"
-                      :disabled="!myTokenDetail?.provider_name"
-                      @click="copyText(myTokenDetail?.provider_name || '', 'f_pname')"
-                    >
-                      <Check v-if="copiedField === 'f_pname'" :size="13" />
-                      <Copy v-else :size="13" />
-                      <span>{{ copiedField === 'f_pname' ? '已复制' : '复制' }}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Field 3 -->
-                <div class="gui-field-row">
-                  <div class="f-info">
-                    <span class="f-name">API 地址 (Base URL)</span>
-                    <span class="f-tip">内网聚合网关统一端口与版本端点</span>
-                  </div>
-                  <div class="f-value-box">
-                    <code class="field-code">{{ myTokenDetail?.base_url || '登录后查看' }}</code>
-                    <button
-                      type="button"
-                      class="f-copy-btn md-state-layer"
-                      :class="{ copied: copiedField === 'f_url' }"
-                      :disabled="!myTokenDetail?.base_url"
-                      @click="copyText(myTokenDetail?.base_url || '', 'f_url')"
-                    >
-                      <Check v-if="copiedField === 'f_url'" :size="13" />
-                      <Copy v-else :size="13" />
-                      <span>{{ copiedField === 'f_url' ? '已复制' : '复制' }}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Field 4 -->
-                <div class="gui-field-row">
-                  <div class="f-info">
-                    <span class="f-name">API 协议 (Protocol)</span>
-                    <span class="f-tip">在下拉列表选择 OpenAI Chat Completions</span>
-                  </div>
-                  <div class="f-value-box">
-                    <code class="field-code">OpenAI Chat Completions</code>
-                  </div>
-                </div>
-
-                <!-- Field 5: API Key -->
-                <div class="gui-field-row highlight-row">
-                  <div class="f-info">
-                    <span class="f-name">API 密钥 (API Key)</span>
-                    <span class="f-tip">您的工号专属凭证 (请妥善保管)</span>
-                  </div>
-                  <div class="f-value-box">
-                    <code class="field-code">
-                      {{
-                        myTokenDetail
-                          ? myTokenDetail.status === 'pending_claim' || !myTokenDetail.api_key
-                            ? 'Key 暂未申领成功，请点击重新申领'
-                            : showPlainKey
-                              ? myTokenDetail.api_key
-                              : (myTokenDetail.masked_key || 'sk-••••••••')
-                          : authStore.isEmployeeLoggedIn
-                            ? loadingKey ? '正在读取专属 Key…' : keyFailure || '专属 Key 尚未读取'
-                            : '请先登录工号获取专属 Key'
-                      }}
+            <!-- 已登录状态 -->
+            <template v-else>
+              <!-- 顶部紧凑一行展示员工专属 API Key -->
+              <div v-if="myTokenDetail" class="compact-key-bar">
+                <div class="compact-key-left">
+                  <span class="compact-user-badge">
+                    <UserCheck :size="14" />
+                    <span>{{ myTokenDetail.name }} · {{ myTokenDetail.emp_no }}</span>
+                  </span>
+                  <span class="compact-key-label">专属 API Key：</span>
+                  <template v-if="myTokenDetail.status === 'pending_claim' || !myTokenDetail.api_key">
+                    <span class="pending-tip-text">
+                      <AlertTriangle :size="14" />
+                      暂未申领成功
+                    </span>
+                  </template>
+                  <template v-else>
+                    <code class="key-code-block compact-key-code">
+                      {{ showPlainKey ? myTokenDetail.api_key : (myTokenDetail.masked_key || 'sk-••••••••') }}
                     </code>
-                    <template v-if="myTokenDetail">
+                    <span class="compact-key-hint">重启客户端后在「设置 → 模型」填入</span>
+                  </template>
+                </div>
+                <div class="compact-key-actions">
+                  <button
+                    v-if="myTokenDetail.status === 'pending_claim' || !myTokenDetail.api_key"
+                    type="button"
+                    class="copy-pill-btn primary md-state-layer"
+                    :disabled="isClaiming"
+                    @click="claimKey"
+                  >
+                    <RotateCcw :size="13" :class="{ 'spin-icon': isClaiming }" />
+                    <span>{{ isClaiming ? '正在申领...' : '重新申领' }}</span>
+                  </button>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="toggle-eye-btn"
+                      title="显示/隐藏明文"
+                      @click="showPlainKey = !showPlainKey"
+                    >
+                      <EyeOff v-if="showPlainKey" :size="14" />
+                      <Eye v-else :size="14" />
+                    </button>
+                    <button
+                      type="button"
+                      class="copy-pill-btn md-state-layer"
+                      :class="{ copied: copiedField === 'step2_key' }"
+                      @click="copyText(myTokenDetail.api_key, 'step2_key')"
+                    >
+                      <Check v-if="copiedField === 'step2_key'" :size="14" />
+                      <Copy v-else :size="14" />
+                      <span>{{ copiedField === 'step2_key' ? '已复制' : '复制 Key' }}</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+              <div v-else class="verify-trigger-strip compact-key-fallback">
+                <span class="trigger-intro" role="status">
+                  {{ loadingKey ? '正在读取专属 Key…' : keyFailure || '专属 Key 尚未读取' }}
+                </span>
+                <button
+                  v-if="!loadingKey"
+                  type="button"
+                  class="trigger-action-btn md-state-layer"
+                  @click="reloadKey"
+                >
+                  <RotateCcw :size="15" />
+                  <span>重试读取</span>
+                </button>
+              </div>
+
+              <!-- 模式切换：默认配置文件补丁（推荐），保留界面粘贴配置（可选） -->
+              <div class="config-tabs-nav">
+                <button
+                  type="button"
+                  class="config-tab-btn"
+                  :class="{ active: activeConfigTab === 'patch' }"
+                  @click="activeConfigTab = 'patch'"
+                >
+                  <FileCode :size="15" />
+                  <span>配置文件补丁（推荐）</span>
+                </button>
+                <button
+                  type="button"
+                  class="config-tab-btn"
+                  :class="{ active: activeConfigTab === 'gui' }"
+                  @click="activeConfigTab = 'gui'"
+                >
+                  <Sliders :size="15" />
+                  <span>界面粘贴配置（可选）</span>
+                </button>
+              </div>
+
+              <!-- Tab 1 (默认): 配置文件补丁 -->
+              <div v-if="activeConfigTab === 'patch'" class="tab-pane">
+                <!-- 按钮栏：主按钮下载完整补丁 + 复制全部 + 分块增量复制 -->
+                <div class="patch-actions-toolbar">
+                  <button
+                    type="button"
+                    class="patch-dl-btn md-state-layer"
+                    :disabled="downloadingPatch"
+                    @click="handleDownloadPatch"
+                  >
+                    <Download :size="15" />
+                    <span>{{ downloadingPatch ? '正在生成补丁…' : '下载完整 cordis.patch.yml' }}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="copy-pill-btn md-state-layer"
+                    :class="{ copied: copiedField === 'patch_all' }"
+                    :disabled="!patchText"
+                    @click="copyText(patchText, 'patch_all')"
+                  >
+                    <Check v-if="copiedField === 'patch_all'" :size="14" />
+                    <Copy v-else :size="14" />
+                    <span>{{ copiedField === 'patch_all' ? '已复制全部' : '复制全部' }}</span>
+                  </button>
+
+                  <div class="chunk-copy-group">
+                    <span class="chunk-group-label">老用户增量追加：</span>
+                    <button
+                      type="button"
+                      class="copy-pill-btn md-state-layer"
+                      :class="{ copied: copiedField === 'patch_model' }"
+                      :disabled="!hasModelSection"
+                      @click="copyText(modelPatchSection, 'patch_model')"
+                    >
+                      <Check v-if="copiedField === 'patch_model'" :size="13" />
+                      <Copy v-else :size="13" />
+                      <span>{{ copiedField === 'patch_model' ? '已复制模型块' : '复制模型配置' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="copy-pill-btn md-state-layer"
+                      :class="{ copied: copiedField === 'patch_market' }"
+                      :disabled="!marketPatchSection"
+                      @click="copyText(marketPatchSection, 'patch_market')"
+                    >
+                      <Check v-if="copiedField === 'patch_market'" :size="13" />
+                      <Copy v-else :size="13" />
+                      <span>{{ copiedField === 'patch_market' ? '已复制市场块' : '复制插件市场配置' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="copy-pill-btn md-state-layer"
+                      :class="{ copied: copiedField === 'patch_mcp' }"
+                      :disabled="!patchHasMcp || !mcpPatchSection"
+                      :title="patchHasMcp ? '复制带个人 Token 的 MCP 配置块' : '本次未取得 MCP 凭证，请稍后重试'"
+                      @click="copyText(mcpPatchSection, 'patch_mcp')"
+                    >
+                      <Check v-if="copiedField === 'patch_mcp'" :size="13" />
+                      <Copy v-else :size="13" />
+                      <span>{{ copiedField === 'patch_mcp' ? '已复制 MCP 块' : '复制 MCP 配置' }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 可折叠/可滚动 cordis.patch.yml 代码预览框 -->
+                <div class="patch-preview-card">
+                  <div class="patch-preview-head">
+                    <div class="patch-preview-title">
+                      <FileCode :size="15" />
+                      <span>cordis.patch.yml 实时预览</span>
+                      <span v-if="patchText && !patchHasMcp" class="patch-mcp-warn">
+                        （未取得 MCP Token，请稍后刷新重试）
+                      </span>
+                    </div>
+                    <div class="patch-preview-head-actions">
                       <button
-                        v-if="myTokenDetail.status === 'pending_claim' || !myTokenDetail.api_key"
+                        v-if="patchError"
                         type="button"
-                        class="f-copy-btn primary md-state-layer"
-                        :disabled="isClaiming"
-                        @click="claimKey"
+                        class="copy-pill-btn md-state-layer"
+                        @click="loadCordisPatchPreview"
                       >
-                        <RotateCcw :size="13" :class="{ 'spin-icon': isClaiming }" />
-                        <span>{{ isClaiming ? '申领中...' : '重新申领' }}</span>
+                        <RotateCcw :size="13" />
+                        <span>重试加载</span>
                       </button>
-                      <template v-else>
-                        <button
-                          type="button"
-                          class="toggle-eye-btn"
-                          title="显示/隐藏明文"
-                          @click="showPlainKey = !showPlainKey"
-                        >
-                          <EyeOff v-if="showPlainKey" :size="14" />
-                          <Eye v-else :size="14" />
-                        </button>
-                        <button
-                          type="button"
-                          class="f-copy-btn primary md-state-layer"
-                          :class="{ copied: copiedField === 'f_key' }"
-                          @click="copyText(myTokenDetail.api_key, 'f_key')"
-                        >
-                          <Check v-if="copiedField === 'f_key'" :size="13" />
-                          <Copy v-else :size="13" />
-                          <span>{{ copiedField === 'f_key' ? '已复制' : '复制专属 Key' }}</span>
-                        </button>
-                      </template>
-                    </template>
-                    <button
-                      v-else-if="!authStore.isEmployeeLoggedIn"
-                      type="button"
-                      class="f-copy-btn primary md-state-layer"
-                      @click="showLoginModal = true"
-                    >
-                      <span>工号登录获取 Key</span>
-                    </button>
-                    <button
-                      v-else-if="!loadingKey"
-                      type="button"
-                      class="f-copy-btn md-state-layer"
-                      @click="reloadKey"
-                    >
-                      <span>重试读取</span>
-                    </button>
+                      <button
+                        type="button"
+                        class="copy-pill-btn md-state-layer"
+                        @click="patchExpanded = !patchExpanded"
+                      >
+                        <ChevronUp v-if="patchExpanded" :size="14" />
+                        <ChevronDown v-else :size="14" />
+                        <span>{{ patchExpanded ? '收起预览' : '展开预览' }}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div v-if="patchExpanded" class="patch-preview-body">
+                    <div v-if="loadingPatch" class="patch-preview-status">正在生成个人配置预览…</div>
+                    <div v-else-if="patchError" class="patch-preview-status error">{{ patchError }}</div>
+                    <pre v-else class="patch-code-pre"><code>{{ patchText }}</code></pre>
+                  </div>
+                </div>
+
+                <!-- 2 行白话操作步骤 -->
+                <div class="patch-steps-guide compact-two-lines">
+                  <div class="p-step-row">
+                    <span class="p-num-badge">1</span>
+                    <div class="p-desc-content">
+                      打开 DSH「设置 → 打开配置文件」备份原文件，覆盖整份文件或追加所需增量块；
+                    </div>
+                  </div>
+                  <div class="p-step-row">
+                    <span class="p-num-badge">2</span>
+                    <div class="p-desc-content">
+                      重启客户端，在「设置 → 模型」填入上方专属 API Key（插件可在客户端「插件 → 发现」安装，MCP 状态可在<RouterLink :to="{ name: 'capabilities' }">能力中心</RouterLink>查看）。
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div class="model-refresh-hint">
-                <Info :size="16" />
-                <span>
-                  <strong>首次创建提供商前必须添加模型。</strong>
-                  填好地址和 Key 后，点「获取可用模型」，勾选模型并点「添加所选」，再点「创建提供商」。
-                </span>
-              </div>
-              <div class="guide-links">
-                <RouterLink :to="{ name: 'harness-guide', hash: '#step-5' }" class="guide-link md-state-layer">
-                  <BookOpen :size="16" />
-                  <span>按图获取模型并保存</span>
-                </RouterLink>
-                <RouterLink :to="{ name: 'harness-guide', hash: '#step-10' }" class="guide-link md-state-layer">
-                  <ImageIcon :size="16" />
-                  <span>按图开启图片输入</span>
-                </RouterLink>
-              </div>
-            </div>
+              <!-- Tab 2 (可选): 界面粘贴配置 -->
+              <div v-else class="tab-pane">
+                <p class="tab-instruction">
+                  打开 DeepSeek Harness 客户端，点击左下角
+                  <code>更多 → 设置 → 模型 → 添加模型提供商 → 自定义模型 API</code>，逐项复制并填入下方参数。
+                </p>
 
-            <!-- Tab 2: Patch 覆盖配置 -->
-            <div v-else class="tab-pane">
-              <p class="tab-instruction">
-                一键配置行内模型、插件市场与个人 MCP 网关，导入后仅需在客户端填入第 2 步的 API Key。
-              </p>
-
-              <div class="patch-steps-guide">
-                <div class="p-step-row">
-                  <span class="p-num-badge">1</span>
-                  <div class="p-desc-content">
-                    <strong>点击下载补丁文件：</strong>
-                    <div style="margin-top: 8px">
+                <div class="gui-fields-list">
+                  <div class="gui-field-row">
+                    <div class="f-info">
+                      <span class="f-name">Provider ID</span>
+                      <span class="f-tip">保持默认标识</span>
+                    </div>
+                    <div class="f-value-box">
+                      <code class="field-code">{{ myTokenDetail?.provider_id || '加载中…' }}</code>
                       <button
                         type="button"
-                        class="patch-dl-btn md-state-layer"
-                        :disabled="downloadingPatch"
-                        @click="handleDownloadPatch"
+                        class="f-copy-btn md-state-layer"
+                        :class="{ copied: copiedField === 'f_pid' }"
+                        :disabled="!myTokenDetail?.provider_id"
+                        @click="copyText(myTokenDetail?.provider_id || '', 'f_pid')"
                       >
-                        <Download :size="15" />
-                        <span>{{
-                          downloadingPatch
-                            ? '正在生成补丁…'
-                            : authStore.isEmployeeLoggedIn
-                              ? '下载个人 cordis.patch.yml'
-                              : '下载基础 cordis.patch.yml'
-                        }}</span>
+                        <Check v-if="copiedField === 'f_pid'" :size="13" />
+                        <Copy v-else :size="13" />
+                        <span>{{ copiedField === 'f_pid' ? '已复制' : '复制' }}</span>
                       </button>
+                    </div>
+                  </div>
+
+                  <div class="gui-field-row">
+                    <div class="f-info">
+                      <span class="f-name">显示名称 (Display Name)</span>
+                      <span class="f-tip">客户端模型选择下拉框中的分组名</span>
+                    </div>
+                    <div class="f-value-box">
+                      <code class="field-code">{{ myTokenDetail?.provider_name || '加载中…' }}</code>
+                      <button
+                        type="button"
+                        class="f-copy-btn md-state-layer"
+                        :class="{ copied: copiedField === 'f_pname' }"
+                        :disabled="!myTokenDetail?.provider_name"
+                        @click="copyText(myTokenDetail?.provider_name || '', 'f_pname')"
+                      >
+                        <Check v-if="copiedField === 'f_pname'" :size="13" />
+                        <Copy v-else :size="13" />
+                        <span>{{ copiedField === 'f_pname' ? '已复制' : '复制' }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="gui-field-row">
+                    <div class="f-info">
+                      <span class="f-name">API 地址 (Base URL)</span>
+                      <span class="f-tip">内网聚合网关统一端口与版本端点</span>
+                    </div>
+                    <div class="f-value-box">
+                      <code class="field-code">{{ myTokenDetail?.base_url || '加载中…' }}</code>
+                      <button
+                        type="button"
+                        class="f-copy-btn md-state-layer"
+                        :class="{ copied: copiedField === 'f_url' }"
+                        :disabled="!myTokenDetail?.base_url"
+                        @click="copyText(myTokenDetail?.base_url || '', 'f_url')"
+                      >
+                        <Check v-if="copiedField === 'f_url'" :size="13" />
+                        <Copy v-else :size="13" />
+                        <span>{{ copiedField === 'f_url' ? '已复制' : '复制' }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="gui-field-row">
+                    <div class="f-info">
+                      <span class="f-name">API 协议 (Protocol)</span>
+                      <span class="f-tip">在下拉列表选择 OpenAI Chat Completions</span>
+                    </div>
+                    <div class="f-value-box">
+                      <code class="field-code">OpenAI Chat Completions</code>
                     </div>
                   </div>
                 </div>
 
-                <div class="p-step-row">
-                  <span class="p-num-badge">2</span>
-                  <div class="p-desc-content">
-                    <strong>应用到当前配置：</strong>
-                    打开 DSH「设置 → 打开配置文件」，备份后覆盖或合并 <code>cordis.patch.yml</code>（含个人凭证，请勿外传）。
-                  </div>
+                <div class="model-refresh-hint">
+                  <Info :size="16" />
+                  <span>
+                    <strong>首次创建提供商前必须添加模型。</strong>
+                    填好地址和上方专属 API Key 后，点「获取可用模型」，勾选模型并点「添加所选」，再点「创建提供商」。
+                  </span>
                 </div>
-
-                <div class="p-step-row">
-                  <span class="p-num-badge">3</span>
-                  <div class="p-desc-content">
-                    <strong>重启客户端填入 Key：</strong>
-                    重启客户端，进入「设置 → 模型」，在行内提供商中填入第 2 步获取的专属 API Key 并保存。
-                    MCP 权限和工具状态可在<RouterLink :to="{ name: 'capabilities' }">能力中心</RouterLink>核对，插件需在客户端「插件 → 发现」安装。
-                  </div>
+                <div class="guide-links">
+                  <RouterLink :to="{ name: 'harness-guide', hash: '#step-5' }" class="guide-link md-state-layer">
+                    <BookOpen :size="16" />
+                    <span>按图获取模型并保存</span>
+                  </RouterLink>
+                  <RouterLink :to="{ name: 'harness-guide', hash: '#step-10' }" class="guide-link md-state-layer">
+                    <ImageIcon :size="16" />
+                    <span>按图开启图片输入</span>
+                  </RouterLink>
                 </div>
               </div>
-            </div>
+            </template>
           </div>
         </div>
       </div>
@@ -1172,5 +1223,193 @@ onMounted(() => {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+.step2-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.step2-login-gate {
+  align-items: center;
+  padding: 18px 20px;
+}
+
+.login-gate-info {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.login-gate-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.compact-key-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  background-color: var(--md-sys-color-primary-container);
+  border-radius: var(--md-sys-shape-corner-medium);
+}
+
+.compact-key-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.compact-user-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.compact-key-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.compact-key-code {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+}
+
+.compact-key-hint {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.compact-key-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.compact-key-fallback {
+  margin-bottom: 16px;
+}
+
+.patch-actions-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.patch-actions-toolbar button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.chunk-copy-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-left: 6px;
+  border-left: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.chunk-group-label {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 500;
+}
+
+.patch-preview-card {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-medium);
+  background-color: var(--md-sys-color-surface-container-low);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.patch-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background-color: var(--md-sys-color-primary-container);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  flex-wrap: wrap;
+}
+
+.patch-preview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.patch-mcp-warn {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-sys-color-error);
+}
+
+.patch-preview-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.patch-preview-body {
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px 14px;
+}
+
+.patch-preview-status {
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 8px 0;
+}
+
+.patch-preview-status.error {
+  color: var(--md-sys-color-error);
+}
+
+.patch-code-pre {
+  margin: 0;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--md-sys-color-on-surface);
+  white-space: pre;
+}
+
+.compact-two-lines {
+  gap: 8px;
 }
 </style>

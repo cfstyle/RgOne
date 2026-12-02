@@ -56,7 +56,7 @@ class PatchGenerator:
                 "input": inputs,
             })
 
-        patch_structure: List[Dict[str, Any]] = [
+        base_items: List[Dict[str, Any]] = [
             {
                 "id": "session-log-deepseek",
                 "name": "@deepseek-ai/dsh-session-log-deepseek",
@@ -74,8 +74,9 @@ class PatchGenerator:
             },
         ]
         model_ids = [model["id"] for model in formatted_models]
+        model_items: List[Dict[str, Any]] = []
         if model_ids:
-            patch_structure.append({
+            model_items.append({
                 "id": "llm-pi-ai",
                 "name": "@deepseek-ai/dsh-llm-pi-ai",
                 "config": {
@@ -90,7 +91,7 @@ class PatchGenerator:
                     }
                 },
             })
-            patch_structure.append({
+            model_items.append({
                 "id": "agent-default-model",
                 "name": "@deepseek-ai/dsh-agent-default-model",
                 "config": {
@@ -110,25 +111,29 @@ class PatchGenerator:
             resolved_mcp_url = issued_mcp_url
         resolved_token = (mcp_token or "").strip()
 
-        patch_structure.append({
-            "id": "plugin-market",
-            "name": "@deepseek-ai/dsh-plugin-market",
-            "config": {
-                "indexes": [f"{resolved_base}/market/index.json"],
+        market_items: List[Dict[str, Any]] = [
+            {
+                "id": "plugin-market",
+                "name": "@deepseek-ai/dsh-plugin-market",
+                "config": {
+                    "indexes": [f"{resolved_base}/market/index.json"],
+                },
             },
-        })
-        patch_structure.append({
-            "id": "plugin-manager",
-            "name": "@deepseek-ai/dsh-plugin-manager",
-            "config": {
-                "fallbackRegistries": [
-                    "https://registry.npmmirror.com/",
-                    f"{resolved_base}/npm",
-                ],
+            {
+                "id": "plugin-manager",
+                "name": "@deepseek-ai/dsh-plugin-manager",
+                "config": {
+                    "fallbackRegistries": [
+                        "https://registry.npmmirror.com/",
+                        f"{resolved_base}/npm",
+                    ],
+                },
             },
-        })
+        ]
+
+        mcp_items: List[Dict[str, Any]] = []
         if resolved_token:
-            patch_structure.append({
+            mcp_items.append({
                 "insert": [
                     {
                         "id": "mcp-rgone-hub",
@@ -143,13 +148,28 @@ class PatchGenerator:
                 ]
             })
 
-        # 序列化为规范 YAML
-        yaml_content = yaml.safe_dump(
-            patch_structure,
-            allow_unicode=True,
-            default_flow_style=False,
-            sort_keys=False
-        )
+        def _dump_section(comment: str, items: List[Dict[str, Any]], empty_note: str = "") -> str:
+            if not items:
+                return f"{comment}\n{empty_note}\n" if empty_note else ""
+            dumped = yaml.safe_dump(
+                items,
+                allow_unicode=True,
+                default_flow_style=False,
+                sort_keys=False,
+            ).rstrip()
+            return f"{comment}\n{dumped}\n"
+
+        sections = [
+            _dump_section("# --- [1] 基础安全与界面体验（关闭公网日志上传） ---", base_items),
+            _dump_section(
+                "# --- [2] 行内大模型网关与默认模型配置 ---",
+                model_items,
+                "# 本次未取得模型目录，请保留已有模型配置，稍后重试。",
+            ),
+            _dump_section("# --- [3] 行内插件市场与更新源配置 ---", market_items),
+            _dump_section("# --- [4] 行内 MCP 业务能力网关配置（含个人专属凭证，请勿外传） ---", mcp_items),
+        ]
+        yaml_content = "\n".join(s for s in sections if s)
 
         header_comment = (
             "# =====================================================================\n"
@@ -163,5 +183,4 @@ class PatchGenerator:
             "# =====================================================================\n\n"
         )
 
-        model_note = "" if formatted_models else "# 本次未取得模型目录，请保留已有模型配置，稍后重试。\n\n"
-        return header_comment + model_note + yaml_content
+        return header_comment + yaml_content

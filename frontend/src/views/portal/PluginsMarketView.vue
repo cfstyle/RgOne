@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
+  ArrowRight,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -24,10 +26,12 @@ import { api } from '@/api'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
+import { buildMarketPatchSnippet } from '@/utils/cordisPatch'
 import type { PluginItem } from '@/types/mcp'
 
 const toast = useToast()
 const authStore = useAuthStore()
+const router = useRouter()
 
 const isLoggedIn = computed(() => authStore.isEmployeeLoggedIn)
 
@@ -42,6 +46,14 @@ const resolvedMarketUrl = computed(
 const resolvedRegistryUrl = computed(
   () => registryUrl.value || `${window.location.origin}/npm`
 )
+const marketPatchSnippet = computed(() =>
+  buildMarketPatchSnippet(resolvedMarketUrl.value, resolvedRegistryUrl.value)
+)
+
+function goToHomePatch() {
+  clientGuideVisible.value = false
+  router.push({ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' })
+}
 const selectedCategory = ref('全部')
 const publicationLabels: Record<string, string> = { published: '已上架', deprecated: '已下架' }
 const reviewLabels: Record<string, string> = { approved: '审核通过', pending: '待审核', rejected: '已驳回' }
@@ -611,29 +623,52 @@ onBeforeUnmount(() => {
     <!-- 客户端接入说明弹窗 -->
     <AdaptiveModal
       v-model="clientGuideVisible"
-      title="DeepSeek Harness 客户端插件市场接入说明"
-      max-width="580px"
+      title="DeepSeek Harness 客户端插件市场接入指引"
+      max-width="640px"
     >
       <div class="client-guide-body">
-        <p class="guide-tip">
-          在<RouterLink :to="{ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' }">快速上手</RouterLink>下载补丁，将 <code>plugin-market</code> 条目合并到当前配置并重启 DSH。也可以在客户端的市场配置里添加下方索引地址。
-        </p>
-        <div class="guide-kv">
-          <span class="guide-label">Market Index URL</span>
-          <div class="guide-val-row">
-            <code class="mono">{{ resolvedMarketUrl }}</code>
-            <MdButton variant="text" @click="copyGuideUrl(resolvedMarketUrl, 'Market URL')">
-              <Copy :size="14" />
-            </MdButton>
+        <div class="guide-step-card">
+          <div class="guide-step-title">
+            <span class="guide-step-badge">1</span>
+            <strong>先检查现有配置</strong>
           </div>
+          <p class="guide-tip">
+            打开 DSH「设置 → 打开配置文件」，查看 <code>cordis.patch.yml</code> 中是否已包含
+            <code>plugin-market</code> 与 <code>plugin-manager</code> 配置块。如已包含，直接在客户端「插件 → 发现」安装即可。
+          </p>
         </div>
-        <div class="guide-kv">
-          <span class="guide-label">Verdaccio Registry</span>
-          <div class="guide-val-row">
-            <code class="mono">{{ resolvedRegistryUrl }}</code>
-            <MdButton variant="text" @click="copyGuideUrl(resolvedRegistryUrl, 'Registry URL')">
-              <Copy :size="14" />
-            </MdButton>
+
+        <div class="guide-step-card">
+          <div class="guide-step-title">
+            <span class="guide-step-badge">2</span>
+            <strong>若缺失，任选以下一种方式接入</strong>
+          </div>
+
+          <div class="guide-option-box">
+            <div class="guide-option-head">
+              <div>
+                <strong>方式 A（推荐）：前往「快速上手」下载最新完整配置</strong>
+                <p class="guide-tip">适合新用户或希望一次性同步最新模型、插件市场与 MCP 配置。</p>
+              </div>
+              <MdButton variant="tonal" @click="goToHomePatch">
+                <span>前往快速上手</span>
+                <ArrowRight :size="14" />
+              </MdButton>
+            </div>
+          </div>
+
+          <div class="guide-option-box">
+            <div class="guide-option-head">
+              <div>
+                <strong>方式 B：保留现有配置，增量追加下方插件市场配置块</strong>
+                <p class="guide-tip">复制后粘贴到 <code>cordis.patch.yml</code> 末尾，保存并重启 DSH 即可生效。</p>
+              </div>
+              <MdButton variant="filled" @click="copyGuideUrl(marketPatchSnippet, '插件市场配置块')">
+                <Copy :size="14" />
+                <span>一键复制配置块</span>
+              </MdButton>
+            </div>
+            <pre class="guide-code-pre mono"><code>{{ marketPatchSnippet }}</code></pre>
           </div>
         </div>
       </div>
@@ -1130,7 +1165,64 @@ onBeforeUnmount(() => {
 .client-guide-body {
   display: flex;
   flex-direction: column;
+  gap: 14px;
+}
+
+.guide-step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background-color: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.guide-step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--md-sys-color-on-surface);
+}
+
+.guide-step-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.guide-option-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.guide-option-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.guide-option-head strong {
+  display: block;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface);
+  margin-bottom: 4px;
 }
 
 .guide-tip {
@@ -1140,28 +1232,16 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
-.guide-kv {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.guide-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.guide-val-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+.guide-code-pre {
+  margin: 0;
+  padding: 10px 12px;
   border-radius: var(--md-sys-shape-corner-small);
   background-color: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
   font-size: 12px;
-  word-break: break-all;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
 }
 
 .empty-box h3 {

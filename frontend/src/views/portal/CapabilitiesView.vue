@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   Activity,
   AlertCircle,
@@ -41,6 +42,7 @@ import MdSwitch from '@/components/m3/MdSwitch.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
+import { buildMcpPatchSnippet } from '@/utils/cordisPatch'
 import {
   createPortalPermissionRequest,
   getMcpErrorMessage,
@@ -76,6 +78,7 @@ import {
 
 const toast = useToast()
 const authStore = useAuthStore()
+const router = useRouter()
 
 // 核心身份直接绑定 RgOne 员工态
 const isLoggedIn = computed(() => authStore.isEmployeeLoggedIn)
@@ -227,6 +230,17 @@ const generatedMcpJson = computed(() => {
   }
   return JSON.stringify(config, null, 2)
 })
+
+const mcpPatchSnippet = computed(() => {
+  const token = userClientConfig.value?.token || ''
+  if (!token) return ''
+  return buildMcpPatchSnippet(currentGatewayUrl.value, token)
+})
+
+function goToHomePatch() {
+  guideModalVisible.value = false
+  router.push({ name: 'home-guide', query: { setup: 'patch' }, hash: '#harness-config' })
+}
 
 const generatedNaturalLanguagePrompt = computed(() => {
   const name = selectedCap.value ? selectedCap.value.name : 'AI Capability Hub'
@@ -1774,34 +1788,73 @@ onBeforeUnmount(() => {
     </AdaptiveModal>
 
     <!-- 7. 接入指引弹窗 -->
-    <AdaptiveModal v-model="guideModalVisible" title="MCP 能力接入指引" max-width="640px">
+    <AdaptiveModal v-model="guideModalVisible" title="MCP 能力接入指引" max-width="660px">
       <div class="guide-modal-body">
-        <div class="three-steps single-col">
-          <div class="step-card">
-            <div class="step-num">1</div>
-            <div class="step-body">
-              <span class="step-title">登录小秘书账号</span>
-              <span class="step-text">用工号及小秘书验证码登录，在「一键接入」获取个人 MCP 配置。</span>
+        <div class="guide-step-card">
+          <div class="guide-step-title">
+            <span class="guide-step-badge">1</span>
+            <strong>先检查现有配置</strong>
+          </div>
+          <p class="guide-step-desc">
+            打开 DSH「设置 → 打开配置文件」，查看 <code>cordis.patch.yml</code> 中是否已有
+            <code>mcp-rgone-hub</code>（<code>- insert:</code> 块）。若已配置，可直接跳过下方步骤。
+          </p>
+        </div>
+
+        <div class="guide-step-card">
+          <div class="guide-step-title">
+            <span class="guide-step-badge">2</span>
+            <strong>若缺失，任选以下一种方式接入</strong>
+          </div>
+
+          <div class="guide-option-box">
+            <div class="guide-option-head">
+              <div>
+                <strong>方式 A（推荐）：前往「快速上手」下载最新完整补丁</strong>
+                <p class="guide-step-desc">登录后下载最新 <code>cordis.patch.yml</code> 覆盖原文件即可。</p>
+              </div>
+              <MdButton variant="tonal" @click="goToHomePatch">
+                <span>前往快速上手</span>
+                <ArrowRight :size="14" />
+              </MdButton>
             </div>
           </div>
-          <div class="step-card">
-            <div class="step-num">2</div>
-            <div class="step-body">
-              <span class="step-title">配置客户端里的统一服务</span>
-              <span class="step-text">
-                DSH 使用个人 <code>cordis.patch.yml</code>。其他支持 Streamable HTTP 的客户端可使用连接参数和 Authorization 请求头。
-              </span>
+
+          <div class="guide-option-box">
+            <div class="guide-option-head">
+              <div>
+                <strong>方式 B：保留现有配置，增量追加个人 MCP 配置块</strong>
+                <p class="guide-step-desc">
+                  复制下方含个人专属 Token 的配置块，粘贴到 <code>cordis.patch.yml</code> 末尾并保存。
+                </p>
+              </div>
+              <MdButton
+                v-if="isLoggedIn && mcpPatchSnippet"
+                variant="filled"
+                @click="copyText(mcpPatchSnippet, 'MCP 配置块')"
+              >
+                <Copy :size="14" />
+                <span>一键复制 MCP 配置块</span>
+              </MdButton>
+              <MdButton
+                v-else-if="!isLoggedIn"
+                variant="filled"
+                @click="openEmployeeLogin"
+              >
+                <Key :size="14" />
+                <span>工号登录以生成个人配置块</span>
+              </MdButton>
+            </div>
+            <pre v-if="isLoggedIn && mcpPatchSnippet" class="guide-code-pre"><code>{{ mcpPatchSnippet }}</code></pre>
+            <div v-else-if="isLoggedIn" class="guide-token-hint">
+              {{ engineUnavailable ? '能力引擎暂不可用，请稍后重试' : '正在读取个人 MCP 凭证，或请稍后重试…' }}
             </div>
           </div>
-          <div class="step-card">
-            <div class="step-num">3</div>
-            <div class="step-body">
-              <span class="step-title">分级权限与个人凭据托管</span>
-              <span class="step-text">
-                在能力详情查看工具权限和是否需要个人业务凭据。按页面状态提交申请或绑定凭据，变更后重新加载客户端工具列表。
-              </span>
-            </div>
-          </div>
+        </div>
+
+        <div class="guide-footer-tip">
+          <Info :size="15" />
+          <span>配置完成后重启 DSH 即可在对话中调用已开通的 MCP 工具，后续可在工作台或能力中心按需启停。</span>
         </div>
       </div>
       <template #actions>
@@ -2413,10 +2466,112 @@ onBeforeUnmount(() => {
 .access-panel,
 .apply-modal-body,
 .edit-binding-content,
-.guide-modal-body {
+.access-panel,
+.apply-modal-body,
+.edit-binding-content {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.guide-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.guide-step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background-color: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.guide-step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--md-sys-color-on-surface);
+}
+
+.guide-step-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.guide-step-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.5;
+}
+
+.guide-option-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.guide-option-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.guide-option-head strong {
+  display: block;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface);
+  margin-bottom: 4px;
+}
+
+.guide-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.guide-token-hint {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.guide-footer-tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .aggregation-banner,

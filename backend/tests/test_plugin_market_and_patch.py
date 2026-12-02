@@ -238,6 +238,10 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
     # 1. 未登录下载基础补丁。
     r_anon = client.get("/api/v1/guide/cordis-patch-yml")
     assert r_anon.status_code == 200
+    assert "# --- [1] 基础安全与界面体验（关闭公网日志上传） ---" in r_anon.text
+    assert "# --- [2] 行内大模型网关与默认模型配置 ---" in r_anon.text
+    assert "# --- [3] 行内插件市场与更新源配置 ---" in r_anon.text
+    assert "# --- [4] 行内 MCP 业务能力网关配置（含个人专属凭证，请勿外传） ---" not in r_anon.text
     anon_items = yaml.safe_load(r_anon.text)
     assert isinstance(anon_items, list)
     ids_anon = {item["id"]: item for item in anon_items if "id" in item}
@@ -282,6 +286,7 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
     assert r_auth.status_code == 200
     assert r_auth.headers["X-RgOne-MCP-Status"] == "included"
     assert r_auth.headers["Cache-Control"] == "no-store"
+    assert "# --- [4] 行内 MCP 业务能力网关配置（含个人专属凭证，请勿外传） ---" in r_auth.text
     auth_items = yaml.safe_load(r_auth.text)
     assert not any(item.get("id") == "mcp-rgone-hub" for item in auth_items)
     auth_inserts = {

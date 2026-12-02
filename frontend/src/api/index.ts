@@ -94,6 +94,25 @@ export const api = {
     }
     return { blob: await res.blob(), hasMcp: res.headers.get('X-RgOne-MCP-Status') === 'included' }
   },
+  getCordisPatchText: async (
+    signal?: AbortSignal
+  ): Promise<{ text: string; hasMcp: boolean; mcpStatus: string }> => {
+    const headers = new Headers()
+    const empToken = getEmployeeToken()
+    if (empToken) {
+      headers.set('Authorization', `Bearer ${empToken}`)
+    }
+    const res = await fetch(`${API_BASE}/guide/cordis-patch-yml`, { headers, signal })
+    if (!res.ok) {
+      throw new Error(`获取配置补丁失败 (${res.status})`)
+    }
+    const mcpStatus = res.headers.get('X-RgOne-MCP-Status') || ''
+    return {
+      text: await res.text(),
+      hasMcp: mcpStatus === 'included',
+      mcpStatus,
+    }
+  },
 
   // 插件市场 (DSH Plugin Market)
   getMarketPlugins: (params?: { q?: string; category?: string }) => {
