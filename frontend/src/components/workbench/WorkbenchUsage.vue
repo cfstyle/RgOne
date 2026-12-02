@@ -1,26 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import {
-  Eye,
-  EyeOff,
-  Copy,
-  Check,
   RefreshCw,
-  RotateCcw,
   Zap,
   Clock,
   Cpu,
   Layers,
   BarChart3,
-  UserCheck,
 } from 'lucide-vue-next'
 import type { EChartsType } from 'echarts/core'
 import { MdButton, MdCard, MdChartCard, MdSelect, type SelectOption, type MdTableColumn } from '@/components/m3'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
-import { copyToClipboard } from '@/utils/clipboard'
-import { useEmployeeToken } from '@/composables/useEmployeeToken'
 
 const props = defineProps<{ embed?: boolean }>()
 const showDetails = ref(!props.embed)
@@ -72,19 +64,6 @@ interface LogItem {
   is_stream?: boolean
   [key: string]: unknown
 }
-
-// 员工凭证信息
-const {
-  detail: tokenDetail,
-  loading: loadingKey,
-  failure: keyFailure,
-  claiming: isClaiming,
-  reload: reloadKey,
-  claim: claimKey,
-} = useEmployeeToken()
-const showPlainKey = ref(false)
-const copiedKey = ref(false)
-let copyFeedback: ReturnType<typeof setTimeout> | undefined
 
 // 看板参数
 const selectedRange = ref<'today' | '7d' | '30d' | 'all'>('7d')
@@ -343,19 +322,6 @@ function handleRangeChange(r: 'today' | '7d' | '30d' | 'all') {
   loadAnalytics()
 }
 
-async function handleCopyKey() {
-  if (!tokenDetail.value?.api_key) return
-  const employeeSession = authStore.empToken
-  const ok = await copyToClipboard(tokenDetail.value.api_key)
-  if (active && ok && authStore.empToken === employeeSession) {
-    clearTimeout(copyFeedback)
-    copiedKey.value = true
-    copyFeedback = setTimeout(() => {
-      copiedKey.value = false
-    }, 2000)
-  }
-}
-
 async function handleTriggerSync() {
   if (syncCooldown.value > 0 || syncing.value) return
   const employeeSession = authStore.empToken
@@ -394,9 +360,6 @@ watch(() => authStore.empToken, (token) => {
 }, { immediate: true })
 
 function setEmptyWorkspace() {
-  showPlainKey.value = false
-  copiedKey.value = false
-  clearTimeout(copyFeedback)
   clearInterval(syncTimer)
   syncing.value = false
   syncCooldown.value = 0
@@ -447,7 +410,6 @@ onBeforeUnmount(() => {
   analyticsLoad++
   logsLoad++
   summaryLoad++
-  clearTimeout(copyFeedback)
   clearInterval(syncTimer)
   window.removeEventListener('resize', handleWindowResize)
   trendChartInstance?.dispose()
@@ -456,82 +418,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section :class="['workspace-view', { compact: embed }]" aria-label="个人状态与 Token 用量">
-    <!-- 极简 1 行身份与 API Key 条 -->
-    <MdCard variant="elevated">
-      <div class="credential-card credential-card--inline">
-        <div class="cred-left">
-          <div class="user-avatar-base">
-            <UserCheck :size="18" />
-          </div>
-          <div class="user-inline-meta">
-            <span class="user-name">{{ tokenDetail?.name || authStore.empName }}</span>
-            <span class="user-empno">{{ tokenDetail?.emp_no || authStore.empNo }}</span>
-            <span class="user-dept">{{ tokenDetail?.department || '行内科技业务部' }}</span>
-            <span v-if="!tokenDetail" class="status-pill warning">
-              {{ loadingKey ? '读取中' : '待读取 Key' }}
-            </span>
-            <span v-else-if="tokenDetail.status === 'pending_claim' || !tokenDetail.api_key" class="status-pill warning">
-              待申领 Key
-            </span>
-            <span v-else-if="tokenDetail?.status === 'disabled'" class="status-pill danger">
-              Key 已禁用
-            </span>
-            <span v-else class="status-pill success">
-              Key 正常
-            </span>
-          </div>
-        </div>
-
-        <div class="cred-right">
-          <div v-if="!tokenDetail" class="key-control-box">
-            <span role="status">{{ loadingKey ? '正在读取 Key…' : keyFailure || 'Key 尚未读取' }}</span>
-            <button v-if="!loadingKey" type="button" class="cred-icon-btn md-state-layer" @click="reloadKey">
-              重试
-            </button>
-          </div>
-          <div v-else-if="tokenDetail.status === 'pending_claim' || !tokenDetail.api_key" class="key-control-box">
-            <code class="key-string pending">Key 暂未申领</code>
-            <button
-              type="button"
-              class="cred-icon-btn md-state-layer"
-              :disabled="isClaiming"
-              title="重新申领"
-              @click="claimKey"
-            >
-              <RotateCcw :size="14" :class="{ 'spin-icon': isClaiming }" />
-              <span>{{ isClaiming ? '申领中...' : '重新申领' }}</span>
-            </button>
-          </div>
-          <div v-else class="key-control-box">
-            <code class="key-string">
-              {{ showPlainKey ? tokenDetail?.api_key : tokenDetail?.masked_key }}
-            </code>
-            <button
-              type="button"
-              class="cred-icon-btn md-state-layer"
-              title="切换明文/掩码"
-              @click="showPlainKey = !showPlainKey"
-            >
-              <EyeOff v-if="showPlainKey" :size="15" />
-              <Eye v-else :size="15" />
-            </button>
-            <button
-              type="button"
-              class="cred-icon-btn copy-key-btn md-state-layer"
-              :class="{ copied: copiedKey }"
-              title="复制 API Key"
-              @click="handleCopyKey"
-            >
-              <Check v-if="copiedKey" :size="15" />
-              <Copy v-else :size="15" />
-              <span>{{ copiedKey ? '已复制' : '复制' }}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </MdCard>
-
+  <section :class="['workspace-view', { compact: embed }]" aria-label="Token 用量">
     <div class="period-section">
       <div class="period-section-header">
         <h2 class="wb-section-heading">Token 用量概览</h2>

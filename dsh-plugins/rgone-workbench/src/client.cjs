@@ -86,38 +86,65 @@ const styles = `
 .rgone-wb-tiles-btn:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
 `
 
-// Persistent iframe cache & hidden keep-alive host for instant 0ms tab switching.
-let keepAliveHost = null
+// Persistent fixed overlay root & iframe cache: iframes never move in the DOM (avoiding Chromium reload).
+let overlayRoot = null
 const frameCache = new Map()
 
-function ensureKeepAliveHost() {
+function ensureOverlayRoot() {
   if (typeof document === 'undefined' || !document.body) return null
-  if (!keepAliveHost) {
-    keepAliveHost = document.createElement('div')
-    keepAliveHost.setAttribute('data-rgone-wb-keepalive', 'true')
-    keepAliveHost.style.display = 'none'
-    document.body.appendChild(keepAliveHost)
+  if (!overlayRoot || !overlayRoot.isConnected) {
+    overlayRoot = document.createElement('div')
+    overlayRoot.setAttribute('data-rgone-wb-keepalive', 'true')
+    overlayRoot.style.position = 'fixed'
+    overlayRoot.style.inset = '0'
+    overlayRoot.style.pointerEvents = 'none'
+    overlayRoot.style.zIndex = '20'
+    overlayRoot.style.overflow = 'hidden'
+    document.body.appendChild(overlayRoot)
   }
-  return keepAliveHost
+  return overlayRoot
 }
 
 function getOrCreateFrame(origin, dark, mode = '') {
-  if (typeof document === 'undefined') return null
+  const root = ensureOverlayRoot()
+  if (!root) return null
   const url = workbenchUrl(origin, dark, mode)
   if (!url) return null
   const key = `${origin}|${mode || 'full'}|${dark ? 'dark' : 'light'}`
   let entry = frameCache.get(key)
   if (!entry) {
+    const wrapper = document.createElement('div')
+    wrapper.className = 'rgone-wb-overlay-frame'
+    wrapper.setAttribute('data-rgone-wb-frame-key', key)
+    wrapper.style.position = 'fixed'
+    wrapper.style.top = '0px'
+    wrapper.style.left = '0px'
+    wrapper.style.width = '0px'
+    wrapper.style.height = '0px'
+    wrapper.style.visibility = 'hidden'
+    wrapper.style.pointerEvents = 'none'
+    wrapper.style.overflow = 'hidden'
+
     const el = document.createElement('iframe')
     el.src = url.href
     el.title = mode === 'tiles' ? 'RgOne 业务磁贴' : title
     el.sandbox = 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'
     el.className = 'rgone-wb-frame'
+    el.style.display = 'block'
+    el.style.width = '100%'
+    el.style.height = '100%'
+    el.style.border = '0'
+
+    wrapper.appendChild(el)
+    root.appendChild(wrapper)
+
     entry = {
       key,
+      wrapper,
       el,
       loaded: false,
       errored: false,
+      activeOwner: null,
       listeners: new Set(),
     }
     el.addEventListener('load', () => {
@@ -130,6 +157,8 @@ function getOrCreateFrame(origin, dark, mode = '') {
       for (const listener of entry.listeners) listener()
     })
     frameCache.set(key, entry)
+  } else if (entry.wrapper.parentNode !== root) {
+    root.appendChild(entry.wrapper)
   }
   return entry
 }
@@ -233,31 +262,72 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     const entry = getOrCreateFrame(origin, dark, mode)
     if (!host || !entry) return
 
+    const owner = Symbol('workbench-panel')
+    entry.activeOwner = owner
+
+    const syncPosition = () => {
+      if (entry.activeOwner !== owner) return
+      const rect = host.getBoundingClientRect()
+      const hostHidden = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        && window.getComputedStyle(host).visibility === 'hidden'
+      const visible = !hostHidden && rect.width > 0 && rect.height > 0 && entry.loaded && !entry.errored
+      entry.wrapper.style.top = `${rect.top}px`
+      entry.wrapper.style.left = `${rect.left}px`
+      entry.wrapper.style.width = `${rect.width}px`
+      entry.wrapper.style.height = `${rect.height}px`
+      entry.wrapper.style.visibility = visible ? 'visible' : 'hidden'
+      entry.wrapper.style.pointerEvents = visible ? 'auto' : 'none'
+    }
+
     const syncState = () => {
       setFrameState({ loaded: entry.loaded, errored: entry.errored })
       frameWindowRef.current = entry.el.contentWindow
+      syncPosition()
     }
 
     entry.listeners.add(syncState)
-    host.appendChild(entry.el)
     syncState()
 
+    let resizeObserver = null
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(syncPosition)
+      resizeObserver.observe(host)
+      if (document.body) resizeObserver.observe(document.body)
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', syncPosition)
+      window.addEventListener('scroll', syncPosition, true)
+    }
+    const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(syncPosition)
+      : null
+
     let timeoutId = null
-    if (!entry.loaded && !entry.errored) {
+    if (!entry.loaded && !entry.errored && typeof window !== 'undefined') {
       timeoutId = window.setTimeout(() => {
         if (!entry.loaded) {
-          setFrameState({ loaded: false, errored: true })
+          entry.errored = true
           setNotice(isTiles ? '磁贴加载超时，请检查门户地址或网络连接。' : '工作台加载超时，请检查门户地址或网络连接。')
+          for (const listener of entry.listeners) listener()
         }
       }, 15000)
     }
 
     return () => {
       entry.listeners.delete(syncState)
-      if (timeoutId) window.clearTimeout(timeoutId)
-      const hidden = ensureKeepAliveHost()
-      if (hidden && entry.el.parentNode === host) {
-        hidden.appendChild(entry.el)
+      if (timeoutId && typeof window !== 'undefined') window.clearTimeout(timeoutId)
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId)
+      }
+      resizeObserver?.disconnect()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', syncPosition)
+        window.removeEventListener('scroll', syncPosition, true)
+      }
+      if (entry.activeOwner === owner) {
+        entry.activeOwner = null
+        entry.wrapper.style.visibility = 'hidden'
+        entry.wrapper.style.pointerEvents = 'none'
       }
     }
   }, [editing, origin, dark, mode, isTiles, reloadTick])
@@ -314,7 +384,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     const key = `${origin}|${mode || 'full'}|${dark ? 'dark' : 'light'}`
     const cached = frameCache.get(key)
     if (cached) {
-      cached.el.remove()
+      cached.wrapper.remove()
       frameCache.delete(key)
     }
     setNotice('')

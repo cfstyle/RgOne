@@ -288,3 +288,218 @@ test('falls back to active session draft when uiWorkspace is unavailable', async
   draftResult = 'blocked'
   assert.equal(await appendPrompt('生成周报'), false)
 })
+
+test('keeps iframe mounted in fixed body overlay without moving DOM nodes across unmount and remount', () => {
+  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
+  const createdElements = []
+  let appendCount = 0
+  let rect = { top: 48, left: 260, width: 920, height: 640 }
+
+  function makeEl(tagName) {
+    const listeners = new Map()
+    const attrs = new Map()
+    const el = {
+      tagName: tagName.toUpperCase(),
+      style: {},
+      children: [],
+      parentNode: null,
+      contentWindow: { postMessage() {} },
+      get isConnected() {
+        let cur = this
+        while (cur.parentNode) cur = cur.parentNode
+        return cur === body || cur === docEl
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)) },
+      getAttribute(k) { return attrs.get(k) ?? null },
+      hasAttribute(k) { return attrs.has(k) },
+      appendChild(child) {
+        if (child.tagName === 'IFRAME' || child.getAttribute?.('data-rgone-wb-frame-key')) {
+          appendCount += 1
+        }
+        if (child.parentNode) {
+          const idx = child.parentNode.children.indexOf(child)
+          if (idx >= 0) child.parentNode.children.splice(idx, 1)
+        }
+        child.parentNode = this
+        this.children.push(child)
+        return child
+      },
+      remove() {
+        if (this.parentNode) {
+          const idx = this.parentNode.children.indexOf(this)
+          if (idx >= 0) this.parentNode.children.splice(idx, 1)
+          this.parentNode = null
+        }
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type).add(fn)
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn)
+      },
+      dispatchEvent(type) {
+        for (const fn of listeners.get(type) ?? []) fn({ type })
+      },
+      getBoundingClientRect() {
+        return rect
+      },
+    }
+    createdElements.push(el)
+    return el
+  }
+
+  const docEl = makeEl('html')
+  const body = makeEl('body')
+  body.parentNode = docEl
+  const hostEl = makeEl('div')
+  hostEl.parentNode = body
+
+  const windowListeners = new Map()
+  const resizeObservers = []
+  const globals = {
+    exports: {},
+    Symbol,
+    Set,
+    Map,
+    URL,
+    URLSearchParams,
+    document: {
+      documentElement: docEl,
+      body,
+      createElement: tag => makeEl(tag),
+    },
+    window: {
+      localStorage: { getItem: () => null, setItem() {} },
+      addEventListener(type, fn) {
+        if (!windowListeners.has(type)) windowListeners.set(type, new Set())
+        windowListeners.get(type).add(fn)
+      },
+      removeEventListener(type, fn) {
+        windowListeners.get(type)?.delete(fn)
+      },
+      setTimeout: () => 1,
+      clearTimeout() {},
+      requestAnimationFrame: fn => { fn(); return 1 },
+      cancelAnimationFrame() {},
+      getComputedStyle: () => ({ visibility: 'visible' }),
+    },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    ResizeObserver: class {
+      constructor(cb) { this.cb = cb; this.observed = []; resizeObservers.push(this) }
+      observe(target) { this.observed.push(target) }
+      disconnect() { this.disconnected = true }
+    },
+  }
+
+  let states = []
+  let stateIdx = 0
+  let effects = []
+  let refObj = null
+  const reactStub = {
+    createElement(type, props, ...children) {
+      if (props?.ref && props.className === 'rgone-wb-frame-host') {
+        props.ref.current = hostEl
+      }
+      return { type, props: props ?? {}, children }
+    },
+    useState(init) {
+      const idx = stateIdx++
+      if (states[idx] === undefined) states[idx] = typeof init === 'function' ? init() : init
+      const setter = val => {
+        states[idx] = typeof val === 'function' ? val(states[idx]) : val
+      }
+      return [states[idx], setter]
+    },
+    useRef(init) {
+      if (!refObj) refObj = { current: init }
+      return refObj
+    },
+    useEffect(fn, deps) {
+      effects.push({ fn, deps })
+    },
+  }
+  globals.require = name => name === 'react' ? reactStub : protocol
+
+  runInNewContext(source, globals)
+  const registrations = []
+  globals.exports.apply({
+    get: () => undefined,
+    slots: {
+      inject(slot, register) { registrations.push({ slot, entry: register() }) },
+      register: registerWithKeyedCheck,
+    },
+  }, { portalUrl: 'http://127.0.0.1:5173' })
+
+  const Panel = registrations.find(item => item.slot === 'main').entry.Component
+  const panelProps = registrations.find(item => item.slot === 'main').entry.metadata.inject()
+
+  function mountPanel() {
+    stateIdx = 0
+    effects = []
+    refObj = null
+    const cleanups = []
+    // Render twice for ref attachment
+    Panel(panelProps)
+    stateIdx = 0
+    effects = []
+    Panel(panelProps)
+    for (const eff of effects) {
+      const cleanup = eff.fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+    }
+    return () => cleanups.forEach(fn => fn())
+  }
+
+  const unmount1 = mountPanel()
+  const overlayRoot = body.children.find(el => el.getAttribute('data-rgone-wb-keepalive') === 'true')
+  assert.ok(overlayRoot)
+  assert.equal(overlayRoot.style.position, 'fixed')
+  assert.equal(overlayRoot.children.length, 1)
+  const frameWrapper = overlayRoot.children[0]
+  assert.equal(frameWrapper.style.position, 'fixed')
+  assert.equal(frameWrapper.children.length, 1)
+  const iframe = frameWrapper.children[0]
+  assert.equal(iframe.tagName, 'IFRAME')
+  // 1 append for iframe->wrapper, 1 append for wrapper->overlayRoot
+  assert.equal(appendCount, 2)
+  // Before load completes, wrapper remains hidden so loading indicator shows
+  assert.equal(frameWrapper.style.visibility, 'hidden')
+
+  // Simulate iframe load completing
+  iframe.dispatchEvent('load')
+  assert.equal(frameWrapper.style.visibility, 'visible')
+  assert.equal(frameWrapper.style.pointerEvents, 'auto')
+  assert.equal(frameWrapper.style.top, '48px')
+  assert.equal(frameWrapper.style.left, '260px')
+  assert.equal(frameWrapper.style.width, '920px')
+  assert.equal(frameWrapper.style.height, '640px')
+
+  // ResizeObserver updates position
+  rect = { top: 56, left: 80, width: 1100, height: 700 }
+  resizeObservers.at(-1).cb()
+  assert.equal(frameWrapper.style.top, '56px')
+  assert.equal(frameWrapper.style.left, '80px')
+  assert.equal(frameWrapper.style.width, '1100px')
+
+  // Unmount hides overlay without moving DOM nodes
+  unmount1()
+  assert.equal(frameWrapper.style.visibility, 'hidden')
+  assert.equal(frameWrapper.style.pointerEvents, 'none')
+  assert.equal(iframe.parentNode, frameWrapper)
+  assert.equal(frameWrapper.parentNode, overlayRoot)
+  assert.equal(appendCount, 2)
+
+  // Remount reuses the exact same iframe & wrapper immediately with 0ms visibility
+  states = []
+  const unmount2 = mountPanel()
+  assert.equal(overlayRoot.children.length, 1)
+  assert.equal(frameWrapper.children[0], iframe)
+  assert.equal(frameWrapper.style.visibility, 'visible')
+  assert.equal(frameWrapper.style.pointerEvents, 'auto')
+  assert.equal(appendCount, 2)
+  unmount2()
+})

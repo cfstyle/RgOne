@@ -6,7 +6,7 @@ from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
 from backend.app.models.employee import Employee
 from backend.app.models.log_cache import UsageLogCache
-from backend.app.models.workbench_tile import UserHiddenPresetTile
+from backend.app.models.workbench_tile import WorkbenchTileStar, WorkbenchTileUsageLog
 from backend.app.services import log_sync
 from backend.app.services.init_db import seed_workbench_tiles
 
@@ -110,10 +110,18 @@ def test_personal_crud_and_ownership(client, employee, colleague, admin):
     assert client.post(TILES, headers=employee, json=prompt(owner_emp_no="06701099")).status_code == 422
     personal = create(client, TILES, employee, prompt())
     assert personal["owner_emp_no"] == "06700956"
+    assert personal["owner_name"] == "陈飞"
+    assert personal["is_mine"] is True
+    assert personal["is_public"] is False
+    assert personal["star_count"] == 0
+    assert personal["use_count"] == 0
+    assert personal["starred"] is False
     assert personal["sort_order"] == 0 and personal["created_at"] and personal["updated_at"]
     tile_id = personal["id"]
     path = f"{TILES}/{tile_id}"
-    assert tile_id in ids(client.get(TILES, headers=employee).json()["tiles"])
+    list_res = client.get(TILES, headers=employee).json()
+    assert "hidden_presets" not in list_res
+    assert tile_id in ids(list_res["tiles"])
     assert tile_id not in ids(client.get(TILES, headers=colleague).json()["tiles"])
     assert client.patch(path, headers=employee, json={"title": "已修改", "category": "开发"}).json()["title"] == "已修改"
     assert client.patch(path, headers=employee, json={"category": None}).json()["category"] is None
@@ -129,25 +137,79 @@ def test_personal_crud_and_ownership(client, employee, colleague, admin):
     assert tile_id not in ids(client.get(TILES, headers=employee).json()["tiles"])
 
 
-def test_hide_restore_and_delete_cleanup(client, db_session, employee, colleague, admin):
-    preset = create(client, PRESETS, admin, prompt())
-    tile_id = preset["id"]
-    path = f"/api/v1/workbench/presets/{tile_id}/hide"
-    for _ in range(2):
-        assert client.post(path, headers=employee).status_code == 204
-    mine = client.get(TILES, headers=employee).json()
-    assert tile_id not in ids(mine["tiles"])
-    assert ids(mine["hidden_presets"]).count(tile_id) == 1
-    assert tile_id in ids(client.get(TILES, headers=colleague).json()["tiles"])
-    assert client.delete(path, headers=colleague).status_code == 204
-    assert tile_id in ids(client.get(TILES, headers=employee).json()["hidden_presets"])
-    for _ in range(2):
-        assert client.delete(path, headers=employee).status_code == 204
-    mine = client.get(TILES, headers=employee).json()
-    assert tile_id in ids(mine["tiles"]) and tile_id not in ids(mine["hidden_presets"])
-    assert client.post(path, headers=employee).status_code == 204
-    assert client.delete(f"{PRESETS}/{tile_id}", headers=admin).status_code == 204
-    assert db_session.query(UserHiddenPresetTile).filter_by(tile_id=tile_id).count() == 0
+def test_public_sharing_star_usage_and_popularity_order(client, db_session, employee, colleague, admin):
+    private_tile = create(client, TILES, employee, prompt("我的私密磁贴"))
+    public_tile = create(client, TILES, employee, prompt("我的共享磁贴", is_public=True, sort_order=20))
+    second_public = create(client, TILES, employee, prompt("次热共享磁贴", is_public=True, sort_order=10))
+    try:
+        assert private_tile["is_public"] is False
+        assert public_tile["is_public"] is True
+        assert public_tile["owner_name"] == "陈飞"
+
+        # Private tile is invisible to colleague and cannot be starred or used by colleague
+        assert client.post(f"{TILES}/{private_tile['id']}/star", headers=colleague).status_code == 404
+        assert client.post(f"{TILES}/{private_tile['id']}/use", headers=colleague).status_code == 404
+
+        colleague_tiles = client.get(TILES, headers=colleague).json()["tiles"]
+        assert private_tile["id"] not in ids(colleague_tiles)
+        shared_view = next(t for t in colleague_tiles if t["id"] == public_tile["id"])
+        assert shared_view["is_mine"] is False
+        assert shared_view["is_public"] is True
+        assert shared_view["owner_name"] == "陈飞"
+        assert shared_view["starred"] is False
+
+        # Colleague cannot edit/delete employee's public tile
+        assert client.patch(f"{TILES}/{public_tile['id']}", headers=colleague, json={"title": "篡改"}).status_code == 404
+        assert client.delete(f"{TILES}/{public_tile['id']}", headers=colleague).status_code == 404
+
+        # Toggle private -> public via PATCH
+        toggled_pub = client.patch(f"{TILES}/{private_tile['id']}", headers=employee, json={"is_public": True})
+        assert toggled_pub.status_code == 200
+        assert toggled_pub.json()["is_public"] is True
+        assert private_tile["id"] in ids(client.get(TILES, headers=colleague).json()["tiles"])
+
+        # Disabled public tile is hidden from colleague
+        assert client.patch(f"{TILES}/{private_tile['id']}", headers=employee, json={"is_enabled": False}).status_code == 200
+        assert private_tile["id"] not in ids(client.get(TILES, headers=colleague).json()["tiles"])
+        assert private_tile["id"] in ids(client.get(TILES, headers=employee).json()["tiles"])
+
+        # Star toggle & atomic star_count
+        star_res = client.post(f"{TILES}/{public_tile['id']}/star", headers=colleague)
+        assert star_res.status_code == 200
+        assert star_res.json() == {"tile_id": public_tile["id"], "starred": True, "star_count": 1}
+        star_res2 = client.post(f"{TILES}/{public_tile['id']}/star", headers=employee)
+        assert star_res2.json() == {"tile_id": public_tile["id"], "starred": True, "star_count": 2}
+        # Toggle off
+        unstar = client.post(f"{TILES}/{public_tile['id']}/star", headers=employee)
+        assert unstar.json() == {"tile_id": public_tile["id"], "starred": False, "star_count": 1}
+
+        # Usage recording writes log & increments use_count
+        for _ in range(2):
+            use_res = client.post(f"{TILES}/{second_public['id']}/use", headers=colleague)
+            assert use_res.status_code == 200
+        assert use_res.json() == {"tile_id": second_public["id"], "use_count": 2}
+        logs = db_session.query(WorkbenchTileUsageLog).filter_by(tile_id=second_public["id"]).all()
+        assert len(logs) == 2
+        assert all(row.emp_no == "06701099" and row.used_at is not None for row in logs)
+
+        # Sorting: star_count DESC, use_count DESC, sort_order ASC, id ASC
+        ordered = client.get(TILES, headers=colleague).json()["tiles"]
+        pos_pub = next(i for i, t in enumerate(ordered) if t["id"] == public_tile["id"])
+        pos_sec = next(i for i, t in enumerate(ordered) if t["id"] == second_public["id"])
+        assert pos_pub < pos_sec  # 1 star beats 0 star even with lower use_count
+        top_tile = ordered[pos_pub]
+        assert top_tile["starred"] is True
+        assert top_tile["star_count"] == 1
+        assert ordered[pos_sec]["use_count"] == 2
+        # second_public (0 star, 2 uses) beats default presets (0 star, 0 uses)
+        preset_id = client.get(PRESETS, headers=admin).json()[0]["id"]
+        pos_preset = next(i for i, t in enumerate(ordered) if t["id"] == preset_id)
+        assert pos_sec < pos_preset
+    finally:
+        for t in (private_tile, public_tile, second_public):
+            client.delete(f"{TILES}/{t['id']}", headers=employee)
+        assert db_session.query(WorkbenchTileStar).filter_by(tile_id=public_tile["id"]).count() == 0
+        assert db_session.query(WorkbenchTileUsageLog).filter_by(tile_id=second_public["id"]).count() == 0
 
 
 def test_reorder_is_atomic_and_personal(client, employee, admin):
@@ -165,8 +227,6 @@ def test_reorder_is_atomic_and_personal(client, employee, admin):
     assert client.post(reorder, headers=employee, json={"items": new_items}).status_code == 204
     visible = client.get(TILES, headers=employee).json()["tiles"]
     assert ids(visible[-2:]) == [second["id"], first["id"]]
-    hide_personal = f"/api/v1/workbench/presets/{first['id']}/hide"
-    assert client.post(hide_personal, headers=employee).status_code == 404
     for tile in (first, second):
         assert client.delete(f"{TILES}/{tile['id']}", headers=employee).status_code == 204
 

@@ -13,7 +13,7 @@ from backend.app.models.setting import SystemSetting
 from backend.app.models.article import Article
 from backend.app.models.shared_file import SharedFile
 from backend.app.models.plugin import Plugin, PluginVersion
-from backend.app.models.workbench_tile import WorkbenchTile
+from backend.app.models.workbench_tile import WorkbenchTile, WorkbenchTileStar, WorkbenchTileUsageLog
 
 logger = logging.getLogger("init_db")
 
@@ -188,13 +188,24 @@ def seed_demo_employees(db: Session):
 def init_database():
     """初始化数据库表与基础种子数据（生产安全：仅建表、默认管理员与基础配置，不污染员工白名单）"""
     Base.metadata.create_all(bind=engine)
-    # 平滑增量列迁移：兼容旧库补充 employees.hub_sync_status
+    # 平滑增量列迁移：兼容旧库补充 employees.hub_sync_status 与 workbench_tiles 共享/点赞/统计字段
     with engine.begin() as conn:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(employees)").fetchall()}
         if cols and "hub_sync_status" not in cols:
             conn.exec_driver_sql(
                 "ALTER TABLE employees ADD COLUMN hub_sync_status VARCHAR(32) NOT NULL DEFAULT 'synced'"
             )
+        tile_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(workbench_tiles)").fetchall()}
+        if tile_cols:
+            tile_migrations = (
+                ("is_public", "ALTER TABLE workbench_tiles ADD COLUMN is_public BOOLEAN NOT NULL DEFAULT 0"),
+                ("owner_name", "ALTER TABLE workbench_tiles ADD COLUMN owner_name VARCHAR(64)"),
+                ("star_count", "ALTER TABLE workbench_tiles ADD COLUMN star_count INTEGER NOT NULL DEFAULT 0"),
+                ("use_count", "ALTER TABLE workbench_tiles ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0"),
+            )
+            for col_name, ddl in tile_migrations:
+                if col_name not in tile_cols:
+                    conn.exec_driver_sql(ddl)
     db: Session = SessionLocal()
     try:
         # 1. 初始化默认管理员

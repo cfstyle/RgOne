@@ -25,6 +25,7 @@ class TileWrite(BaseModel):
     category: Category | None = None
     sort_order: SortOrder = 0
     is_enabled: bool = True
+    is_public: bool = False
 
     @model_validator(mode="after")
     def validate_payload(self):
@@ -64,6 +65,7 @@ class TileUpdate(BaseModel):
     category: Category | None = None
     sort_order: SortOrder | None = None
     is_enabled: bool | None = None
+    is_public: bool | None = None
 
 
 class TileRead(BaseModel):
@@ -71,6 +73,7 @@ class TileRead(BaseModel):
 
     id: int
     owner_emp_no: str | None
+    owner_name: str | None = None
     title: str
     subtitle: str
     tile_type: TileType
@@ -79,13 +82,28 @@ class TileRead(BaseModel):
     category: str | None
     sort_order: int
     is_enabled: bool
+    is_public: bool = False
+    star_count: int = 0
+    use_count: int = 0
+    is_mine: bool = False
+    starred: bool = False
     created_at: datetime
     updated_at: datetime
 
 
 class TileList(BaseModel):
     tiles: list[TileRead]
-    hidden_presets: list[TileRead]
+
+
+class TileStarResponse(BaseModel):
+    tile_id: int
+    starred: bool
+    star_count: int
+
+
+class TileUseResponse(BaseModel):
+    tile_id: int
+    use_count: int
 
 
 class TileOrder(BaseModel):

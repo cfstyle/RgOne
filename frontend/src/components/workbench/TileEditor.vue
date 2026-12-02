@@ -8,7 +8,8 @@ const emit = defineEmits<{ close: []; save: [draft: TileDraft] }>()
 const tile = props.tile
 const draft = ref<TileDraft>(tile ? {
   title: tile.title, subtitle: tile.subtitle, tile_type: tile.tile_type, icon: tile.icon,
-  payload: tile.payload, category: tile.category, sort_order: tile.sort_order, is_enabled: tile.is_enabled,
+  payload: tile.payload, category: tile.category, sort_order: tile.sort_order,
+  is_enabled: tile.is_enabled, is_public: tile.is_public,
 } : newTile())
 const iconLabels = {
   Sparkles: '灵感',
@@ -94,6 +95,13 @@ function submit() {
       <label v-if="admin">排序值（从小到大）
         <MdInput v-model="order" type="number" :disabled="busy" />
       </label>
+      <div v-if="!admin" class="tile-editor__switch-row">
+        <div class="tile-editor__switch-text">
+          <span>公开到全行工作台</span>
+          <small>默认关闭，开启后全行员工可见并使用</small>
+        </div>
+        <MdSwitch v-model="draft.is_public" :disabled="busy" aria-label="公开到全行工作台" />
+      </div>
       <label class="tile-editor__switch">启用磁贴
         <MdSwitch v-model="draft.is_enabled" :disabled="busy" aria-label="启用磁贴" />
       </label>
@@ -163,10 +171,20 @@ function submit() {
 @media (max-width: 300px) {
   .tile-editor__icon-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.tile-editor .tile-editor__switch {
+.tile-editor .tile-editor__switch,
+.tile-editor__switch-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+}
+.tile-editor__switch-text {
+  display: grid;
+  gap: 2px;
+}
+.tile-editor__switch-text small {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
 }
 textarea {
   width: 100%;
