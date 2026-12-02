@@ -6,7 +6,7 @@ from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
 from backend.app.models.employee import Employee
 from backend.app.models.log_cache import UsageLogCache
-from backend.app.models.workbench_tile import WorkbenchTileStar, WorkbenchTileUsageLog
+from backend.app.models.workbench_tile import WorkbenchTile, WorkbenchTileStar, WorkbenchTileUsageLog
 from backend.app.services import log_sync
 from backend.app.services.init_db import seed_workbench_tiles
 
@@ -47,26 +47,64 @@ def create(client, endpoint, headers, tile):
     return response.json()
 
 
-def test_initial_presets(client, db_session, admin):
-    initial = client.get(PRESETS, headers=admin).json()
-    assert len(initial) >= 9
-    assert {tile["title"] for tile in initial} >= {
+def test_initial_presets(client, db_session, admin, employee):
+    expected_titles = {
         "PPT 汇报大师",
         "SQL 慢查询调优专家",
         "深度代码审查",
         "技术方案与需求拆解",
-        "会议纪要与行动项",
-        "制度条款与职责拆解",
+        "深度决策与 OKR 拆解",
+        "银行内部审计报告辅助",
+        "对公授信尽调：行业与风险分析",
+        "银行标准会议纪要",
+        "监管新规/制度一线指南",
+        "支行/部门工作总结与汇报",
+        "银行周报速成",
+        "去除文章 AI 味",
+        "专业文章润色",
+        "朋友圈合规营销文案",
+        "存量贵宾客户微信唤醒",
+        "企业财报风控快读",
+        "网点绩效公式与面谈话术",
         "Excel 公式与清洗顾问",
         "生产报错根因排查",
         "能力中心 (MCP)",
     }
-    assert all(tile["owner_emp_no"] is None for tile in initial)
+    initial = client.get(PRESETS, headers=admin).json()
+    assert len(initial) == 20
+    assert {tile["title"] for tile in initial} == expected_titles
+    assert {tile["category"] for tile in initial} >= {"办公", "开发", "合规", "营销", "信贷", "工具"}
+    assert all(tile["owner_emp_no"] is None and tile["is_public"] is True for tile in initial)
     assert any(tile["tile_type"] == "skill" and tile["title"] == "PPT 汇报大师" for tile in initial)
     assert any(tile["tile_type"] == "link" and tile["payload"] == "/capabilities" for tile in initial)
+
+    # Idempotent re-run does not mutate existing presets
     seed_workbench_tiles(db_session)
     db_session.commit()
     assert client.get(PRESETS, headers=admin).json() == initial
+
+    # Smooth upgrade of legacy preset titles & backfill without touching personal tiles
+    personal = create(client, TILES, employee, prompt("员工自建私密磁贴"))
+    legacy_meeting = db_session.query(WorkbenchTile).filter_by(owner_emp_no=None, title="银行标准会议纪要").one()
+    legacy_rule = db_session.query(WorkbenchTile).filter_by(owner_emp_no=None, title="监管新规/制度一线指南").one()
+    extra_new = db_session.query(WorkbenchTile).filter_by(owner_emp_no=None, title="银行周报速成").one()
+    legacy_meeting_id = legacy_meeting.id
+    legacy_rule_id = legacy_rule.id
+    legacy_meeting.title = "会议纪要与行动项"
+    legacy_rule.title = "制度条款与职责拆解"
+    db_session.delete(extra_new)
+    db_session.commit()
+
+    seed_workbench_tiles(db_session)
+    db_session.commit()
+
+    upgraded = client.get(PRESETS, headers=admin).json()
+    assert len(upgraded) == 20
+    assert {tile["title"] for tile in upgraded} == expected_titles
+    assert next(t for t in upgraded if t["id"] == legacy_meeting_id)["title"] == "银行标准会议纪要"
+    assert next(t for t in upgraded if t["id"] == legacy_rule_id)["title"] == "监管新规/制度一线指南"
+    assert db_session.query(WorkbenchTile).filter_by(id=personal["id"]).one().title == "员工自建私密磁贴"
+    assert client.delete(f"{TILES}/{personal['id']}", headers=employee).status_code == 204
 
 
 def test_skill_tile_crud_and_validation(client, employee, admin):
@@ -217,7 +255,7 @@ def test_reorder_is_atomic_and_personal(client, employee, admin):
     second = create(client, TILES, employee, prompt("乙"))
     preset_id = client.get(PRESETS, headers=admin).json()[0]["id"]
     reorder = f"{TILES}/reorder"
-    new_items = [{"id": first["id"], "sort_order": 20}, {"id": second["id"], "sort_order": 10}]
+    new_items = [{"id": first["id"], "sort_order": 200}, {"id": second["id"], "sort_order": 100}]
     assert client.post(reorder, headers=employee, json={"items": [new_items[0], {
         "id": preset_id, "sort_order": -1,
     }]}).status_code == 404

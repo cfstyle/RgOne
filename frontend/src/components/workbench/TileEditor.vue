@@ -26,7 +26,7 @@ const typeOptions = [
   { label: '技能', value: 'skill' },
   { label: '直达链接', value: 'link' },
 ]
-const categorySuggestions = ['办公', '开发', '合规', '工具', '数据']
+const categorySuggestions = ['办公', '开发', '合规', '营销', '信贷', '工具', '数据']
 const order = ref(String(draft.value.sort_order))
 const category = ref(draft.value.category ?? '')
 const validation = ref('')
@@ -77,7 +77,7 @@ function submit() {
         <MdInput v-model="draft.payload" placeholder="/capabilities" :maxlength="10000" :disabled="busy" />
       </label>
       <div class="tile-editor__category">
-        <label>分类标签 <MdInput v-model="category" placeholder="如：办公、开发、合规" :maxlength="64" :disabled="busy" /></label>
+        <label>分类标签 <MdInput v-model="category" placeholder="如：办公、开发、合规、营销、信贷" :maxlength="64" :disabled="busy" /></label>
         <div class="tile-editor__category-chips">
           <button
             v-for="item in categorySuggestions"
