@@ -21,8 +21,11 @@ function isEmbeddedFrame(): boolean {
 function handleWorkbenchActivated(event: MessageEvent) {
   if (event.data?.type !== 'rgone:workbench:activated') return
   if (!isEmbeddedFrame()) return
-  if (route.path !== '/embed/workbench') {
-    void router.replace({ path: '/embed/workbench', query: route.query })
+  const expectedMode = event.data?.mode === 'tiles' ? 'tiles' : undefined
+  const currentMode = typeof route.query.mode === 'string' ? route.query.mode : undefined
+  if (route.path !== '/embed/workbench' || (expectedMode === 'tiles' && currentMode !== 'tiles')) {
+    const nextQuery = expectedMode === 'tiles' ? { ...route.query, mode: 'tiles' } : route.query
+    void router.replace({ path: '/embed/workbench', query: nextQuery })
   }
 }
 

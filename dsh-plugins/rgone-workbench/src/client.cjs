@@ -328,7 +328,13 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       try {
         const win = entry.el.contentWindow
         const currentPath = win?.location?.pathname
-        if (currentPath && currentPath !== targetUrl.pathname && typeof win?.location?.replace === 'function') {
+        const currentMode = new URLSearchParams(win?.location?.search || '').get('mode')
+        const expectedMode = mode || null
+        if (
+          currentPath &&
+          (currentPath !== targetUrl.pathname || currentMode !== expectedMode) &&
+          typeof win?.location?.replace === 'function'
+        ) {
           win.location.replace(targetUrl.href)
         }
       } catch {
@@ -356,7 +362,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
         entry.wasVisible = true
         ensureEmbedRoute()
         const targetOrigin = workbenchUrl(origin, dark, mode)?.origin
-        notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin)
+        notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin, mode)
       } else if (!visible) {
         entry.wasVisible = false
       }
@@ -397,7 +403,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       if (!entry.wasVisible) return
       ensureEmbedRoute()
       const targetOrigin = workbenchUrl(origin, dark, mode)?.origin
-      notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin)
+      notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin, mode)
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('resize', syncRect)
@@ -652,6 +658,14 @@ function openTilesView(ctx) {
   return false
 }
 
+function MainWorkbenchPanel(props) {
+  return h(WorkbenchPanel, { ...props, mode: '' })
+}
+
+function TilesWorkbenchPanel(props) {
+  return h(WorkbenchPanel, { ...props, mode: 'tiles' })
+}
+
 exports.inject = ['slots']
 exports.apply = function apply(ctx, config) {
   const defaultOrigin = workbenchUrl(config?.portalUrl ?? '')?.origin ?? workbenchUrl(buildDefaultOrigin)?.origin ?? ''
@@ -669,7 +683,7 @@ exports.apply = function apply(ctx, config) {
     name: mainSlot,
     key: pluginId,
     inject: () => ({ resolvePortal, appendPrompt: appendWorkspacePrompt, defaultOrigin, mode: '' }),
-  }, WorkbenchPanel))
+  }, MainWorkbenchPanel))
 
   ctx.slots.inject(rightSidebarTabSlot, () => ctx.slots.register({
     name: rightSidebarTabSlot,
@@ -680,7 +694,7 @@ exports.apply = function apply(ctx, config) {
       defaultOrigin,
       mode: 'tiles',
     }),
-  }, WorkbenchPanel))
+  }, TilesWorkbenchPanel))
 
   const registerRightTab = tabs => tabs?.register?.({
     id: tilesTabId,

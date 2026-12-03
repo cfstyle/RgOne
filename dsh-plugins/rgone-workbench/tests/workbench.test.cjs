@@ -10,6 +10,7 @@ function loadClientModule() {
   const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
   const reactStub = {
     createElement(type, props, ...children) {
+      if (typeof type === 'function') return type(props ?? {})
       return { type, props: props ?? {}, children }
     },
   }
@@ -415,6 +416,7 @@ test('keeps iframe mounted in fixed body overlay without moving DOM nodes across
   let refObj = null
   const reactStub = {
     createElement(type, props, ...children) {
+      if (typeof type === 'function') return type(props ?? {})
       if (props?.ref && props.className === 'rgone-wb-frame-host') {
         props.ref.current = hostEl
       }
@@ -533,6 +535,7 @@ test('persists resolved portal origin to localStorage and never auto-opens addre
   let effects = []
   const reactStub = {
     createElement(type, props, ...children) {
+      if (typeof type === 'function') return type(props ?? {})
       return { type, props: props ?? {}, children }
     },
     useState(init) {
@@ -699,6 +702,7 @@ test('shows loading while initial rect is 0x0, aligns on transitionend, and rest
   const hostEl = makeEl('div')
   const reactStub = {
     createElement(type, props, ...children) {
+      if (typeof type === 'function') return type(props ?? {})
       if (props?.ref && typeof props.ref === 'object') props.ref.current = hostEl
       return { type, props: props ?? {}, children }
     },
@@ -764,4 +768,150 @@ test('shows loading while initial rect is 0x0, aligns on transitionend, and rest
   const treeAfterLayout = JSON.stringify(renderPanel())
   assert.ok(!treeAfterLayout.includes('正在加载工作台…'))
   assert.deepEqual(replacedUrls, ['http://127.0.0.1:5173/embed/workbench?theme=light'])
+})
+
+test('locks rightSidebarTabSlot to mode=tiles even when host passes empty or custom mode and keeps separate frameCache key', () => {
+  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
+  const replacedUrls = []
+  const postedMessages = []
+  const rect = { top: 48, left: 820, width: 380, height: 640 }
+
+  function makeEl(tagName) {
+    const listeners = new Map()
+    const attrs = new Map()
+    return {
+      tagName: tagName.toUpperCase(),
+      style: {},
+      children: [],
+      parentNode: null,
+      contentWindow: {
+        postMessage(msg, targetOrigin) { postedMessages.push({ msg, targetOrigin }) },
+        location: {
+          pathname: '/embed/workbench',
+          search: '?theme=light',
+          replace(href) { replacedUrls.push(href) },
+        },
+      },
+      get isConnected() { return Boolean(this.parentNode) },
+      setAttribute(k, v) { attrs.set(k, String(v)) },
+      getAttribute(k) { return attrs.get(k) ?? null },
+      hasAttribute() { return false },
+      appendChild(child) {
+        child.parentNode = this
+        this.children.push(child)
+        return child
+      },
+      remove() { this.parentNode = null },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type).add(fn)
+      },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn) },
+      dispatchEvent(type) { for (const fn of listeners.get(type) ?? []) fn({ type }) },
+      getBoundingClientRect() { return rect },
+    }
+  }
+
+  const body = makeEl('body')
+  const docEl = makeEl('html')
+  docEl.appendChild(body)
+  const docStub = {
+    body,
+    documentElement: docEl,
+    createElement: makeEl,
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const winStub = {
+    localStorage: { getItem: () => null, setItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ zIndex: '10', visibility: 'visible' }),
+    setTimeout: () => 1,
+    clearTimeout() {},
+  }
+
+  const makeInstance = () => ({
+    states: [],
+    stateIdx: 0,
+    effects: [],
+    refObj: null,
+    hostEl: makeEl('div'),
+  })
+  const tilesCtx = makeInstance()
+  const mainCtx = makeInstance()
+  let active = tilesCtx
+  const reactStub = {
+    createElement(type, props, ...children) {
+      if (typeof type === 'function') return type(props ?? {})
+      if (props?.ref && typeof props.ref === 'object') props.ref.current = active.hostEl
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      const idx = active.stateIdx++
+      if (!(idx in active.states)) active.states[idx] = typeof initial === 'function' ? initial() : initial
+      return [active.states[idx], v => { active.states[idx] = typeof v === 'function' ? v(active.states[idx]) : v }]
+    },
+    useRef(initial) { return active.refObj ?? (active.refObj = { current: initial }) },
+    useEffect(fn) { active.effects.push({ fn }) },
+  }
+  const globals = {
+    exports: {},
+    require: name => (name === 'react' ? reactStub : protocol),
+    window: winStub,
+    document: docStub,
+    URL,
+    URLSearchParams,
+    Set,
+    Map,
+    Symbol,
+  }
+  runInNewContext(source, globals)
+  const registrations = []
+  globals.exports.apply({
+    get: () => undefined,
+    slots: {
+      inject(slot, register) { registrations.push({ slot, entry: register() }) },
+      register: registerWithKeyedCheck,
+    },
+  }, { portalUrl: 'http://127.0.0.1:5173' })
+
+  const tilesReg = registrations.find(item => item.slot === 'sidebar.right.pane.tab')
+  const mainReg = registrations.find(item => item.slot === 'main')
+
+  // Host overrides mode on rightSidebarTabSlot with empty / custom mode -> still forced to tiles
+  active = tilesCtx
+  active.stateIdx = 0
+  active.effects = []
+  tilesReg.entry.Component({ ...tilesReg.entry.metadata.inject('s1'), mode: '' })
+  for (const eff of active.effects) eff.fn()
+
+  // Host overrides mode on mainSlot with 'tiles' -> still forced to full ('')
+  active = mainCtx
+  active.stateIdx = 0
+  active.effects = []
+  mainReg.entry.Component({ ...mainReg.entry.metadata.inject(), mode: 'tiles' })
+  for (const eff of active.effects) eff.fn()
+
+  const overlayRoot = body.children.find(el => el.getAttribute('data-rgone-wb-keepalive') === 'true')
+  assert.equal(overlayRoot.children.length, 2)
+
+  const tilesWrapper = overlayRoot.children.find(el => el.getAttribute('data-rgone-wb-frame-key').includes('|tiles|'))
+  const fullWrapper = overlayRoot.children.find(el => el.getAttribute('data-rgone-wb-frame-key').includes('|full|'))
+  assert.ok(tilesWrapper)
+  assert.ok(fullWrapper)
+  assert.notEqual(tilesWrapper.getAttribute('data-rgone-wb-frame-key'), fullWrapper.getAttribute('data-rgone-wb-frame-key'))
+
+  const tilesUrl = new URL(tilesWrapper.children[0].src)
+  const fullUrl = new URL(fullWrapper.children[0].src)
+  assert.equal(tilesUrl.searchParams.get('mode'), 'tiles')
+  assert.equal(fullUrl.searchParams.get('mode'), null)
+
+  // When tiles iframe loads with missing ?mode=tiles in location.search, ensureEmbedRoute restores it & notifies mode='tiles'
+  tilesWrapper.children[0].dispatchEvent('load')
+  assert.deepEqual(replacedUrls, ['http://127.0.0.1:5173/embed/workbench?mode=tiles&theme=light'])
+  assert.deepEqual(postedMessages[0], {
+    msg: { type: protocol.WORKBENCH_ACTIVATED_EVENT, mode: 'tiles' },
+    targetOrigin: 'http://127.0.0.1:5173',
+  })
 })

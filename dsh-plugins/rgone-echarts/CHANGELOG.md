@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/echarts-renderer)
 
+## v1.0.3 (2026-12-03)
+
+- 新增严格 JSON 围栏解析器 `parseJsonFenceChart(code, streaming)`，仅当载荷满足 `artifact_type === 'rgone.echarts.v1'` 或含合法 ECharts `series` 类型数组时渲染图表，普通 JSON 原样保留为代码块。
+- 在 `client.mjs` 中额外注册 `conversation.chat.markdown.fence` 的 `json` 槽位（`@rgone/echarts-renderer/fence-json`），解决模型在对话正文输出 ```` ```json ```` 时不渲染图表的问题。
+
 ## v1.0.2 (2026-12-03)
 
 - 修复聚合网关前缀（如 `mcp__rgone-hub__echarts-viz_build_echarts_chart`、`ai-capability-hub__` 等）与多格式包装载荷（纯 JSON 字符串、MCP `content` 数组、`structuredContent` 等）导致工具卡片未触发图表渲染的问题。
