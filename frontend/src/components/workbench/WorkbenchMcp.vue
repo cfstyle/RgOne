@@ -10,7 +10,7 @@ import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import type { CredentialFieldSchema, UserMcpDetail } from '@/types/mcp'
 
-defineProps<{ embed?: boolean }>()
+const props = defineProps<{ embed?: boolean }>()
 const router = useRouter()
 const auth = useAuthStore()
 const toast = useToast()
@@ -94,6 +94,10 @@ function closeBinding() {
 
 async function discover() {
   try {
+    if (props.embed) {
+      window.open(`${window.location.origin}/capabilities`, '_blank', 'noopener,noreferrer')
+      return
+    }
     await router.push('/capabilities')
   } catch {
     actionError.value = '无法打开能力中心，请重试'

@@ -229,6 +229,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
   const [prompt, setPrompt] = useState('')
   const [dark, setDark] = useState(isDarkTheme)
   const [frameState, setFrameState] = useState({ loaded: false, errored: false })
+  const [frameVisible, setFrameVisible] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
   const [resolveFailed, setResolveFailed] = useState(false)
   const [resolveTick, setResolveTick] = useState(0)
@@ -278,6 +279,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
   useEffect(() => {
     if (editing || !origin) {
       frameWindowRef.current = null
+      setFrameVisible(false)
       return
     }
     const host = mountRef.current
@@ -320,6 +322,20 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       overlayRoot.style.zIndex = String(topZ)
     }
 
+    const ensureEmbedRoute = () => {
+      const targetUrl = workbenchUrl(origin, dark, mode)
+      if (!targetUrl) return
+      try {
+        const win = entry.el.contentWindow
+        const currentPath = win?.location?.pathname
+        if (currentPath && currentPath !== targetUrl.pathname && typeof win?.location?.replace === 'function') {
+          win.location.replace(targetUrl.href)
+        }
+      } catch {
+        // Ignore cross-origin restrictions
+      }
+    }
+
     const syncRect = () => {
       if (entry.activeOwner !== owner) return
       const rect = host.getBoundingClientRect()
@@ -334,9 +350,11 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       entry.wrapper.style.zIndex = targetZ
       entry.wrapper.style.visibility = visible ? 'visible' : 'hidden'
       entry.wrapper.style.pointerEvents = visible ? 'auto' : 'none'
+      setFrameVisible(visible)
       syncOverlayRootZIndex()
       if (visible && !entry.wasVisible) {
         entry.wasVisible = true
+        ensureEmbedRoute()
         const targetOrigin = workbenchUrl(origin, dark, mode)?.origin
         notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin)
       } else if (!visible) {
@@ -377,6 +395,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       if (entry.activeOwner !== owner || !entry.loaded || entry.errored) return
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       if (!entry.wasVisible) return
+      ensureEmbedRoute()
       const targetOrigin = workbenchUrl(origin, dark, mode)?.origin
       notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin)
     }
@@ -387,10 +406,15 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', onHostActivated)
+      document.addEventListener('transitionend', syncRect, true)
+      document.addEventListener('animationend', syncRect, true)
     }
     const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
       ? window.requestAnimationFrame(syncRect)
       : null
+    const settleTimers = typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+      ? [50, 150, 350, 600].map(delay => window.setTimeout(syncRect, delay))
+      : []
 
     let timeoutId = null
     if (!entry.loaded && !entry.errored && typeof window !== 'undefined') {
@@ -406,6 +430,9 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     return () => {
       entry.listeners.delete(syncState)
       if (timeoutId && typeof window !== 'undefined') window.clearTimeout(timeoutId)
+      for (const timerId of settleTimers) {
+        if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') window.clearTimeout(timerId)
+      }
       if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(rafId)
       }
@@ -418,7 +445,10 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       }
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
         document.removeEventListener('visibilitychange', onHostActivated)
+        document.removeEventListener('transitionend', syncRect, true)
+        document.removeEventListener('animationend', syncRect, true)
       }
+      setFrameVisible(false)
       if (entry.activeOwner === owner) {
         entry.activeOwner = null
         entry.wasVisible = false
@@ -545,7 +575,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
         }, '取消'),
         h('button', { className: 'rgone-wb-button rgone-wb-primary', type: 'submit' }, '打开工作台'))),
     !editing && origin && h('div', { ref: mountRef, className: 'rgone-wb-frame-host' },
-      !frameState.loaded && !frameState.errored && h('div', { className: 'rgone-wb-loading', role: 'status' },
+      !frameVisible && !frameState.errored && h('div', { className: 'rgone-wb-loading', role: 'status' },
         h('div', { className: 'rgone-wb-spinner', 'aria-hidden': 'true' }),
         h('span', null, isTiles ? '正在加载业务磁贴…' : '正在加载工作台…')))),
   notice && h('p', { className: 'rgone-wb-status', role: 'status' }, notice),

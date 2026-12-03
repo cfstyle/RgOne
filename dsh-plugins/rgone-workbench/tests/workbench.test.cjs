@@ -628,3 +628,140 @@ test('notifies embedded workbench iframe with WORKBENCH_ACTIVATED_EVENT on activ
   assert.equal(protocol.notifyWorkbenchActivated(null, 'https://portal.example'), false)
   assert.equal(protocol.notifyWorkbenchActivated(fakeWindow, ''), false)
 })
+
+test('shows loading while initial rect is 0x0, aligns on transitionend, and restores drifted embed route', () => {
+  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
+  let rect = { top: 0, left: 0, width: 0, height: 0 }
+  const docListeners = new Map()
+  const replacedUrls = []
+
+  function makeEl(tagName) {
+    const listeners = new Map()
+    const attrs = new Map()
+    return {
+      tagName: tagName.toUpperCase(),
+      style: {},
+      children: [],
+      parentNode: null,
+      contentWindow: {
+        postMessage() {},
+        location: {
+          pathname: '/capabilities',
+          replace(href) { replacedUrls.push(href) },
+        },
+      },
+      get isConnected() { return Boolean(this.parentNode) },
+      setAttribute(k, v) { attrs.set(k, String(v)) },
+      getAttribute(k) { return attrs.get(k) ?? null },
+      hasAttribute() { return false },
+      appendChild(child) {
+        child.parentNode = this
+        this.children.push(child)
+        return child
+      },
+      remove() { this.parentNode = null },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type).add(fn)
+      },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn) },
+      dispatchEvent(type) { for (const fn of listeners.get(type) ?? []) fn({ type }) },
+      getBoundingClientRect() { return rect },
+    }
+  }
+
+  const body = makeEl('body')
+  const docEl = makeEl('html')
+  docEl.appendChild(body)
+  const docStub = {
+    body,
+    documentElement: docEl,
+    createElement: makeEl,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set())
+      docListeners.get(type).add(fn)
+    },
+    removeEventListener(type, fn) { docListeners.get(type)?.delete(fn) },
+  }
+  const winStub = {
+    localStorage: { getItem: () => null, setItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ zIndex: '10', visibility: 'visible' }),
+    setTimeout: () => 1,
+    clearTimeout() {},
+  }
+
+  let states = []
+  let stateIdx = 0
+  let effects = []
+  let refObj = null
+  const hostEl = makeEl('div')
+  const reactStub = {
+    createElement(type, props, ...children) {
+      if (props?.ref && typeof props.ref === 'object') props.ref.current = hostEl
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      const idx = stateIdx++
+      if (!(idx in states)) states[idx] = typeof initial === 'function' ? initial() : initial
+      return [states[idx], v => { states[idx] = typeof v === 'function' ? v(states[idx]) : v }]
+    },
+    useRef(initial) { return refObj ?? (refObj = { current: initial }) },
+    useEffect(fn) { effects.push({ fn }) },
+  }
+
+  const globals = {
+    exports: {},
+    require: name => (name === 'react' ? reactStub : protocol),
+    window: winStub,
+    document: docStub,
+    URL,
+    URLSearchParams,
+    Set,
+    Map,
+    Symbol,
+  }
+  runInNewContext(source, globals)
+  const registrations = []
+  globals.exports.apply({
+    get: () => undefined,
+    slots: {
+      inject(slot, register) { registrations.push({ slot, entry: register() }) },
+      register: registerWithKeyedCheck,
+    },
+  }, { portalUrl: 'http://127.0.0.1:5173' })
+
+  const Panel = registrations.find(item => item.slot === 'main').entry.Component
+  const panelProps = registrations.find(item => item.slot === 'main').entry.metadata.inject()
+
+  const renderPanel = () => {
+    stateIdx = 0
+    effects = []
+    return Panel(panelProps)
+  }
+
+  renderPanel()
+  const treeBeforeLayout = renderPanel()
+  for (const eff of effects) eff.fn()
+
+  const overlayRoot = body.children.find(el => el.getAttribute('data-rgone-wb-keepalive') === 'true')
+  const frameWrapper = overlayRoot.children[0]
+  const iframe = frameWrapper.children[0]
+
+  // Even after iframe loads, 0x0 rect keeps wrapper hidden and loading indicator visible
+  iframe.dispatchEvent('load')
+  assert.equal(frameWrapper.style.visibility, 'hidden')
+  const loadingNodesBefore = JSON.stringify(renderPanel())
+  assert.ok(loadingNodesBefore.includes('正在加载工作台…'))
+
+  // Layout settles and transitionend fires -> wrapper aligns & becomes visible, loading hides, drifted route restored
+  rect = { top: 48, left: 820, width: 380, height: 640 }
+  for (const fn of docListeners.get('transitionend') ?? []) fn({ type: 'transitionend' })
+  assert.equal(frameWrapper.style.visibility, 'visible')
+  assert.equal(frameWrapper.style.left, '820px')
+  assert.equal(frameWrapper.style.width, '380px')
+  const treeAfterLayout = JSON.stringify(renderPanel())
+  assert.ok(!treeAfterLayout.includes('正在加载工作台…'))
+  assert.deepEqual(replacedUrls, ['http://127.0.0.1:5173/embed/workbench?theme=light'])
+})
