@@ -1,6 +1,6 @@
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import { attachChart } from './chart.mjs'
-import { parseMarkdownChart, parseToolArtifact, toolText } from './protocol.mjs'
+import { parseJsonFenceChart, parseMarkdownChart, parseToolArtifact, toolText } from './protocol.mjs'
 
 const toolSlot = 'tool.call.toolview'
 const fenceSlot = 'conversation.chat.markdown.fence'
@@ -138,13 +138,23 @@ function MarkdownChart({ code, streaming, children }) {
   return artifact ? h(ChartCard, { artifact }) : children ?? h('pre', null, code)
 }
 
+function JsonMarkdownChart({ code, streaming, children }) {
+  const artifact = useMemo(() => parseJsonFenceChart(code, streaming), [code, streaming])
+  return artifact ? h(ChartCard, { artifact }) : children ?? h('pre', null, code)
+}
+
 export const inject = ['slots']
 
 export function apply(ctx) {
   ctx.slots.inject(toolSlot, function* () {
     for (const key of toolNames) yield ctx.slots.register({ name: toolSlot, key }, ToolChart)
   })
-  ctx.slots.inject(fenceSlot, () => ctx.slots.register({
-    name: fenceSlot, key: 'echarts', id: '@rgone/echarts-renderer/fence',
-  }, MarkdownChart))
+  ctx.slots.inject(fenceSlot, function* () {
+    yield ctx.slots.register({
+      name: fenceSlot, key: 'echarts', id: '@rgone/echarts-renderer/fence',
+    }, MarkdownChart)
+    yield ctx.slots.register({
+      name: fenceSlot, key: 'json', id: '@rgone/echarts-renderer/fence-json',
+    }, JsonMarkdownChart)
+  })
 }

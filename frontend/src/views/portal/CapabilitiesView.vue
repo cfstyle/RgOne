@@ -128,6 +128,7 @@ const myGrantedToolIds = ref<Set<string>>(new Set())
 // 权限申请弹窗
 const selectedToolIdsForApply = ref<Set<string>>(new Set())
 const applyModalVisible = ref(false)
+const openingApplyModal = ref(false)
 const applyReason = ref('')
 const submittingApply = ref(false)
 const applyCredentialForm = ref<Record<string, string>>({})
@@ -345,9 +346,8 @@ function isToolGranted(tool: PortalToolItem): boolean {
   if (isToolL0(tool)) return true
   const tid = getToolKey(tool)
   return (
-    myGrantedToolIds.value.has(tid) ||
-    myGrantedToolIds.value.has(tool.name) ||
-    myGrantedToolIds.value.has(tool.namespace_name)
+    (Boolean(tid) && myGrantedToolIds.value.has(tid)) ||
+    (Boolean(tool.namespace_name) && myGrantedToolIds.value.has(tool.namespace_name))
   )
 }
 
@@ -565,11 +565,11 @@ async function loadUserConfigAndGrants(signal?: AbortSignal) {
     return
   }
   try {
+    void loadMyMcps(signal).catch(() => [])
     const [cfg, grants, reqs] = await Promise.all([
       getPortalMyConfig(currentUserId.value, signal),
       getPortalMyGrants(currentUserId.value, signal),
       getPortalMyRequests(currentUserId.value, signal).catch(() => []),
-      loadMyMcps(signal).catch(() => []),
     ])
     userClientConfig.value = cfg
     myGrantedToolIds.value = new Set(grants.granted_tool_ids || [])
@@ -804,6 +804,7 @@ function openAccessModalFromDetail() {
 }
 
 async function openQuickApplyModal(cap: PortalCapabilityCard) {
+  if (openingApplyModal.value) return
   if (!isLoggedIn.value) {
     pendingApplyAfterLogin.value = true
     toast.info('提交功能权限申请需先登录小秘书工号')
@@ -814,13 +815,25 @@ async function openQuickApplyModal(cap: PortalCapabilityCard) {
     toast.info('该能力权限申请正在审批中，请耐心等待')
     return
   }
+  openingApplyModal.value = true
   try {
     const detail = await getPortalCapabilityDetail(cap.id)
     currentDetail.value = detail
+    const tools = detail.tools || []
     const nextSelected = new Set<string>()
-    for (const tool of detail.tools || []) {
+    for (const tool of tools) {
       if (!isToolL0(tool) && !isToolGranted(tool)) {
         nextSelected.add(getToolKey(tool))
+      }
+    }
+    if (
+      nextSelected.size === 0 &&
+      (cap.access_status === 'unapplied' || cap.access_status === 'rejected')
+    ) {
+      for (const tool of tools) {
+        if (!isToolL0(tool)) {
+          nextSelected.add(getToolKey(tool))
+        }
       }
     }
     if (nextSelected.size === 0) {
@@ -834,6 +847,8 @@ async function openQuickApplyModal(cap: PortalCapabilityCard) {
     applyModalVisible.value = true
   } catch (err: unknown) {
     toast.error(getMcpErrorMessage(err, '获取能力详情失败，请稍后重试'))
+  } finally {
+    openingApplyModal.value = false
   }
 }
 

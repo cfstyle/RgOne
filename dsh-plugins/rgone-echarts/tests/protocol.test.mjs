@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   ARTIFACT_TYPE,
   isEchartsToolName,
+  parseJsonFenceChart,
   parseMarkdownChart,
   parseToolArtifact,
   sanitizeOption,
@@ -109,4 +110,32 @@ test('extracts echarts_option from real mcp__rgone-hub__echarts-viz_build_echart
   // 4. 已解析对象直接传入
   const fromDirectObject = parseToolArtifact(realPayload)
   assert.deepEqual(fromDirectObject?.option, realPayload.echarts_option)
+})
+
+test('parseJsonFenceChart renders ECharts options in ```json fences and ignores ordinary JSON', () => {
+  const echartsJson = JSON.stringify({
+    title: { text: '月度营收' },
+    xAxis: { type: 'category', data: ['1月', '2月'] },
+    yAxis: { type: 'value' },
+    series: [{ type: 'line', data: [100, 120] }],
+  })
+  const parsed = parseJsonFenceChart(echartsJson)
+  assert.equal(parsed?.title, '月度营收')
+  assert.deepEqual(parsed?.option.series, [{ type: 'line', data: [100, 120] }])
+
+  assert.equal(parseJsonFenceChart(JSON.stringify(payload))?.title, '笔数')
+  assert.equal(parseJsonFenceChart(echartsJson, true), undefined)
+
+  for (const ordinary of [
+    '{"a": 1}',
+    '{"name": "test", "items": [1, 2, 3]}',
+    '{"series": []}',
+    '{"series": [{"data": [1, 2]}]}',
+    '{"series": [{"type": "not_a_chart", "data": [1, 2]}]}',
+    '{"artifact_type": "other.v1", "series": [{"type": "bar", "data": [1]}]}',
+    '[1, 2, 3]',
+    'not json',
+  ]) {
+    assert.equal(parseJsonFenceChart(ordinary), undefined)
+  }
 })

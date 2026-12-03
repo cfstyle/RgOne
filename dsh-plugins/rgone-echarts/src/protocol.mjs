@@ -149,3 +149,28 @@ export function parseMarkdownChart(code, streaming = false) {
   const option = sanitizeOption(json)
   return option ? { option, title: titleFrom(option), label: '' } : undefined
 }
+
+const VALID_ECHARTS_SERIES_TYPES = new Set([
+  'bar', 'line', 'pie', 'scatter', 'effectScatter', 'radar',
+  'tree', 'treemap', 'sunburst', 'boxplot', 'candlestick', 'heatmap',
+  'map', 'parallel', 'lines', 'graph', 'sankey', 'funnel',
+  'gauge', 'pictorialBar', 'themeRiver', 'custom',
+])
+
+function isStrictEchartsOption(value) {
+  if (!isRecord(value) || !Array.isArray(value.series) || value.series.length === 0) return false
+  return value.series.every(
+    item => isRecord(item) && typeof item.type === 'string' && VALID_ECHARTS_SERIES_TYPES.has(item.type),
+  )
+}
+
+/** Strict parser for ```json fences so ordinary JSON code blocks stay untouched. */
+export function parseJsonFenceChart(code, streaming = false) {
+  if (streaming) return undefined
+  const json = parseJson(code)
+  if (!isRecord(json)) return undefined
+  if (Object.hasOwn(json, 'artifact_type')) return artifact(json)
+  if (!isStrictEchartsOption(json)) return undefined
+  const option = sanitizeOption(json)
+  return option ? { option, title: titleFrom(option), label: '' } : undefined
+}
