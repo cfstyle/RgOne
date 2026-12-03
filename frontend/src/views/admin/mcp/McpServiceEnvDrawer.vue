@@ -83,6 +83,17 @@ async function save(restartAfterSave: boolean) {
   const service = props.service
   const signal = controller?.signal
   if (!service || !signal || !dirty.value || busy.value) return
+  for (const item of pendingItems.value) {
+    const field = config.value?.env_schema.find(f => f.key === item.key)
+    if (field?.type === 'json' && item.value.trim()) {
+      try {
+        JSON.parse(item.value)
+      } catch (parseErr: unknown) {
+        error.value = `${field.label}（${field.key}）JSON 语法无效：${parseErr instanceof Error ? parseErr.message : '解析失败'}`
+        return
+      }
+    }
+  }
   busy.value = true
   error.value = ''
   try {
@@ -149,6 +160,15 @@ function retry() {
           <p v-if="config.needs_restart">配置已保存，重启后生效。</p>
           <p class="tabular-nums">
             已保存版本 {{ config.env_config_version }} · 已生效版本 {{ config.applied_env_config_version }}
+          </p>
+        </MdCard>
+        <MdCard v-if="service?.id === 'rgone-portal'" variant="tonal">
+          <p class="font-medium">配置指引：案例广场投稿对接</p>
+          <p class="text-sm">
+            1. <strong>RGONE_INTERNAL_SECRET</strong> 必须与 RgOne 根目录 <code>.env</code> 中的
+            <code>CAPABILITY_HUB_INTERNAL_SECRET</code> 完全一致。<br />
+            2. 同机共享网络下 <strong>RGONE_BASE_URL</strong> 保持 <code>http://backend:8000</code>；跨机部署填写
+            <code>http://宿主机IP:8000</code>。填写后请点击「保存并重启」。
           </p>
         </MdCard>
         <p v-if="!config.env_schema.length">该插件没有声明可编辑的环境变量。</p>

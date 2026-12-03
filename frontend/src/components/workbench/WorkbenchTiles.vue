@@ -145,6 +145,10 @@ watch(() => props.admin ? auth.adminToken : auth.empToken, token => {
 
 onScopeDispose(() => session.abort())
 
+defineExpose({
+  refresh: () => ((props.admin ? auth.adminToken : auth.empToken) ? load(session.signal) : Promise.resolve()),
+})
+
 async function change(
   send: (signal: AbortSignal) => Promise<unknown>, failure: string, success?: () => void,
 ) {

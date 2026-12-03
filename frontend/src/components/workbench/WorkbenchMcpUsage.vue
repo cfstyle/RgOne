@@ -50,6 +50,10 @@ watch(() => auth.empToken, token => {
 }, { immediate: true })
 
 onScopeDispose(() => session.abort())
+
+defineExpose({
+  refresh: () => (auth.empToken ? load(session.signal) : Promise.resolve()),
+})
 </script>
 
 <template>

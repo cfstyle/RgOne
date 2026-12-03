@@ -134,11 +134,11 @@ for component in "${components[@]}"; do
                     "${build_args[@]}" --tag "$image" .
             fi
             mkdir -p -- "$payload/verdaccio"
-            cp -- compose.yaml .env.docker.example deploy/nginx.conf docs/DEPLOYMENT.md deploy/backup-sqlite.sh "$payload/"
+            cp -- compose.yaml .env.docker.example deploy/nginx.conf.template docs/DEPLOYMENT.md deploy/backup-sqlite.sh "$payload/"
             cp -- deploy/verdaccio/config.yaml "$payload/verdaccio/config.yaml"
             printf '\nRGONE_PYTHON_IMAGE=%s\nRGONE_NGINX_IMAGE=%s\nRGONE_VERDACCIO_IMAGE=%s\n' \
                 "$python_image" "$nginx_image" "$verdaccio_image" >> "$payload/.env.docker.example"
-            package_files+=(compose.yaml .env.docker.example nginx.conf DEPLOYMENT.md backup-sqlite.sh verdaccio/config.yaml)
+            package_files+=(compose.yaml .env.docker.example nginx.conf.template DEPLOYMENT.md backup-sqlite.sh verdaccio/config.yaml)
             if [[ "$mode" == app ]]; then
                 cp -- deploy/install.sh "$payload/"
                 package_files+=(install.sh)

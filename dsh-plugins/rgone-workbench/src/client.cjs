@@ -1,5 +1,5 @@
 const { createElement: h, useEffect, useRef, useState } = require('react')
-const { portalFromMarket, receivedPrompt, workbenchUrl } = require('./protocol.cjs')
+const { notifyWorkbenchActivated, portalFromMarket, receivedPrompt, workbenchUrl } = require('./protocol.cjs')
 
 const sidebarSlot = 'sidebar.panellist'
 const mainSlot = 'main'
@@ -145,6 +145,7 @@ function getOrCreateFrame(origin, dark, mode = '') {
       el,
       loaded: false,
       errored: false,
+      wasVisible: false,
       activeOwner: null,
       listeners: new Set(),
     }
@@ -334,6 +335,13 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       entry.wrapper.style.visibility = visible ? 'visible' : 'hidden'
       entry.wrapper.style.pointerEvents = visible ? 'auto' : 'none'
       syncOverlayRootZIndex()
+      if (visible && !entry.wasVisible) {
+        entry.wasVisible = true
+        const targetOrigin = workbenchUrl(origin, dark, mode)?.origin
+        notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin)
+      } else if (!visible) {
+        entry.wasVisible = false
+      }
     }
 
     const syncState = () => {
@@ -365,9 +373,20 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
         node = node.parentElement ?? node.parentNode
       }
     }
-    if (typeof window !== 'undefined') {
+    const onHostActivated = () => {
+      if (entry.activeOwner !== owner || !entry.loaded || entry.errored) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (!entry.wasVisible) return
+      const targetOrigin = workbenchUrl(origin, dark, mode)?.origin
+      notifyWorkbenchActivated(entry.el.contentWindow, targetOrigin)
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('resize', syncRect)
       window.addEventListener('scroll', syncRect, true)
+      window.addEventListener('focus', onHostActivated)
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onHostActivated)
     }
     const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
       ? window.requestAnimationFrame(syncRect)
@@ -392,12 +411,17 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
       }
       resizeObserver?.disconnect()
       attrObserver?.disconnect()
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('resize', syncRect)
         window.removeEventListener('scroll', syncRect, true)
+        window.removeEventListener('focus', onHostActivated)
+      }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onHostActivated)
       }
       if (entry.activeOwner === owner) {
         entry.activeOwner = null
+        entry.wasVisible = false
         entry.wrapper.style.visibility = 'hidden'
         entry.wrapper.style.pointerEvents = 'none'
         entry.wrapper.style.zIndex = '20'

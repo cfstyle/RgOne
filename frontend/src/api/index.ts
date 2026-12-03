@@ -1,4 +1,5 @@
 import type { PluginItem, PluginMarketListResponse } from '@/types/mcp'
+import { useAuthStore } from '@/stores/auth'
 
 // 前端统一 API 客户端封装（离线无 CDN，标准 fetch）
 const API_BASE = '/api/v1'
@@ -56,6 +57,21 @@ function getAdminToken(): string {
   return localStorage.getItem('rgone_admin_token') || ''
 }
 
+const AUTH_PUBLIC_ENDPOINTS = new Set(['/auth/login', '/auth/send-code', '/admin/login'])
+
+function handleUnauthorizedResponse(endpoint: string, useAdminAuth: boolean) {
+  const path = endpoint.split('?')[0] || ''
+  if (AUTH_PUBLIC_ENDPOINTS.has(path)) {
+    return
+  }
+  const authStore = useAuthStore()
+  if (useAdminAuth) {
+    authStore.logoutAdmin()
+    return
+  }
+  authStore.handleSessionExpired()
+}
+
 export async function request<T = unknown>(
   endpoint: string,
   options: RequestInit = {},
@@ -78,9 +94,9 @@ export async function request<T = unknown>(
     headers,
   })
 
-  // 如果返回 401 且是管理员端，清理 token
-  if (res.status === 401 && useAdminAuth) {
-    localStorage.removeItem('rgone_admin_token')
+  // 严格区分 401 与 403：仅 401 触发登录过期处理，403 仅抛出无权限错误
+  if (res.status === 401) {
+    handleUnauthorizedResponse(endpoint, useAdminAuth)
   }
 
   const data = await res.json().catch(() => ({}))
@@ -105,6 +121,9 @@ export const api = {
       headers.set('Authorization', `Bearer ${empToken}`)
     }
     const res = await fetch(`${API_BASE}/guide/cordis-patch-yml`, { headers })
+    if (res.status === 401) {
+      handleUnauthorizedResponse('/guide/cordis-patch-yml', false)
+    }
     if (!res.ok) {
       throw new Error(`下载补丁失败 (${res.status})`)
     }
@@ -119,6 +138,9 @@ export const api = {
       headers.set('Authorization', `Bearer ${empToken}`)
     }
     const res = await fetch(`${API_BASE}/guide/cordis-patch-yml`, { headers, signal })
+    if (res.status === 401) {
+      handleUnauthorizedResponse('/guide/cordis-patch-yml', false)
+    }
     if (!res.ok) {
       throw new Error(`获取配置补丁失败 (${res.status})`)
     }

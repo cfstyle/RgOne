@@ -11,10 +11,10 @@ const open = ref(false)
 <template>
   <MdCard variant="tonal" class="workbench-login">
     <h1>个人工作台</h1>
-    <p>通过小秘书验证工号后，即可查看用量和使用个人快捷方式。</p>
+    <p>验证工号后，即可查看用量和使用个人快捷方式。</p>
     <MdButton @click="open = true">
       <template #icon><UserCheck :size="18" /></template>
-      小秘书登录
+      登录
     </MdButton>
     <LoginModal v-model="open" default-mode="employee" :employee-only="embed" />
   </MdCard>

@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ARTIFACT_TYPE, parseMarkdownChart, parseToolArtifact, sanitizeOption, toolText } from '../src/protocol.mjs'
+import {
+  ARTIFACT_TYPE,
+  isEchartsToolName,
+  parseMarkdownChart,
+  parseToolArtifact,
+  sanitizeOption,
+  toolText,
+} from '../src/protocol.mjs'
 
 const option = { series: [{ type: 'bar', data: [3, 5] }] }
 const payload = {
@@ -65,4 +72,41 @@ test('drops functions and getters without executing them and keeps array positio
   assert.equal(called, false)
   source.circular = source
   assert.equal(sanitizeOption(source), undefined)
+})
+
+test('extracts echarts_option from real mcp__rgone-hub__echarts-viz_build_echarts_chart payloads', () => {
+  const realPayload = {
+    success: true,
+    artifact_type: ARTIFACT_TYPE,
+    chart_type: 'bar',
+    chart_type_label: '柱状图',
+    title: '部门业务笔数分布',
+    summary: { rows: 3, stats: { total: 42 } },
+    echarts_option: {
+      title: { text: '部门业务笔数分布' },
+      xAxis: { type: 'category', data: ['金融市场部', '风险管理部', '科技部'] },
+      yAxis: { type: 'value' },
+      series: [{ type: 'bar', data: [18, 14, 10] }],
+    },
+  }
+
+  assert.equal(isEchartsToolName('mcp__rgone-hub__echarts-viz_build_echarts_chart'), true)
+  assert.equal(isEchartsToolName('echarts-viz__build_histogram'), true)
+
+  // 1. 纯 JSON 字符串载荷
+  const fromJsonString = parseToolArtifact(JSON.stringify(realPayload))
+  assert.deepEqual(fromJsonString?.option, realPayload.echarts_option)
+  assert.equal(fromJsonString?.title, '部门业务笔数分布')
+
+  // 2. MCP content 数组包装格式
+  const fromContentArray = parseToolArtifact({ content: [{ type: 'text', text: JSON.stringify(realPayload) }] })
+  assert.deepEqual(fromContentArray?.option, realPayload.echarts_option)
+
+  // 3. structuredContent 包装格式
+  const fromStructured = parseToolArtifact({ structuredContent: realPayload })
+  assert.deepEqual(fromStructured?.option, realPayload.echarts_option)
+
+  // 4. 已解析对象直接传入
+  const fromDirectObject = parseToolArtifact(realPayload)
+  assert.deepEqual(fromDirectObject?.option, realPayload.echarts_option)
 })

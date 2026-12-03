@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
-import { BarChart3, Check, Copy, Eye, EyeOff, LayoutGrid, MessageSquarePlus, Puzzle, RotateCcw, UserCheck } from 'lucide-vue-next'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { BarChart3, Check, Copy, Eye, EyeOff, LayoutGrid, MessageSquarePlus, Puzzle, RefreshCw, RotateCcw, UserCheck } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
 import { MdCard } from '@/components/m3'
 import FeedbackModal from '@/components/FeedbackModal.vue'
@@ -32,6 +32,81 @@ const showPlainKey = ref(false)
 const copiedKey = ref(false)
 let copyFeedback: ReturnType<typeof setTimeout> | undefined
 
+const REFRESH_COOLDOWN_MS = 60_000
+const POLL_INTERVAL_MS = 5 * 60_000
+const WORKBENCH_ACTIVATED_EVENT = 'rgone:workbench:activated'
+
+const tilesRef = ref<{ refresh: () => Promise<void> } | null>(null)
+const mcpRef = ref<{ refresh: () => Promise<void> } | null>(null)
+const usageRef = ref<{ refresh: () => Promise<void> } | null>(null)
+const mcpUsageRef = ref<{ refresh: () => Promise<void> } | null>(null)
+const refreshing = ref(false)
+const lastUpdatedAt = ref('')
+let lastRefreshTs = 0
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
+function formatTimeHHmmss(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+async function refreshAll(force = true) {
+  if (!authStore.isEmployeeLoggedIn || refreshing.value) return
+  const now = Date.now()
+  if (!force && lastRefreshTs > 0 && now - lastRefreshTs < REFRESH_COOLDOWN_MS) return
+  refreshing.value = true
+  lastRefreshTs = now
+  try {
+    await Promise.all([
+      reloadKey(),
+      tilesRef.value?.refresh(),
+      mcpRef.value?.refresh(),
+      usageRef.value?.refresh(),
+      mcpUsageRef.value?.refresh(),
+    ])
+    lastUpdatedAt.value = formatTimeHHmmss(new Date())
+  } finally {
+    refreshing.value = false
+  }
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function syncPolling() {
+  stopPolling()
+  if (
+    authStore.isEmployeeLoggedIn &&
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'visible'
+  ) {
+    pollTimer = setInterval(() => {
+      if (authStore.isEmployeeLoggedIn && document.visibilityState === 'visible') {
+        void refreshAll(false)
+      } else {
+        stopPolling()
+      }
+    }, POLL_INTERVAL_MS)
+  }
+}
+
+function handleWindowActivated() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  syncPolling()
+  void refreshAll(false)
+}
+
+function handleMessage(event: MessageEvent) {
+  if (event.data?.type === WORKBENCH_ACTIVATED_EVENT) {
+    syncPolling()
+    void refreshAll(false)
+  }
+}
+
 async function handleCopyKey() {
   if (!tokenDetail.value?.api_key) return
   const employeeSession = authStore.empToken
@@ -45,9 +120,47 @@ async function handleCopyKey() {
   }
 }
 
+onMounted(() => {
+  lastRefreshTs = Date.now()
+  lastUpdatedAt.value = formatTimeHHmmss(new Date())
+  syncPolling()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', handleMessage)
+    window.addEventListener('focus', handleWindowActivated)
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleWindowActivated)
+  }
+})
+
 onBeforeUnmount(() => {
   clearTimeout(copyFeedback)
+  stopPolling()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('message', handleMessage)
+    window.removeEventListener('focus', handleWindowActivated)
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleWindowActivated)
+  }
 })
+
+watch(
+  () => authStore.isEmployeeLoggedIn,
+  (loggedIn, prev) => {
+    syncPolling()
+    if (loggedIn && !prev) {
+      lastRefreshTs = Date.now()
+      lastUpdatedAt.value = formatTimeHHmmss(new Date())
+      reloadKey()
+    } else if (!loggedIn) {
+      lastUpdatedAt.value = ''
+      lastRefreshTs = 0
+    }
+  }
+)
+
+defineExpose({ refreshAll })
 </script>
 
 <template>
@@ -123,6 +236,19 @@ onBeforeUnmount(() => {
               <span>{{ copiedKey ? '已复制' : '复制' }}</span>
             </button>
           </div>
+          <span v-if="lastUpdatedAt" class="last-updated-hint tabular-nums">
+            上次更新 {{ lastUpdatedAt }}
+          </span>
+          <button
+            type="button"
+            class="cred-icon-btn md-state-layer"
+            :disabled="refreshing"
+            aria-label="刷新工作台数据"
+            @click="refreshAll(true)"
+          >
+            <RefreshCw :size="13" :class="{ 'spin-icon': refreshing }" />
+            <span>{{ refreshing ? '刷新中' : '刷新' }}</span>
+          </button>
           <button
             type="button"
             class="cred-icon-btn md-state-layer"
@@ -179,16 +305,16 @@ onBeforeUnmount(() => {
     </nav>
 
     <div v-if="activeTab === 'tiles'" class="workbench-pane">
-      <WorkbenchTiles :embed="embed" />
+      <WorkbenchTiles ref="tilesRef" :embed="embed" />
     </div>
 
     <div v-else-if="activeTab === 'mcp'" class="workbench-pane">
-      <WorkbenchMcp :embed="embed" />
+      <WorkbenchMcp ref="mcpRef" :embed="embed" />
     </div>
 
     <div v-else class="workbench-pane">
-      <WorkbenchUsage :embed="embed" />
-      <WorkbenchMcpUsage :embed="embed" />
+      <WorkbenchUsage ref="usageRef" :embed="embed" />
+      <WorkbenchMcpUsage ref="mcpUsageRef" :embed="embed" />
     </div>
   </div>
 </template>

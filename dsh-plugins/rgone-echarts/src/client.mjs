@@ -21,7 +21,8 @@ const style = `
 .rgone-chart-badge{padding:2px 8px;border-radius:999px;background:var(--dsw-alias-markdown-code-block,ButtonFace);white-space:nowrap}
 .rgone-chart-actions button{min-height:44px;border:1px solid var(--dsw-alias-border-l1,GrayText);border-radius:8px;padding:0 10px;background:var(--dsw-alias-markdown-code-block,ButtonFace);color:inherit;font:inherit;cursor:pointer}
 .rgone-chart-actions button:focus-visible,.rgone-chart-card summary:focus-visible{outline:2px solid var(--dsw-alias-link,Highlight);outline-offset:2px}
-.rgone-chart-canvas{width:100%;height:clamp(260px,44vh,480px);margin-top:8px}
+.rgone-chart-canvas{width:100%;min-width:0;min-height:360px;height:clamp(360px,44vh,480px);margin-top:8px}
+.rgone-chart-error{margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,GrayText);background:var(--dsw-alias-markdown-code-block,ButtonFace)}
 .rgone-chart-card pre,.rgone-chart-fallback{white-space:pre-wrap;overflow-wrap:anywhere;max-height:460px;overflow:auto}
 .rgone-chart-card details{margin-top:8px}
 .rgone-chart-card summary{cursor:pointer;min-height:26px}
@@ -53,22 +54,23 @@ function Summary({ summary }) {
 
 function ChartCard({ artifact }) {
   const [viewJson, setViewJson] = useState(false)
+  const [renderError, setRenderError] = useState('')
   const [notice, setNotice] = useState('')
   const host = useRef(null)
   const runtime = useRef(null)
   const json = useMemo(() => JSON.stringify(artifact.option, null, 2), [artifact])
   useEffect(() => {
-    if (viewJson || !host.current) return undefined
-    const control = attachChart(host.current, artifact.option, () => {
-      setNotice('图表暂无法渲染，已显示 JSON 配置。')
-      setViewJson(true)
+    if (viewJson || renderError || !host.current) return undefined
+    const control = attachChart(host.current, artifact.option, (errMsg) => {
+      setRenderError(errMsg || '图表初始化失败')
+      setNotice('图表渲染异常，已展示原始 JSON 配置供排查。')
     })
     runtime.current = control
     return () => {
       runtime.current = null
       control.dispose()
     }
-  }, [artifact, viewJson])
+  }, [artifact, viewJson, renderError])
 
   function exportPng() {
     try {
@@ -100,22 +102,30 @@ function ChartCard({ artifact }) {
       h('div', { className: 'rgone-chart-heading' }, h('strong', null, artifact.title),
         artifact.label && h('span', { className: 'rgone-chart-badge' }, artifact.label)),
       h('div', { className: 'rgone-chart-actions' },
-        !viewJson && action('导出 PNG', exportPng),
-        action(viewJson ? '返回图表' : '查看 JSON', () => setViewJson(!viewJson), { 'aria-pressed': viewJson }),
+        !viewJson && !renderError && action('导出 PNG', exportPng),
+        action(viewJson ? '返回图表' : '查看 JSON', () => {
+          setRenderError('')
+          setViewJson(!viewJson)
+        }, { 'aria-pressed': viewJson }),
         action('复制配置', copyJson))),
     h('p', { role: 'status' }, notice),
-    viewJson
-      ? h('pre', null, h('code', null, json))
-      : h('div', { className: 'rgone-chart-canvas', ref: host, role: 'img', 'aria-label': artifact.title }),
+    renderError
+      ? h('div', { className: 'rgone-chart-error', role: 'alert' },
+          h('p', null, `图表渲染失败：${renderError}`),
+          h('details', { open: true },
+            h('summary', null, '查看原始 JSON 配置'),
+            h('pre', null, h('code', null, json))))
+      : viewJson
+        ? h('pre', null, h('code', null, json))
+        : h('div', { className: 'rgone-chart-canvas', ref: host, role: 'img', 'aria-label': artifact.title }),
     h(Summary, { summary: artifact.summary }))
 }
 
 function ToolChart({ phase, block }) {
-  const artifact = useMemo(() => phase === 'result' ? parseToolArtifact(block) : undefined, [phase, block])
-  if (phase !== 'result') return h('p', { role: 'status' }, '等待图表工具结果…')
-  return artifact
-    ? h(ChartCard, { artifact })
-    : h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, toolText(block) || '暂无有效图表数据。')
+  const artifact = useMemo(() => parseToolArtifact(block), [block])
+  if (artifact) return h(ChartCard, { artifact })
+  if (phase && phase !== 'result') return h('p', { role: 'status' }, '等待图表工具结果…')
+  return h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, toolText(block) || '暂无有效图表数据。')
 }
 
 function MarkdownChart({ code, streaming, children }) {

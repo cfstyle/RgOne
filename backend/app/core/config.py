@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 from typing import List, Optional
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根目录路径定位 (c:\...\RgOne)
@@ -26,9 +27,10 @@ class Settings(BaseSettings):
     JWT_EXPIRE_DAYS: int = 90
     ADMIN_JWT_EXPIRE_HOURS: int = 24
 
-    # AI Capability Hub 联动配置（同源整合 & 停用吊销同步）
+    # AI Capability Hub 联动配置（同源整合、停用吊销同步 & rgone-portal 内部投稿鉴权）
     CAPABILITY_HUB_BASE_URL: str = ""
     CAPABILITY_HUB_INTERNAL_SECRET: str = ""
+    RGONE_INTERNAL_SECRET: str = ""
 
     # 统一对外入口与离线 Verdaccio 插件市场配置
     RGONE_PUBLIC_URL: str = ""
@@ -157,6 +159,12 @@ class Settings(BaseSettings):
     @property
     def plugin_reviewer_list(self) -> List[str]:
         return [x.strip() for x in (self.PLUGIN_REVIEWER_EMP_NOS or "").split(",") if x.strip()]
+
+    @model_validator(mode="after")
+    def _sync_internal_secret_alias(self) -> "Settings":
+        if not (self.CAPABILITY_HUB_INTERNAL_SECRET or "").strip() and (self.RGONE_INTERNAL_SECRET or "").strip():
+            self.CAPABILITY_HUB_INTERNAL_SECRET = self.RGONE_INTERNAL_SECRET.strip()
+        return self
 
 
 settings = Settings()

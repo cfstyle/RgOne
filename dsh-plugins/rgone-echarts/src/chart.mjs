@@ -70,19 +70,25 @@ function displayOption(option, colors) {
 
 export function attachChart(host, option, onError) {
   let chart
+  let disposed = false
+  let rafId = 0
   const media = window.matchMedia('(prefers-color-scheme: dark)')
   const repaint = () => {
+    if (disposed) return
     if (!host.clientWidth || !host.clientHeight) return
     try {
       chart ??= init(host, undefined, { renderer: 'canvas' })
-      chart.setOption(displayOption(option, palette(host, media)))
-    } catch {
+      chart.setOption(displayOption(option, palette(host, media)), true)
+      chart.resize()
+    } catch (err) {
       chart?.dispose()
       chart = undefined
-      onError()
+      onError?.(err instanceof Error ? err.message : 'ECharts 渲染失败')
     }
   }
   const resize = () => {
+    if (disposed) return
+    if (!host.clientWidth || !host.clientHeight) return
     if (chart) chart.resize()
     else repaint()
   }
@@ -94,12 +100,17 @@ export function attachChart(host, option, onError) {
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ds-theme-source'] })
   media.addEventListener('change', repaint)
   repaint()
+  if (!chart && typeof requestAnimationFrame === 'function') {
+    rafId = requestAnimationFrame(() => repaint())
+  }
 
   return {
     png() {
       return chart?.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: palette(host, media).background })
     },
     dispose() {
+      disposed = true
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
       sizeObserver?.disconnect()
       themeObserver.disconnect()
       if (!sizeObserver) window.removeEventListener('resize', resize)

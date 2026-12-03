@@ -71,6 +71,7 @@ services:
           create_host_path: false
     networks:
       - rgone-net
+      - rgone-shared-net
 
   nginx:
     image: "${RGONE_NGINX_IMAGE:-nginx:1.28-alpine}"
@@ -101,6 +102,7 @@ services:
           create_host_path: false
     networks:
       - rgone-net
+      - rgone-shared-net
 
   verdaccio:
     image: "${RGONE_VERDACCIO_IMAGE:-verdaccio/verdaccio:5}"
@@ -128,3 +130,6 @@ networks:
   rgone-net:
     name: rgone-net
     driver: bridge
+  rgone-shared-net:
+    external: true
+    name: rgone-shared-net

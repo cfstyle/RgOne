@@ -26,9 +26,7 @@ const router = useRouter()
 const themeStore = useThemeStore()
 const authStore = useAuthStore()
 
-const showLoginModal = ref(false)
 const showFeedbackModal = ref(false)
-const loginDefaultMode = ref<'employee' | 'admin'>('employee')
 
 function openFeedback() {
   if (!authStore.isEmployeeLoggedIn) {
@@ -52,8 +50,7 @@ function handleNavClick(path: string) {
 }
 
 function openLogin(mode: 'employee' | 'admin' = 'employee') {
-  loginDefaultMode.value = mode
-  showLoginModal.value = true
+  authStore.openLoginModal(mode)
 }
 
 function handleGlobalOpenLogin(event: Event) {
@@ -196,8 +193,8 @@ onBeforeUnmount(() => {
 
     <!-- 全局统一登录弹窗 -->
     <LoginModal
-      v-model="showLoginModal"
-      :default-mode="loginDefaultMode"
+      v-model="authStore.loginModalVisible"
+      :default-mode="authStore.loginModalMode"
     />
     <FeedbackModal
       v-model="showFeedbackModal"

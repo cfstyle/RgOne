@@ -183,3 +183,57 @@ export function buildPermissionRequestPayload(params: {
 
   return payload
 }
+
+export type CapabilityAccessStatus = 'auto_granted' | 'unapplied' | 'pending' | 'rejected' | 'granted'
+
+export interface CapabilityAccessStateInput {
+  risk_level?: string
+  access_status?: CapabilityAccessStatus | string
+  user_enabled?: boolean
+  effective_enabled?: boolean
+}
+
+export function resolveCapabilityAccessStatus(item: CapabilityAccessStateInput): CapabilityAccessStatus {
+  if (
+    item.access_status === 'auto_granted' ||
+    item.access_status === 'unapplied' ||
+    item.access_status === 'pending' ||
+    item.access_status === 'rejected' ||
+    item.access_status === 'granted'
+  ) {
+    return item.access_status
+  }
+  return item.risk_level && item.risk_level !== 'L0' ? 'unapplied' : 'auto_granted'
+}
+
+export function computeEffectiveEnabled(item: CapabilityAccessStateInput): boolean {
+  if (typeof item.effective_enabled === 'boolean') {
+    return item.effective_enabled
+  }
+  const status = resolveCapabilityAccessStatus(item)
+  return (status === 'auto_granted' || status === 'granted') && item.user_enabled !== false
+}
+
+export function getCapabilityAccessBadge(
+  item: CapabilityAccessStateInput
+): { label: string; tone: McpStatusTone } | null {
+  const status = resolveCapabilityAccessStatus(item)
+  if (status === 'unapplied') return { label: '需申请', tone: 'warning' }
+  if (status === 'pending') return { label: '审批中', tone: 'primary' }
+  if (status === 'rejected') return { label: '已驳回', tone: 'danger' }
+  if (status === 'granted') return { label: '已授权', tone: 'success' }
+  return null
+}
+
+export function getCapabilitySwitchAction(
+  item: CapabilityAccessStateInput
+): 'toggle' | 'apply' | 'locked_pending' {
+  const status = resolveCapabilityAccessStatus(item)
+  if (status === 'pending') return 'locked_pending'
+  if (status === 'unapplied' || status === 'rejected') return 'apply'
+  return 'toggle'
+}
+
+export function countEffectiveEnabledCapabilities(items: CapabilityAccessStateInput[]): number {
+  return items.filter((item) => computeEffectiveEnabled(item)).length
+}

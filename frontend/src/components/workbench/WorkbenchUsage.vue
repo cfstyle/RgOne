@@ -362,6 +362,17 @@ watch(() => authStore.empToken, (token) => {
   }
 }, { immediate: true })
 
+async function refresh() {
+  if (!authStore.isEmployeeLoggedIn) return
+  await Promise.all([
+    loadSummary(),
+    loadAnalytics(),
+    showDetails.value ? loadLogs() : Promise.resolve(),
+  ])
+}
+
+defineExpose({ refresh })
+
 function setEmptyWorkspace() {
   clearInterval(syncTimer)
   syncing.value = false

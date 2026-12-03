@@ -80,6 +80,10 @@ watch(() => auth.empToken, token => {
 
 onScopeDispose(() => session.abort())
 
+defineExpose({
+  refresh: () => (auth.empToken ? load(session.signal) : Promise.resolve()),
+})
+
 function closeBinding() {
   editing.value = undefined
   fields.value = []

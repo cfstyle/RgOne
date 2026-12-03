@@ -1,3 +1,8 @@
+map $request_uri $npm_raw_path {
+    ~^/npm(/.*)$ $1;
+    default      /;
+}
+
 server {
     listen 80;
     server_name _;
@@ -7,7 +12,7 @@ server {
 
     resolver 127.0.0.11 valid=30s ipv6=off;
     set $rgone_backend backend:8000;
-    set $hub_core hub-core:8080;
+    set $hub_core ${CAPABILITY_HUB_UPSTREAM};
     set $rgone_verdaccio verdaccio:4873;
 
     location ~ ^/(api(/|$)|health$|openapi\.json$) {
@@ -49,13 +54,9 @@ server {
         proxy_read_timeout 120s;
     }
 
-    # 离线 Verdaccio 私有 npm 仓库同源反代（使用 $request_uri 保留 %2f 编码，避免 rewrite 解码导致作用域包 404）
+    # 离线 Verdaccio 私有 npm 仓库同源反代（使用 map + $request_uri 透传原始 %2F 编码，避免 rewrite 解码导致作用域包 400）
     location ^~ /npm/ {
-        set $npm_raw_path "";
-        if ($request_uri ~* "^/npm/(.*)$") {
-            set $npm_raw_path $1;
-        }
-        proxy_pass http://$rgone_verdaccio/$npm_raw_path;
+        proxy_pass http://$rgone_verdaccio$npm_raw_path;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;

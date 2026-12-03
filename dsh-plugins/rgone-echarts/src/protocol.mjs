@@ -69,19 +69,77 @@ function artifact(value) {
 }
 
 export function toolText(block) {
-  if (!Array.isArray(block?.content)) return ''
-  return block.content.filter(item => item?.type === 'text' && typeof item.text === 'string')
-    .map(item => item.text).join('\n')
+  if (typeof block === 'string') return block
+  if (!isRecord(block)) return ''
+  if (typeof block.text === 'string') return block.text
+  if (typeof block.content === 'string') return block.content
+  if (Array.isArray(block.content)) {
+    return block.content
+      .filter(item => item?.type === 'text' && typeof item.text === 'string')
+      .map(item => item.text)
+      .join('\n')
+  }
+  if (typeof block.result === 'string') return block.result
+  if (typeof block.output === 'string') return block.output
+  return ''
+}
+
+function tryExtractArtifact(candidate, depth = 0) {
+  if (depth > 4 || candidate === undefined || candidate === null) return undefined
+  if (typeof candidate === 'string') {
+    const parsed = parseJson(candidate)
+    return parsed !== undefined ? tryExtractArtifact(parsed, depth + 1) : undefined
+  }
+  if (Array.isArray(candidate)) {
+    for (const item of candidate) {
+      const hit = tryExtractArtifact(item, depth + 1)
+      if (hit) return hit
+    }
+    return undefined
+  }
+  if (!isRecord(candidate)) return undefined
+
+  const direct = artifact(candidate)
+  if (direct) return direct
+
+  if (candidate.type === 'text' && typeof candidate.text === 'string') {
+    const fromText = tryExtractArtifact(candidate.text, depth + 1)
+    if (fromText) return fromText
+  }
+
+  for (const key of ['structuredContent', 'structured_content', 'result', 'output', 'data', 'payload']) {
+    if (key in candidate) {
+      const nested = tryExtractArtifact(candidate[key], depth + 1)
+      if (nested) return nested
+    }
+  }
+
+  if (typeof candidate.content === 'string') {
+    const fromContentStr = tryExtractArtifact(candidate.content, depth + 1)
+    if (fromContentStr) return fromContentStr
+  }
+  if (Array.isArray(candidate.content)) {
+    for (const part of candidate.content) {
+      const fromPart = tryExtractArtifact(part, depth + 1)
+      if (fromPart) return fromPart
+    }
+    const joined = toolText(candidate)
+    if (joined) {
+      const fromJoined = tryExtractArtifact(joined, depth + 1)
+      if (fromJoined) return fromJoined
+    }
+  }
+
+  return undefined
 }
 
 export function parseToolArtifact(block) {
-  if (!Array.isArray(block?.content)) return undefined
-  for (const part of block.content) {
-    if (part?.type !== 'text') continue
-    const result = artifact(parseJson(part.text))
-    if (result) return result
-  }
-  return artifact(parseJson(toolText(block)))
+  return tryExtractArtifact(block, 0)
+}
+
+export function isEchartsToolName(name) {
+  if (typeof name !== 'string') return false
+  return /(?:^|[_:/])build_(?:echarts_chart|histogram)$/.test(name.trim())
 }
 
 export function parseMarkdownChart(code, streaming = false) {

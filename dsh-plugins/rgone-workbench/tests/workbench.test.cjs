@@ -614,3 +614,17 @@ test('persists resolved portal origin to localStorage and never auto-opens addre
   assert.ok(buttons.includes('重试'))
   assert.ok(buttons.includes('手动设置地址'))
 })
+
+test('notifies embedded workbench iframe with WORKBENCH_ACTIVATED_EVENT on activation', () => {
+  const sent = []
+  const fakeWindow = {
+    postMessage(payload, targetOrigin) {
+      sent.push({ payload, targetOrigin })
+    },
+  }
+  assert.equal(protocol.WORKBENCH_ACTIVATED_EVENT, 'rgone:workbench:activated')
+  assert.equal(protocol.notifyWorkbenchActivated(fakeWindow, 'https://portal.example'), true)
+  assert.deepEqual(sent, [{ payload: { type: 'rgone:workbench:activated' }, targetOrigin: 'https://portal.example' }])
+  assert.equal(protocol.notifyWorkbenchActivated(null, 'https://portal.example'), false)
+  assert.equal(protocol.notifyWorkbenchActivated(fakeWindow, ''), false)
+})

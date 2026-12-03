@@ -69,6 +69,10 @@ import type {
 } from '@/types/mcp'
 import {
   buildPermissionRequestPayload,
+  computeEffectiveEnabled,
+  countEffectiveEnabledCapabilities,
+  getCapabilityAccessBadge,
+  getCapabilitySwitchAction,
   getMyMcpStatusLabel,
   getMyMcpStatusTone,
   isServiceUnavailable,
@@ -84,6 +88,11 @@ const router = useRouter()
 const isLoggedIn = computed(() => authStore.isEmployeeLoggedIn)
 const currentUserId = computed(() => authStore.empNo || '')
 const currentUserName = computed(() => authStore.empName || authStore.empNo || '未登录')
+const myEffectiveMcpCount = computed(() =>
+  capabilities.value.length > 0
+    ? countEffectiveEnabledCapabilities(capabilities.value)
+    : (overview.value?.my_mcp_count ?? 0)
+)
 
 // 引擎可用性（故障隔离，绝不拖垮 RgOne 主站）
 const engineUnavailable = ref(false)
@@ -675,11 +684,16 @@ async function submitPermissionApplication() {
   try {
     await createPortalPermissionRequest(payload)
     toast.success('权限申请已提交，待管理员审批通过后即可使用')
+    const submittedCap = capabilities.value.find((item) => item.id === currentDetail.value?.id)
+    if (submittedCap) {
+      submittedCap.access_status = 'pending'
+      submittedCap.effective_enabled = false
+    }
     applyModalVisible.value = false
     selectedToolIdsForApply.value = new Set()
     applyCredentialForm.value = {}
     showCustomCredInApply.value = false
-    await loadUserConfigAndGrants()
+    await Promise.all([loadUserConfigAndGrants(), loadCapabilities(), loadOverview()])
   } catch (err: unknown) {
     toast.error(getMcpErrorMessage(err, '提交申请失败，请稍后重试'))
   } finally {
@@ -789,6 +803,50 @@ function openAccessModalFromDetail() {
   handleAccessClick(cap)
 }
 
+async function openQuickApplyModal(cap: PortalCapabilityCard) {
+  if (!isLoggedIn.value) {
+    pendingApplyAfterLogin.value = true
+    toast.info('提交功能权限申请需先登录小秘书工号')
+    openEmployeeLogin()
+    return
+  }
+  if (getCapabilitySwitchAction(cap) === 'locked_pending') {
+    toast.info('该能力权限申请正在审批中，请耐心等待')
+    return
+  }
+  try {
+    const detail = await getPortalCapabilityDetail(cap.id)
+    currentDetail.value = detail
+    const nextSelected = new Set<string>()
+    for (const tool of detail.tools || []) {
+      if (!isToolL0(tool) && !isToolGranted(tool)) {
+        nextSelected.add(getToolKey(tool))
+      }
+    }
+    if (nextSelected.size === 0) {
+      toast.info('该能力当前无待申请的高风险工具')
+      return
+    }
+    selectedToolIdsForApply.value = nextSelected
+    applyReason.value = ''
+    applyCredentialForm.value = {}
+    showCustomCredInApply.value = false
+    applyModalVisible.value = true
+  } catch (err: unknown) {
+    toast.error(getMcpErrorMessage(err, '获取能力详情失败，请稍后重试'))
+  }
+}
+
+function handleCardSwitchChange(cap: PortalCapabilityCard, val: boolean) {
+  const action = getCapabilitySwitchAction(cap)
+  if (action === 'locked_pending') return
+  if (action === 'apply') {
+    void openQuickApplyModal(cap)
+    return
+  }
+  void handleToggleServiceEnabled(cap.id, val)
+}
+
 async function handleToggleServiceEnabled(serviceId: string, enabled: boolean) {
   if (!isLoggedIn.value) {
     toast.info('调整个人 MCP 装配开关需先登录小秘书工号')
@@ -801,9 +859,24 @@ async function handleToggleServiceEnabled(serviceId: string, enabled: boolean) {
   try {
     const res = await togglePortalServiceEnabled(serviceId, enabled)
     const cap = capabilities.value.find((item) => item.id === serviceId)
-    if (cap) cap.user_enabled = res.user_enabled
+    if (cap) {
+      cap.user_enabled = res.user_enabled
+      if (res.access_status) cap.access_status = res.access_status
+      cap.effective_enabled =
+        typeof res.effective_enabled === 'boolean'
+          ? res.effective_enabled
+          : computeEffectiveEnabled({ ...cap, user_enabled: res.user_enabled })
+    }
     const myItem = myMcpsList.value.find((item) => item.service_id === serviceId)
-    if (myItem) myItem.user_enabled = res.user_enabled
+    if (myItem) {
+      myItem.user_enabled = res.user_enabled
+      if (typeof res.effective_enabled === 'boolean') {
+        myItem.effective_enabled = res.effective_enabled
+      }
+    }
+    if (overview.value) {
+      overview.value.my_mcp_count = countEffectiveEnabledCapabilities(capabilities.value)
+    }
     const serviceName = cap?.name || myItem?.service_name || '该服务'
     toast.success(
       `已${res.user_enabled ? '开启' : '关闭'}「${serviceName}」，服务端立即生效；刷新 DSH 对话工具列表请重启客户端`
@@ -913,7 +986,7 @@ onBeforeUnmount(() => {
           <MdButton variant="tonal" @click="handleMenuMyMcps">
             <template #icon><Layers /></template>
             <span>我的 MCP</span>
-            <span v-if="myMcpsList.length > 0" class="count-pill">{{ myMcpsList.length }}</span>
+            <span v-if="myEffectiveMcpCount > 0" class="count-pill">{{ myEffectiveMcpCount }}</span>
           </MdButton>
           <MdButton variant="tonal" @click="handleMenuMyRequests">
             <template #icon><ListChecks /></template>
@@ -1069,21 +1142,37 @@ onBeforeUnmount(() => {
                 <label
                   v-if="isLoggedIn"
                   class="cap-switch-inline"
-                  title="在我的助手中启用"
+                  :title="
+                    getCapabilitySwitchAction(cap) === 'apply'
+                      ? '需申请授权后启用'
+                      : getCapabilitySwitchAction(cap) === 'locked_pending'
+                        ? '权限审批中'
+                        : '启用'
+                  "
                   @click.stop
                 >
-                  <span class="assembly-label">在我的助手中启用</span>
+                  <span class="assembly-label">启用</span>
                   <span class="compact-switch-box">
                     <MdSwitch
-                      :model-value="cap.user_enabled !== false"
-                      :disabled="togglingServiceIds.has(cap.id)"
-                      @update:model-value="(val) => handleToggleServiceEnabled(cap.id, val)"
+                      :model-value="computeEffectiveEnabled(cap)"
+                      :disabled="
+                        togglingServiceIds.has(cap.id) ||
+                        getCapabilitySwitchAction(cap) === 'locked_pending'
+                      "
+                      @update:model-value="(val) => handleCardSwitchChange(cap, val)"
                     />
                   </span>
                 </label>
               </div>
               <div class="cap-card__tags">
                 <span class="category-pill">{{ cap.category || '通用' }}</span>
+                <span
+                  v-if="getCapabilityAccessBadge(cap)"
+                  class="access-status-pill"
+                  :class="`tone-${getCapabilityAccessBadge(cap)!.tone}`"
+                >
+                  {{ getCapabilityAccessBadge(cap)!.label }}
+                </span>
                 <span class="auth-pill" :title="cap.auth_label">
                   <Shield :size="12" />
                   <span>{{ cap.auth_label || 'Hub 统一认证' }}</span>
@@ -1109,6 +1198,20 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="cap-card__footer">
+            <MdButton
+              v-if="isLoggedIn && getCapabilitySwitchAction(cap) === 'apply'"
+              variant="filled"
+              @click="openQuickApplyModal(cap)"
+            >
+              <span>申请启用</span>
+            </MdButton>
+            <MdButton
+              v-else-if="isLoggedIn && getCapabilitySwitchAction(cap) === 'locked_pending'"
+              variant="tonal"
+              disabled
+            >
+              <span>审批中</span>
+            </MdButton>
             <MdButton variant="tonal" @click="openDetailDrawer(cap.id)">
               <span>查看详情</span>
               <ArrowRight :size="14" />
@@ -1552,6 +1655,16 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div
+          v-else-if="currentDetail.id === 'db-query'"
+          class="credential-section"
+        >
+          <div class="credential-section-title">数据源统一纳管说明</div>
+          <div class="credential-tip">
+            数据源由管理员统一纳管并控制只读/表级权限，无需个人填写连接串；审批通过后即可在助手中直接查询已授权数据源。
+          </div>
+        </div>
+
         <div class="form-item">
           <label class="form-label">
             申请原因 / 业务场景说明 <span class="required-mark">*</span>
@@ -1664,8 +1777,11 @@ onBeforeUnmount(() => {
                 {{ getMyMcpStatusLabel(item) }}
               </span>
               <MdSwitch
-                :model-value="item.user_enabled !== false"
-                :disabled="togglingServiceIds.has(item.service_id)"
+                :model-value="computeEffectiveEnabled(item)"
+                :disabled="
+                  togglingServiceIds.has(item.service_id) ||
+                  getCapabilitySwitchAction(item) !== 'toggle'
+                "
                 @update:model-value="(val) => handleToggleServiceEnabled(item.service_id, val)"
               />
             </div>
@@ -2461,6 +2577,36 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 10px;
   margin-top: auto;
+}
+
+.access-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.access-status-pill.tone-warning {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.access-status-pill.tone-primary {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.access-status-pill.tone-danger {
+  background-color: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.access-status-pill.tone-success {
+  background-color: #dcfce7;
+  color: #166534;
 }
 
 .access-panel,

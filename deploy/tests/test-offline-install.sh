@@ -6,7 +6,7 @@ tmp_dir="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)"
 fixture="$(mktemp -d "$tmp_dir/rgone-install-test.XXXXXX")"
 trap 'case "$(cd "$fixture" && pwd -P)" in "$tmp_dir"/rgone-install-test.*) rm -rf -- "$fixture";; esac' EXIT
 mkdir -p -- "$fixture/deploy/verdaccio" "$fixture/docs" "$fixture/bin"
-cp -- deploy/{export-images.sh,install.sh,nginx.conf,backup-sqlite.sh} "$fixture/deploy/"
+cp -- deploy/{export-images.sh,install.sh,nginx.conf.template,backup-sqlite.sh} "$fixture/deploy/"
 cp -- deploy/verdaccio/config.yaml "$fixture/deploy/verdaccio/config.yaml"
 cp -- compose.yaml .env.docker.example "$fixture/"
 cp -- docs/DEPLOYMENT.md "$fixture/docs/"
@@ -60,6 +60,8 @@ case "$1 $2" in
         ;;
     'compose up') test "${DOCKER_TEST_FAIL_UP:-0}" = 0 ;;
     'compose stop') test "$3" = backend ;;
+    'network inspect') test "${DOCKER_TEST_NETWORK_EXISTS:-0}" = 1 ;;
+    'network create') test "$3" = rgone-shared-net ;;
     'pull --platform'|'buildx build'|'run --rm'|'compose config'|'compose exec'|'compose logs') ;;
     *) exit 1 ;;
 esac
@@ -132,8 +134,17 @@ if grep -Fq "$fixture_password" install.log; then
 fi
 grep -Fxq 'INIT_ADMIN_PASSWORD="test $${FIXTURE_VAR} \"quoted\" \\path"' rgone/.env
 test "$(grep -c '^image load ' docker.log)" -eq 4
+grep -Fxq 'network create rgone-shared-net' docker.log
 grep -Fxq 'compose up -d --wait' docker.log
 grep -Fq 'compose exec -T backend python -c' docker.log
+grep -Fq "Exited (0)" install.log
+grep -Fq "CAPABILITY_HUB_UPSTREAM" install.log
+grep -Fq 'set $hub_core hub-core:8080;' rgone/nginx.conf
+grep -Fq 'map $request_uri $npm_raw_path' rgone/nginx.conf
+grep -Fq 'proxy_pass http://$rgone_verdaccio$npm_raw_path;' rgone/nginx.conf
+for nginx_var in '$http_host' '$remote_addr' '$scheme' '$request_uri'; do
+    grep -Fq "$nginx_var" rgone/nginx.conf
+done
 grep -Fxq "RGONE_PYTHON_IMAGE=$RGONE_PYTHON_IMAGE" rgone/.env
 grep -Fxq "RGONE_NGINX_IMAGE=$RGONE_NGINX_IMAGE" rgone/.env
 grep -Fxq "RGONE_VERDACCIO_IMAGE=$RGONE_VERDACCIO_IMAGE" rgone/.env
@@ -142,20 +153,28 @@ for key in APP_SECRET_KEY JWT_SECRET; do
 done
 
 env_checksum="$(sha256sum rgone/.env)"
-printf '# local configuration\n' >> rgone/nginx.conf
+printf '# local configuration\n' >> rgone/nginx.conf.template
 printf 'existing data\n' > rgone/data/sentinel
 printf '# local compose settings\n' >> rgone/compose.yaml
 sed -i -e 's|^    working_dir: /$|    working_dir: /srv/rgone/current|' \
     -e '/^        cd \/srv\/rgone\/current$/d' rgone/compose.yaml
 legacy_compose_checksum="$(sha256sum < rgone/compose.yaml)"
 mkdir -- "$DOCKER_TEST_RELEASE/current"
-sh rgone/install.sh
+DOCKER_TEST_NETWORK_EXISTS=1 sh rgone/install.sh
 test ! -e "$DOCKER_TEST_RELEASE/current"
 test "$legacy_compose_checksum" = "$(sha256sum < rgone/compose.yaml.before-release-fix)"
 grep -Fxq '    working_dir: /' rgone/compose.yaml
 test "$(grep -Fxc '        cd /srv/rgone/current' rgone/compose.yaml)" -eq 1
 grep -Fxq '# local compose settings' rgone/compose.yaml
-bash rgone/install.sh </dev/null
+sed -i 's|^CAPABILITY_HUB_UPSTREAM=.*|CAPABILITY_HUB_UPSTREAM=10.0.0.5:8002|' rgone/.env
+DOCKER_TEST_NETWORK_EXISTS=1 bash rgone/install.sh </dev/null
+grep -Fq 'set $hub_core 10.0.0.5:8002;' rgone/nginx.conf
+for nginx_var in '$http_host' '$remote_addr' '$scheme' '$request_uri'; do
+    grep -Fq "$nginx_var" rgone/nginx.conf
+done
+sed -i 's|^CAPABILITY_HUB_UPSTREAM=.*|CAPABILITY_HUB_UPSTREAM=hub-core:8080|' rgone/.env
+env_checksum="$(sha256sum rgone/.env)"
+DOCKER_TEST_NETWORK_EXISTS=1 bash rgone/install.sh </dev/null
 test "$(grep -Fxc '        cd /srv/rgone/current' rgone/compose.yaml)" -eq 1
 test "$env_checksum" = "$(sha256sum rgone/.env)"
 grep -Fxq '# local configuration' rgone/nginx.conf
@@ -266,6 +285,7 @@ services:
   backend:
     image: python:3.11-slim-bookworm
 LEGACY_COMPOSE
+rm -f rgone/nginx.conf.template
 cat > rgone/nginx.conf <<'LEGACY_NGINX'
 server {
     listen 80;
@@ -277,7 +297,8 @@ sh rgone/install.sh > upgrade.log 2>&1
 test -n "$(find rgone -maxdepth 1 -name 'compose.yaml.bak.*' -print -quit)"
 test -n "$(find rgone -maxdepth 1 -name 'nginx.conf.bak.*' -print -quit)"
 grep -Fq 'verdaccio:' rgone/compose.yaml
-grep -Fq 'rgone-net' rgone/compose.yaml
+grep -Fq 'rgone-shared-net' rgone/compose.yaml
+grep -Fq 'map $request_uri $npm_raw_path' rgone/nginx.conf
 grep -Fq '/npm/' rgone/nginx.conf
 grep -Fq '/mcp' rgone/nginx.conf
 grep -Fq 'Backed up legacy compose.yaml' upgrade.log

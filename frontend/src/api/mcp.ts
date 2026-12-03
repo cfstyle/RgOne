@@ -106,13 +106,8 @@ function handleUnauthorized(scope: McpAuthScope): McpEngineError {
     )
   }
   const authStore = useAuthStore()
-  authStore.logoutEmployee()
-  window.dispatchEvent(
-    new CustomEvent('rgone:open-login', {
-      detail: { mode: 'employee' },
-    })
-  )
-  return new McpEngineError('登录状态已失效，请重新登录', 401, false)
+  authStore.handleSessionExpired()
+  return new McpEngineError('登录已过期，请重新登录', 401, false)
 }
 
 function buildUrl(

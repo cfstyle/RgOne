@@ -25,6 +25,7 @@ fi
 
 start_and_check() {
     local started_at
+    docker network inspect rgone-shared-net >/dev/null 2>&1 || docker network create rgone-shared-net
     started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if ! "${compose[@]}" up -d --wait "$@"; then
         "${compose[@]}" ps -a >&2 || true
@@ -180,7 +181,7 @@ done
 upgrade_stamp="$(date +%Y%m%d_%H%M%S)"
 if [[ ! -e compose.yaml ]]; then
     cp -- incoming/app/compose.yaml compose.yaml
-elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-net' compose.yaml; then
+elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-shared-net' compose.yaml; then
     backup_compose="compose.yaml.bak.${upgrade_stamp}"
     while [[ -e "$backup_compose" ]]; do
         backup_compose="compose.yaml.bak.${upgrade_stamp}.$$"
@@ -190,16 +191,24 @@ elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-net' compose.yaml; 
     printf '==> [UPGRADE] Backed up legacy compose.yaml -> %s (replaced with new version)\n' "$backup_compose"
 fi
 
-if [[ ! -e nginx.conf ]]; then
-    cp -- incoming/app/nginx.conf nginx.conf
-elif ! grep -q '/npm/' nginx.conf || ! grep -q '/mcp' nginx.conf; then
-    backup_nginx="nginx.conf.bak.${upgrade_stamp}"
+if [[ ! -e nginx.conf.template ]]; then
+    if [[ -e nginx.conf ]] && { ! grep -q '/npm/' nginx.conf || ! grep -q '/mcp' nginx.conf; }; then
+        backup_nginx="nginx.conf.bak.${upgrade_stamp}"
+        while [[ -e "$backup_nginx" ]]; do
+            backup_nginx="nginx.conf.bak.${upgrade_stamp}.$$"
+        done
+        cp -p -- nginx.conf "$backup_nginx"
+        printf '==> [UPGRADE] Backed up legacy nginx.conf -> %s (replaced with template)\n' "$backup_nginx"
+    fi
+    cp -- incoming/app/nginx.conf.template nginx.conf.template
+elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template; then
+    backup_nginx="nginx.conf.template.bak.${upgrade_stamp}"
     while [[ -e "$backup_nginx" ]]; do
-        backup_nginx="nginx.conf.bak.${upgrade_stamp}.$$"
+        backup_nginx="nginx.conf.template.bak.${upgrade_stamp}.$$"
     done
-    cp -p -- nginx.conf "$backup_nginx"
-    cp -- incoming/app/nginx.conf nginx.conf
-    printf '==> [UPGRADE] Backed up legacy nginx.conf -> %s (replaced with new version)\n' "$backup_nginx"
+    cp -p -- nginx.conf.template "$backup_nginx"
+    cp -- incoming/app/nginx.conf.template nginx.conf.template
+    printf '==> [UPGRADE] Backed up legacy nginx.conf.template -> %s (replaced with new version)\n' "$backup_nginx"
 fi
 
 if [[ -f incoming/app/backup-sqlite.sh ]]; then
@@ -237,6 +246,10 @@ if [[ ! -e .env ]]; then
                 value="$(od -An -v -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
                 printf '%s%s\n' "$line" "$value"
                 ;;
+            CAPABILITY_HUB_INTERNAL_SECRET=)
+                value="$(od -An -v -N16 -tx1 /dev/urandom | tr -d '[:space:]')"
+                printf '%s%s\n' "$line" "$value"
+                ;;
             INIT_ADMIN_PASSWORD=)
                 printf 'INIT_ADMIN_PASSWORD="%s"\n' "$encoded_admin_password"
                 ;;
@@ -265,6 +278,42 @@ if [[ "$port" != "$configured_port" ]]; then
 fi
 export RGONE_PORT="$port"
 
+read_env_var() {
+    local key="$1"
+    awk -v k="$key" '
+        /^[[:space:]]*(#|$)/ { next }
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
+            idx = index(line, "=")
+            if (idx == 0) next
+            name = substr(line, 1, idx - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            if (name != k) next
+            val = substr(line, idx + 1)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+            if ((val ~ /^".*"$/) || (val ~ /^\047.*\047$/)) {
+                val = substr(val, 2, length(val) - 2)
+            } else {
+                sub(/[[:space:]]+#.*/, "", val)
+                gsub(/[[:space:]]+$/, "", val)
+            }
+            found = val
+        }
+        END { printf "%s", found }
+    ' .env
+}
+
+capability_hub_upstream="$(read_env_var CAPABILITY_HUB_UPSTREAM)"
+capability_hub_upstream="${capability_hub_upstream:-hub-core:8080}"
+export CAPABILITY_HUB_UPSTREAM="$capability_hub_upstream"
+if ! command -v envsubst >/dev/null 2>&1; then
+    echo "envsubst is required to render nginx.conf from nginx.conf.template." >&2
+    exit 1
+fi
+envsubst '${CAPABILITY_HUB_UPSTREAM}' < nginx.conf.template > nginx.conf
+
 "${compose[@]}" config --quiet
 mkdir -p -- data/verdaccio/storage/data data/storage/plugins
 docker run --rm --pull=never --network none --user 0 \
@@ -292,32 +341,6 @@ docker run --rm --pull=never --network none --user 0 \
         fi
     fi
 '
-read_env_var() {
-    local key="$1"
-    awk -v k="$key" '
-        /^[[:space:]]*(#|$)/ { next }
-        {
-            line = $0
-            sub(/\r$/, "", line)
-            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
-            idx = index(line, "=")
-            if (idx == 0) next
-            name = substr(line, 1, idx - 1)
-            gsub(/[[:space:]]+$/, "", name)
-            if (name != k) next
-            val = substr(line, idx + 1)
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-            if ((val ~ /^".*"$/) || (val ~ /^\047.*\047$/)) {
-                val = substr(val, 2, length(val) - 2)
-            } else {
-                sub(/[[:space:]]+#.*/, "", val)
-                gsub(/[[:space:]]+$/, "", val)
-            }
-            found = val
-        }
-        END { printf "%s", found }
-    ' .env
-}
 verdaccio_user="$(read_env_var VERDACCIO_AUTH_USERNAME)"
 verdaccio_pass="$(read_env_var VERDACCIO_AUTH_PASSWORD)"
 if [[ -n "$verdaccio_user" && -n "$verdaccio_pass" && ! -s data/verdaccio/storage/htpasswd ]]; then
@@ -344,4 +367,12 @@ start_and_check
 
 echo "RgOne installed. Published address:"
 "${compose[@]}" port nginx 80
-echo "Initial administrator settings are in .env (INIT_ADMIN_USERNAME and INIT_ADMIN_PASSWORD)."
+echo "Note: rgone-app-release-1 showing 'Exited (0)' is normal (frontend assets & built-in plugins init completed), not a service failure."
+echo "Please check .env for default administrator credentials (INIT_ADMIN_USERNAME / INIT_ADMIN_PASSWORD) and CAPABILITY_HUB_UPSTREAM (current: $CAPABILITY_HUB_UPSTREAM)."
+internal_secret_val="$(read_env_var CAPABILITY_HUB_INTERNAL_SECRET)"
+if [[ -n "$internal_secret_val" ]]; then
+    echo "Notice: Sync CAPABILITY_HUB_INTERNAL_SECRET in .env to Admin -> MCP Capability Hub -> rgone-portal -> Environment Config (RGONE_INTERNAL_SECRET)."
+else
+    echo "WARNING: CAPABILITY_HUB_INTERNAL_SECRET is empty in .env. Please set a 32+ char secret in .env and sync it to rgone-portal (RGONE_INTERNAL_SECRET)."
+fi
+unset internal_secret_val

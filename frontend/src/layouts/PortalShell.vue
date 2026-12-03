@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Sparkles,
@@ -13,10 +13,22 @@ import {
   LayoutDashboard
 } from 'lucide-vue-next'
 import { MdButton } from '@/components/m3'
+import LoginModal from '@/components/LoginModal.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 
 const router = useRouter()
+const authStore = useAuthStore()
 const themeStore = useThemeStore()
+
+watch(
+  () => authStore.isEmployeeLoggedIn,
+  (loggedIn, prev) => {
+    if (loggedIn && !prev && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('rgone:auth-restored'))
+    }
+  }
+)
 
 const isScrolled = ref(false)
 const mobileMenuOpen = ref(false)
@@ -195,6 +207,10 @@ onUnmounted(() => {
         </div>
       </div>
     </footer>
+    <LoginModal
+      v-model="authStore.loginModalVisible"
+      :default-mode="authStore.loginModalMode"
+    />
   </div>
 </template>
 

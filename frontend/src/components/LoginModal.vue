@@ -212,7 +212,7 @@ async function handleLogin() {
 <template>
   <AdaptiveModal
     :model-value="modelValue"
-    :title="employeeOnly ? '小秘书登录' : '统一登录认证'"
+    :title="employeeOnly ? '登录' : '统一登录认证'"
     max-width="440px"
     @update:model-value="emit('update:modelValue', $event)"
   >

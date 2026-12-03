@@ -277,6 +277,7 @@ export interface PortalOverview {
   tools_count: number
   total_calls: number
   active_services_count: number
+  my_mcp_count?: number
   health_rate: number
   daily_trends: PortalTrendItem[]
 }
@@ -317,7 +318,10 @@ export interface UserMcpDetail {
   credential_version: number
   approved_tools: string[]
   pending_tools: string[]
+  risk_level?: RiskLevel | string
+  access_status?: string
   user_enabled?: boolean
+  effective_enabled?: boolean
   updated_at?: string
 }
 
@@ -333,7 +337,10 @@ export interface PortalCapabilityCard {
   auth_guide?: string
   auth_entry_url?: string
   credential_schema?: ServiceCredentialSchema | null
+  risk_level?: RiskLevel | string
+  access_status?: string
   user_enabled?: boolean
+  effective_enabled?: boolean
   call_count: number
   recent_calls_7d: number
   last_active_at: string | null
@@ -450,7 +457,10 @@ export interface McpBindingResponse {
 export interface McpToggleResponse {
   status: string
   service_id: string
+  risk_level?: string
+  access_status?: string
   user_enabled: boolean
+  effective_enabled?: boolean
   updated_at?: string
 }
 

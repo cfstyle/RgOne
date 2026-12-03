@@ -67,4 +67,22 @@ async function portalFromMarket(market, options = {}) {
   return fallbackOrigins[0]
 }
 
-module.exports = { workbenchUrl, receivedPrompt, portalFromMarket }
+const WORKBENCH_ACTIVATED_EVENT = 'rgone:workbench:activated'
+
+function notifyWorkbenchActivated(frameWindow, targetOrigin) {
+  if (!frameWindow || typeof frameWindow.postMessage !== 'function' || !targetOrigin) return false
+  try {
+    frameWindow.postMessage({ type: WORKBENCH_ACTIVATED_EVENT }, targetOrigin)
+    return true
+  } catch {
+    return false
+  }
+}
+
+module.exports = {
+  WORKBENCH_ACTIVATED_EVENT,
+  workbenchUrl,
+  receivedPrompt,
+  portalFromMarket,
+  notifyWorkbenchActivated,
+}
