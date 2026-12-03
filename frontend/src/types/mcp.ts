@@ -433,6 +433,7 @@ export interface PortalCapabilityDetail {
   auth_entry_url: string
   credential_schema?: ServiceCredentialSchema | null
   usage_examples: string[]
+  quickstart_markdown?: string
   gateway_url: string
   protocol: string
   tools: PortalToolItem[]

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { Compass, Plug } from 'lucide-vue-next'
+import { BookOpen, Compass, Plug } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import {
   getPortalCapabilities,
@@ -12,9 +12,10 @@ import {
 } from '@/api/mcp'
 import { AdaptiveModal, MdButton, MdInput, MdSwitch } from '@/components/m3'
 import McpApplyModal from '@/components/mcp/McpApplyModal.vue'
+import McpQuickstartGuide from '@/components/mcp/McpQuickstartGuide.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
-import type { CredentialFieldSchema, PortalCapabilityCard, UserMcpDetail } from '@/types/mcp'
+import type { CredentialFieldSchema, PortalCapabilityCard, PortalCapabilityDetail, UserMcpDetail } from '@/types/mcp'
 import {
   computeEffectiveEnabled,
   getCapabilityAccessBadge,
@@ -52,6 +53,13 @@ const applyModalVisible = ref(false)
 const applyServiceId = ref('')
 const applyAccessStatus = ref('')
 const applyExistingBinding = ref<UserMcpDetail | null>(null)
+
+// 快速上手用法弹窗
+const guideModalVisible = ref(false)
+const guideLoading = ref(false)
+const guideError = ref('')
+const guideServiceName = ref('')
+const guideDetail = ref<PortalCapabilityDetail | null>(null)
 
 let session = new AbortController()
 
@@ -242,6 +250,29 @@ async function handleApplySubmitted() {
   await load(session.signal)
 }
 
+async function openGuide(item: WorkbenchMcpItem) {
+  guideServiceName.value = item.service_name
+  guideDetail.value = null
+  guideError.value = ''
+  guideModalVisible.value = true
+  guideLoading.value = true
+  const { signal } = session
+  try {
+    const detail = await getPortalCapabilityDetail(item.service_id, signal, true)
+    if (!signal.aborted) {
+      guideDetail.value = detail
+    }
+  } catch {
+    if (!signal.aborted) {
+      guideError.value = '暂时无法读取该能力的快速上手教程，请稍后重试'
+    }
+  } finally {
+    if (!signal.aborted) {
+      guideLoading.value = false
+    }
+  }
+}
+
 async function toggle(item: WorkbenchMcpItem, enabled: boolean) {
   if (pending.value) return
   const { signal } = session
@@ -396,6 +427,16 @@ async function saveBinding() {
 
         <div class="mcp-card__ops">
           <MdButton
+            variant="text"
+            class="mcp-card__guide-btn"
+            :disabled="loading"
+            :aria-label="`查看 ${service.service_name} 用法`"
+            @click="openGuide(service)"
+          >
+            <BookOpen :size="13" />
+            <span>用法</span>
+          </MdButton>
+          <MdButton
             v-if="getCapabilitySwitchAction(service) === 'apply'"
             variant="tonal"
             class="mcp-card__cfg-btn"
@@ -453,6 +494,28 @@ async function saveBinding() {
       :isolate-unauthorized="true"
       @submitted="handleApplySubmitted"
     />
+
+    <AdaptiveModal
+      v-model="guideModalVisible"
+      :title="guideServiceName ? `${guideServiceName} · 快速上手` : '快速上手'"
+    >
+      <div v-if="guideLoading" class="mcp-guide-state">
+        正在加载快速上手教程...
+      </div>
+      <div v-else-if="guideError" class="mcp-workbench__error" role="alert">
+        {{ guideError }}
+      </div>
+      <McpQuickstartGuide
+        v-else
+        :quickstart-markdown="guideDetail?.quickstart_markdown"
+        :usage-examples="guideDetail?.usage_examples"
+        :embed="embed"
+        :service-name="guideServiceName"
+      />
+      <template #actions>
+        <MdButton variant="text" @click="guideModalVisible = false">关闭</MdButton>
+      </template>
+    </AdaptiveModal>
   </section>
 </template>
 
@@ -664,6 +727,20 @@ async function saveBinding() {
   height: 30px;
   padding: 0 11px;
   font-size: 12px;
+}
+
+.mcp-card__guide-btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  gap: 4px;
+  color: var(--md-sys-color-primary);
+}
+
+.mcp-guide-state {
+  padding: 16px 4px;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 .mcp-workbench__hint {

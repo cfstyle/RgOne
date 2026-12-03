@@ -40,6 +40,7 @@ import MdCard from '@/components/m3/MdCard.vue'
 import MdDrawer from '@/components/m3/MdDrawer.vue'
 import MdSwitch from '@/components/m3/MdSwitch.vue'
 import McpApplyModal from '@/components/mcp/McpApplyModal.vue'
+import McpQuickstartGuide from '@/components/mcp/McpQuickstartGuide.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -588,8 +589,11 @@ function resetFilters() {
   void loadCapabilities()
 }
 
+const detailActiveTab = ref<'quickstart' | 'tools'>('quickstart')
+
 async function openDetailDrawer(id: string) {
   detailDrawerVisible.value = true
+  detailActiveTab.value = 'quickstart'
   loadingDetail.value = true
   expandedTools.value = new Set()
   selectedToolIdsForApply.value = new Set()
@@ -1376,27 +1380,36 @@ onBeforeUnmount(() => {
           </div>
         </MdCard>
 
-        <div v-if="filteredUsageExamples.length" class="examples-section">
-          <h3 class="section-title">
-            <MessageSquare :size="17" />
-            <span>推荐提问方式与适用场景</span>
-          </h3>
-          <div class="examples-list">
-            <div
-              v-for="(example, eIdx) in filteredUsageExamples"
-              :key="eIdx"
-              class="example-pill-item"
-            >
-              <span>{{ example }}</span>
-              <MdButton variant="text" @click="copyText(example, '示例提问')">
-                <Copy :size="13" />
-              </MdButton>
-            </div>
-          </div>
+        <div class="detail-tabs" role="tablist" aria-label="能力详情视图切换">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="detailActiveTab === 'quickstart'"
+            :class="['detail-tab-btn', { 'is-active': detailActiveTab === 'quickstart' }]"
+            @click="detailActiveTab = 'quickstart'"
+          >
+            快速上手
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="detailActiveTab === 'tools'"
+            :class="['detail-tab-btn', { 'is-active': detailActiveTab === 'tools' }]"
+            @click="detailActiveTab = 'tools'"
+          >
+            工具与技术细节 ({{ currentDetail.tools.length }})
+          </button>
         </div>
 
+        <McpQuickstartGuide
+          v-if="detailActiveTab === 'quickstart'"
+          :quickstart-markdown="currentDetail.quickstart_markdown"
+          :usage-examples="filteredUsageExamples"
+          :service-name="currentDetail.name"
+        />
+
         <!-- 工具列表与权限申请勾选 -->
-        <div class="tools-section">
+        <div v-else class="tools-section">
           <div class="tools-header">
             <h3 class="section-title">
               <Wrench :size="17" />
@@ -2749,6 +2762,36 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.detail-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  align-self: flex-start;
+}
+
+.detail-tab-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 6px 14px;
+  border-radius: var(--md-sys-shape-corner-full);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.detail-tab-btn.is-active {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-weight: 600;
 }
 
 .detail-title-row {
