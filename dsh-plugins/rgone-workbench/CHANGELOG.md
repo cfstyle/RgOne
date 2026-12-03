@@ -1,0 +1,7 @@
+# 变更日志 (@rgone/workbench)
+
+## v1.0.13 (2026-12-03)
+
+- 修复侧边栏磁贴面板展开动画期间初始 `0x0` 布局导致的概率白屏问题：新增 `frameVisible` 状态与 `50ms / 150ms / 350ms / 600ms` 阶梯校准，并监听 `transitionend` / `animationend` 事件自动对齐。
+- 优化常驻保活页面统计数据不更新问题：宿主窗口激活、可见或切回工作台面板时向内嵌 iframe 派发 `rgone:workbench:activated` 激活事件以触发静默刷新。
+- 新增同源防偏航兜底 `ensureEmbedRoute()`：当嵌入态 iframe 偏离 `/embed/workbench` 且面板重新激活时自动拉回目标工作台地址。

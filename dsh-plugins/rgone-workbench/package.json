@@ -1,6 +1,6 @@
 {
   "name": "@rgone/workbench",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "在 DeepSeek Harness 中内嵌 RgOne 个人工作台与业务磁贴",
   "license": "UNLICENSED",
   "exports": {
