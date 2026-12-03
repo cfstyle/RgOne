@@ -39,12 +39,12 @@ import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
 import MdDrawer from '@/components/m3/MdDrawer.vue'
 import MdSwitch from '@/components/m3/MdSwitch.vue'
+import McpApplyModal from '@/components/mcp/McpApplyModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
 import { buildMcpPatchSnippet } from '@/utils/cordisPatch'
 import {
-  createPortalPermissionRequest,
   getMcpErrorMessage,
   getPortalCapabilities,
   getPortalCapabilityDetail,
@@ -68,7 +68,6 @@ import type {
   UserMcpDetail,
 } from '@/types/mcp'
 import {
-  buildPermissionRequestPayload,
   computeEffectiveEnabled,
   countEffectiveEnabledCapabilities,
   getCapabilityAccessBadge,
@@ -76,8 +75,6 @@ import {
   getMyMcpStatusLabel,
   getMyMcpStatusTone,
   isServiceUnavailable,
-  selectedToolsRequireCredentials,
-  validateCredentialFormForSelectedTools,
 } from './mcpStatus'
 
 const toast = useToast()
@@ -128,11 +125,10 @@ const myGrantedToolIds = ref<Set<string>>(new Set())
 // 权限申请弹窗
 const selectedToolIdsForApply = ref<Set<string>>(new Set())
 const applyModalVisible = ref(false)
-const openingApplyModal = ref(false)
-const applyReason = ref('')
-const submittingApply = ref(false)
-const applyCredentialForm = ref<Record<string, string>>({})
-const showCustomCredInApply = ref(false)
+const applyModalServiceId = ref('')
+const applyModalDetail = ref<PortalCapabilityDetail | null>(null)
+const applyModalInitialToolIds = ref<string[]>([])
+const applyModalAccessStatus = ref('')
 
 // 申请记录抽屉
 const myRequestsDrawerVisible = ref(false)
@@ -159,21 +155,18 @@ const pendingRequestsCount = computed(() =>
 )
 
 const currentServiceExistingBinding = computed(() => {
-  if (!currentDetail.value || !myMcpsList.value.length) return null
+  const targetId = applyModalServiceId.value || currentDetail.value?.id
+  if (!targetId || !myMcpsList.value.length) return null
   return (
     myMcpsList.value.find(
       (item) =>
-        item.service_id === currentDetail.value?.id &&
+        item.service_id === targetId &&
         (item.credential_status === 'saved' ||
           item.credential_status === 'verified' ||
           item.credential_status === 'active')
     ) || null
   )
 })
-
-const selectedRequiresCredentials = computed(() =>
-  selectedToolsRequireCredentials(currentDetail.value, selectedToolIdsForApply.value)
-)
 
 function isInternalGatewayCandidate(raw: string): boolean {
   try {
@@ -264,18 +257,6 @@ const generatedNaturalLanguagePrompt = computed(() => {
 - 鉴权: 请保留 Authorization 请求头，由我在客户端填写 Bearer Token。
 - 说明: ${desc}
 如果客户端是 DeepSeek Harness，请使用 RgOne 下载的 cordis.patch.yml。配置完成后重新加载 MCP 工具列表。`
-})
-
-const selectedToolsSummary = computed(() => {
-  if (!currentDetail.value) return []
-  return currentDetail.value.tools
-    .filter((tool) => selectedToolIdsForApply.value.has(getToolKey(tool)))
-    .map((tool) => ({
-      id: getToolKey(tool),
-      name: getToolBusinessTitle(tool),
-      techName: tool.name,
-      risk: tool.risk_level,
-    }))
 })
 
 const selectableToolsCount = computed(() => {
@@ -612,8 +593,6 @@ async function openDetailDrawer(id: string) {
   loadingDetail.value = true
   expandedTools.value = new Set()
   selectedToolIdsForApply.value = new Set()
-  applyCredentialForm.value = {}
-  showCustomCredInApply.value = false
   try {
     currentDetail.value = await getPortalCapabilityDetail(id)
     if (isLoggedIn.value) {
@@ -644,61 +623,21 @@ function openApplyModal() {
     toast.warning('请先勾选需要申请开通的功能')
     return
   }
-  applyReason.value = ''
-  applyCredentialForm.value = {}
-  showCustomCredInApply.value = false
+  applyModalServiceId.value = currentDetail.value?.id || ''
+  applyModalDetail.value = currentDetail.value
+  applyModalInitialToolIds.value = Array.from(selectedToolIdsForApply.value)
+  applyModalAccessStatus.value = ''
   applyModalVisible.value = true
 }
 
-async function submitPermissionApplication() {
-  if (!currentDetail.value) return
-  if (!applyReason.value.trim()) {
-    toast.warning('请填写业务申请说明')
-    return
+async function handleApplySubmitted(serviceId: string) {
+  const submittedCap = capabilities.value.find((item) => item.id === serviceId)
+  if (submittedCap) {
+    submittedCap.access_status = 'pending'
+    submittedCap.effective_enabled = false
   }
-  const hasExisting = Boolean(currentServiceExistingBinding.value)
-  const credCheck = validateCredentialFormForSelectedTools(
-    currentDetail.value,
-    selectedToolIdsForApply.value,
-    hasExisting,
-    showCustomCredInApply.value,
-    applyCredentialForm.value
-  )
-  if (!credCheck.valid) {
-    toast.warning(`请填写必填业务凭据: ${credCheck.missingFieldLabel}`)
-    return
-  }
-
-  const payload = buildPermissionRequestPayload({
-    userId: currentUserId.value,
-    userName: currentUserName.value,
-    detail: currentDetail.value,
-    selectedToolIds: selectedToolIdsForApply.value,
-    reason: applyReason.value,
-    hasExistingBinding: hasExisting,
-    showCustomCredInApply: showCustomCredInApply.value,
-    credentialForm: applyCredentialForm.value,
-  })
-
-  submittingApply.value = true
-  try {
-    await createPortalPermissionRequest(payload)
-    toast.success('权限申请已提交，待管理员审批通过后即可使用')
-    const submittedCap = capabilities.value.find((item) => item.id === currentDetail.value?.id)
-    if (submittedCap) {
-      submittedCap.access_status = 'pending'
-      submittedCap.effective_enabled = false
-    }
-    applyModalVisible.value = false
-    selectedToolIdsForApply.value = new Set()
-    applyCredentialForm.value = {}
-    showCustomCredInApply.value = false
-    await Promise.all([loadUserConfigAndGrants(), loadCapabilities(), loadOverview()])
-  } catch (err: unknown) {
-    toast.error(getMcpErrorMessage(err, '提交申请失败，请稍后重试'))
-  } finally {
-    submittingApply.value = false
-  }
+  selectedToolIdsForApply.value = new Set()
+  await Promise.all([loadUserConfigAndGrants(), loadCapabilities(), loadOverview()])
 }
 
 function handleMenuMyMcps() {
@@ -803,8 +742,7 @@ function openAccessModalFromDetail() {
   handleAccessClick(cap)
 }
 
-async function openQuickApplyModal(cap: PortalCapabilityCard) {
-  if (openingApplyModal.value) return
+function openQuickApplyModal(cap: PortalCapabilityCard) {
   if (!isLoggedIn.value) {
     pendingApplyAfterLogin.value = true
     toast.info('提交功能权限申请需先登录小秘书工号')
@@ -815,41 +753,11 @@ async function openQuickApplyModal(cap: PortalCapabilityCard) {
     toast.info('该能力权限申请正在审批中，请耐心等待')
     return
   }
-  openingApplyModal.value = true
-  try {
-    const detail = await getPortalCapabilityDetail(cap.id)
-    currentDetail.value = detail
-    const tools = detail.tools || []
-    const nextSelected = new Set<string>()
-    for (const tool of tools) {
-      if (!isToolL0(tool) && !isToolGranted(tool)) {
-        nextSelected.add(getToolKey(tool))
-      }
-    }
-    if (
-      nextSelected.size === 0 &&
-      (cap.access_status === 'unapplied' || cap.access_status === 'rejected')
-    ) {
-      for (const tool of tools) {
-        if (!isToolL0(tool)) {
-          nextSelected.add(getToolKey(tool))
-        }
-      }
-    }
-    if (nextSelected.size === 0) {
-      toast.info('该能力当前无待申请的高风险工具')
-      return
-    }
-    selectedToolIdsForApply.value = nextSelected
-    applyReason.value = ''
-    applyCredentialForm.value = {}
-    showCustomCredInApply.value = false
-    applyModalVisible.value = true
-  } catch (err: unknown) {
-    toast.error(getMcpErrorMessage(err, '获取能力详情失败，请稍后重试'))
-  } finally {
-    openingApplyModal.value = false
-  }
+  applyModalServiceId.value = cap.id
+  applyModalDetail.value = null
+  applyModalInitialToolIds.value = []
+  applyModalAccessStatus.value = cap.access_status || ''
+  applyModalVisible.value = true
 }
 
 function handleCardSwitchChange(cap: PortalCapabilityCard, val: boolean) {
@@ -1602,109 +1510,16 @@ onBeforeUnmount(() => {
     </MdDrawer>
 
     <!-- 3. 提交权限申请弹窗 -->
-    <AdaptiveModal
+    <McpApplyModal
       v-model="applyModalVisible"
-      title="申请开通敏感业务工具"
-      description="审批通过后，Hub 会按当前权限提供工具。请在客户端重新加载工具列表。"
-      max-width="580px"
-    >
-      <div v-if="currentDetail" class="apply-modal-body">
-        <div class="selected-tools-summary">
-          <span class="summary-label">待开通工具 ({{ selectedToolsSummary.length }})</span>
-          <div class="selected-tools-tags">
-            <span v-for="t in selectedToolsSummary" :key="t.id" class="selected-tool-chip">
-              {{ t.name }} ({{ t.risk }})
-            </span>
-          </div>
-        </div>
-
-        <div
-          v-if="selectedRequiresCredentials && currentDetail.credential_schema"
-          class="credential-section"
-        >
-          <div class="credential-section-title">填写专属配置（加密托管）</div>
-          <div class="credential-tip">
-            {{
-              currentDetail.credential_schema.instructions ||
-              '此服务要求填写专属业务配置，所有已获批工具将共用此加密配置。'
-            }}
-          </div>
-
-          <div v-if="currentServiceExistingBinding" class="credential-bound-card">
-            <CheckCircle2 :size="16" />
-            <span>
-              已填写专属配置:
-              <strong>{{
-                currentServiceExistingBinding.credential_summary?.display_value ||
-                currentServiceExistingBinding.credential_summary?.username ||
-                '已保存'
-              }}</strong>
-              （本次申请将自动复用）
-            </span>
-            <MdButton variant="text" @click="showCustomCredInApply = !showCustomCredInApply">
-              {{ showCustomCredInApply ? '收起修改' : '修改配置' }}
-            </MdButton>
-          </div>
-
-          <div
-            v-if="!currentServiceExistingBinding || showCustomCredInApply"
-            class="credential-inputs-grid"
-          >
-            <div
-              v-for="field in currentDetail.credential_schema.fields"
-              :key="field.field_name"
-              class="credential-input-item"
-            >
-              <label class="form-label">
-                {{ field.label }}
-                <span v-if="field.required" class="required-mark">*</span>
-              </label>
-              <input
-                v-model="applyCredentialForm[field.field_name]"
-                :type="field.field_type === 'password' ? 'password' : 'text'"
-                :placeholder="field.placeholder || field.description || `请输入${field.label}`"
-                class="form-input"
-                :class="{ mono: field.field_type === 'password' }"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div
-          v-else-if="currentDetail.id === 'db-query'"
-          class="credential-section"
-        >
-          <div class="credential-section-title">数据源统一纳管说明</div>
-          <div class="credential-tip">
-            数据源由管理员统一纳管并控制只读/表级权限，无需个人填写连接串；审批通过后即可在助手中直接查询已授权数据源。
-          </div>
-        </div>
-
-        <div class="form-item">
-          <label class="form-label">
-            申请原因 / 业务场景说明 <span class="required-mark">*</span>
-          </label>
-          <textarea
-            v-model="applyReason"
-            rows="3"
-            placeholder="请简述日常业务场景及申请理由"
-            class="form-textarea"
-          ></textarea>
-        </div>
-      </div>
-      <template #actions>
-        <div class="modal-footer-actions">
-          <MdButton variant="text" @click="applyModalVisible = false">取消</MdButton>
-          <MdButton
-            variant="filled"
-            :disabled="submittingApply || !applyReason.trim()"
-            @click="submitPermissionApplication"
-          >
-            {{ submittingApply ? '正在提交...' : '确认提交申请' }}
-          </MdButton>
-        </div>
-      </template>
-    </AdaptiveModal>
+      :service-id="applyModalServiceId"
+      :detail="applyModalDetail"
+      :initial-selected-tool-ids="applyModalInitialToolIds"
+      :granted-tool-ids="myGrantedToolIds"
+      :access-status="applyModalAccessStatus"
+      :existing-binding="currentServiceExistingBinding"
+      @submitted="handleApplySubmitted"
+    />
 
     <!-- 4. 我的申请记录抽屉 -->
     <MdDrawer v-model="myRequestsDrawerVisible" title="我的功能权限申请记录" width="600px">

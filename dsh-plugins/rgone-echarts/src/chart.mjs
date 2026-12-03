@@ -5,6 +5,7 @@ import {
 } from 'echarts/components'
 import { init, use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
+import { displayOption } from './protocol.mjs'
 
 use([
   BarChart, LineChart, PieChart, RadarChart, ScatterChart, DataZoomComponent, DatasetComponent,
@@ -24,48 +25,6 @@ function palette(host, media) {
     grid: read('--dsw-alias-border-l1', dark ? '#565963' : '#d7d9e0'),
     background: read('--dsw-alias-bg-base', dark ? '#1c1e23' : '#ffffff'),
   }
-}
-
-function component(value, style) {
-  return Array.isArray(value) ? value.map(item => style(item ?? {})) : style(value ?? {})
-}
-
-function displayOption(option, colors) {
-  const styleText = value => ({
-    ...value,
-    textStyle: { ...value.textStyle, color: colors.foreground },
-  })
-  const axis = value => ({
-    ...value,
-    nameTextStyle: { ...value.nameTextStyle, color: colors.foreground },
-    axisLabel: { ...value.axisLabel, color: colors.foreground },
-    axisLine: { ...value.axisLine, lineStyle: { ...value.axisLine?.lineStyle, color: colors.grid } },
-    splitLine: { ...value.splitLine, lineStyle: { ...value.splitLine?.lineStyle, color: colors.grid } },
-  })
-  const rendered = {
-    ...styleText(option),
-    backgroundColor: colors.background,
-    tooltip: component(option.tooltip, item => ({
-      ...styleText(item),
-      // Canvas rich text keeps MCP output out of an HTML tooltip.
-      renderMode: 'richText',
-      confine: true,
-      backgroundColor: colors.background,
-      borderColor: colors.grid,
-      ...(typeof item.formatter === 'string' ? { formatter: item.formatter.replace(/<br\s*\/?>/gi, '\n') } : {}),
-    })),
-  }
-  for (const key of ['xAxis', 'yAxis', 'radiusAxis', 'angleAxis', 'radar']) {
-    if (option[key]) rendered[key] = component(option[key], axis)
-  }
-  if (option.title) {
-    rendered.title = component(option.title, item => ({
-      ...styleText(item),
-      subtextStyle: { ...item.subtextStyle, color: colors.foreground },
-    }))
-  }
-  if (option.legend) rendered.legend = component(option.legend, styleText)
-  return rendered
 }
 
 export function attachChart(host, option, onError) {

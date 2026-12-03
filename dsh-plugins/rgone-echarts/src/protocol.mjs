@@ -174,3 +174,96 @@ export function parseJsonFenceChart(code, streaming = false) {
   const option = sanitizeOption(json)
   return option ? { option, title: titleFrom(option), label: '' } : undefined
 }
+
+function component(value, style) {
+  return Array.isArray(value) ? value.map(item => style(item ?? {})) : style(value ?? {})
+}
+
+function hasText(value) {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isWhiteColor(value) {
+  return typeof value === 'string' && /^(?:#fff(?:fff)?|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))$/i.test(value.trim())
+}
+
+function sanitizeToolbox(toolbox) {
+  if (!toolbox || typeof toolbox !== 'object') return undefined
+  if (!toolbox.feature || typeof toolbox.feature !== 'object') return toolbox
+  const { saveAsImage: _ignored, ...restFeatures } = toolbox.feature
+  if (Object.keys(restFeatures).length === 0) return undefined
+  return { ...toolbox, feature: restFeatures }
+}
+
+/** Normalize theme tokens and enforce universal cartesian/pie layout guardrails. */
+export function displayOption(option, colors) {
+  const styleText = value => ({
+    ...value,
+    textStyle: { ...value.textStyle, color: colors.foreground },
+  })
+  const axis = value => ({
+    ...value,
+    nameTextStyle: { ...value.nameTextStyle, color: colors.foreground },
+    axisLabel: { ...value.axisLabel, color: colors.foreground },
+    axisLine: { ...value.axisLine, lineStyle: { ...value.axisLine?.lineStyle, color: colors.grid } },
+    splitLine: { ...value.splitLine, lineStyle: { ...value.splitLine?.lineStyle, color: colors.grid } },
+  })
+  const rendered = {
+    ...styleText(option),
+    backgroundColor: colors.background,
+    tooltip: component(option.tooltip, item => ({
+      ...styleText(item),
+      // Canvas rich text keeps MCP output out of an HTML tooltip.
+      renderMode: 'richText',
+      confine: true,
+      backgroundColor: colors.background,
+      borderColor: colors.grid,
+      ...(typeof item.formatter === 'string' ? { formatter: item.formatter.replace(/<br\s*\/?>/gi, '\n') } : {}),
+    })),
+  }
+  const cleanToolbox = sanitizeToolbox(option.toolbox)
+  if (cleanToolbox) rendered.toolbox = cleanToolbox
+  else delete rendered.toolbox
+
+  for (const key of ['xAxis', 'yAxis', 'radiusAxis', 'angleAxis', 'radar']) {
+    if (option[key]) rendered[key] = component(option[key], axis)
+  }
+  if (option.title) {
+    rendered.title = component(option.title, item => ({
+      ...styleText(item),
+      subtextStyle: { ...item.subtextStyle, color: colors.foreground },
+    }))
+  }
+  if (option.legend) rendered.legend = component(option.legend, styleText)
+
+  if (option.xAxis || option.yAxis || option.grid) {
+    const titles = Array.isArray(option.title) ? option.title : option.title ? [option.title] : []
+    const yAxes = Array.isArray(option.yAxis) ? option.yAxis : option.yAxis ? [option.yAxis] : []
+    const hasTitle = titles.some(t => hasText(t?.text))
+    const hasSubtitle = titles.some(t => hasText(t?.subtext))
+    const hasYName = yAxes.some(y => hasText(y?.name))
+    let minTop = 24
+    if (hasSubtitle && hasYName) minTop = 104
+    else if (hasTitle && hasYName) minTop = 78
+    else if (hasSubtitle) minTop = 72
+    else if (hasTitle) minTop = 56
+
+    const patchGrid = item => {
+      const top = typeof item.top === 'number' ? Math.max(item.top, minTop) : (item.top ?? minTop)
+      return { ...item, top, containLabel: true }
+    }
+    rendered.grid = option.grid ? component(option.grid, patchGrid) : patchGrid({})
+  }
+
+  if (Array.isArray(option.series)) {
+    rendered.series = option.series.map(item => {
+      if (!item || item.type !== 'pie') return item
+      const itemStyle = item.itemStyle && typeof item.itemStyle === 'object' ? { ...item.itemStyle } : {}
+      if (isWhiteColor(itemStyle.borderColor) || (itemStyle.borderWidth && !itemStyle.borderColor)) {
+        itemStyle.borderColor = colors.background
+      }
+      return { ...item, itemStyle }
+    })
+  }
+  return rendered
+}

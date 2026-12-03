@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ARTIFACT_TYPE,
+  displayOption,
   isEchartsToolName,
   parseJsonFenceChart,
   parseMarkdownChart,
@@ -138,4 +139,34 @@ test('parseJsonFenceChart renders ECharts options in ```json fences and ignores 
   ]) {
     assert.equal(parseJsonFenceChart(ordinary), undefined)
   }
+})
+
+test('displayOption enforces cartesian grid guardrails, strips saveAsImage, and adapts pie borderColor to theme', () => {
+  const darkColors = { foreground: '#f0f1f4', grid: '#565963', background: '#1c1e23' }
+  const cartesian = displayOption({
+    title: { text: '主标题', subtext: '副标题' },
+    toolbox: { feature: { saveAsImage: { show: true } } },
+    grid: { top: 40, containLabel: false },
+    xAxis: { type: 'category', data: ['A', 'B'] },
+    yAxis: { type: 'value', name: '金额(万元)' },
+    series: [{ type: 'bar', data: [10, 20] }],
+  }, darkColors)
+  assert.equal(cartesian.grid.top, 104)
+  assert.equal(cartesian.grid.containLabel, true)
+  assert.equal(cartesian.toolbox, undefined)
+
+  const titleOnly = displayOption({
+    title: { text: '主标题' },
+    xAxis: { type: 'category', data: ['A'] },
+    yAxis: { type: 'value', name: '户数' },
+    series: [{ type: 'line', data: [5] }],
+  }, darkColors)
+  assert.equal(titleOnly.grid.top, 78)
+  assert.equal(titleOnly.grid.containLabel, true)
+
+  const pie = displayOption({
+    title: { text: '结构' },
+    series: [{ type: 'pie', itemStyle: { borderColor: '#ffffff', borderWidth: 2 }, data: [{ name: 'A', value: 1 }] }],
+  }, darkColors)
+  assert.equal(pie.series[0].itemStyle.borderColor, '#1c1e23')
 })

@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/echarts-renderer)
 
+## v1.0.4 (2026-12-03)
+
+- 在 `displayOption` 中新增通用排版护栏：对直角坐标系图表强制开启 `grid.containLabel = true`，并依据 `title.subtext` 与 `yAxis.name` 兜底抬高 `grid.top` 下限，防止标题、副标题、轴名称撞字。
+- 剥离冗余 `toolbox.feature.saveAsImage` 图标，并将饼图/环形图硬编码白色 `itemStyle.borderColor` 替换为当前主题背景色 `colors.background`。
+
 ## v1.0.3 (2026-12-03)
 
 - 新增严格 JSON 围栏解析器 `parseJsonFenceChart(code, streaming)`，仅当载荷满足 `artifact_type === 'rgone.echarts.v1'` 或含合法 ECharts `series` 类型数组时渲染图表，普通 JSON 原样保留为代码块。

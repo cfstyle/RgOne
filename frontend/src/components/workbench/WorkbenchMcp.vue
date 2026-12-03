@@ -1,28 +1,58 @@
 <script setup lang="ts">
-import { onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { Compass, Plug } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import {
-  getPortalCapabilityDetail, getPortalMyMcps, togglePortalServiceEnabled, updatePortalServiceBinding,
+  getPortalCapabilities,
+  getPortalCapabilityDetail,
+  getPortalMyGrants,
+  getPortalMyMcps,
+  togglePortalServiceEnabled,
+  updatePortalServiceBinding,
 } from '@/api/mcp'
 import { AdaptiveModal, MdButton, MdInput, MdSwitch } from '@/components/m3'
+import McpApplyModal from '@/components/mcp/McpApplyModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
-import type { CredentialFieldSchema, UserMcpDetail } from '@/types/mcp'
+import type { CredentialFieldSchema, PortalCapabilityCard, UserMcpDetail } from '@/types/mcp'
+import {
+  computeEffectiveEnabled,
+  getCapabilityAccessBadge,
+  getCapabilitySwitchAction,
+  isServiceUnavailable,
+} from '@/views/portal/mcpStatus'
+
+interface WorkbenchMcpItem extends UserMcpDetail {
+  description?: string
+}
+
+type FilterMode = 'all' | 'enabled' | 'pending_apply'
 
 const props = defineProps<{ embed?: boolean }>()
 const router = useRouter()
 const auth = useAuthStore()
 const toast = useToast()
-const services = ref<UserMcpDetail[]>([])
+
+const services = ref<WorkbenchMcpItem[]>([])
+const grantedToolIds = ref<Set<string>>(new Set())
+const filterMode = ref<FilterMode>('all')
 const loading = ref(false)
 const unavailable = ref(false)
 const pending = ref(false)
 const actionError = ref('')
-const editing = ref<UserMcpDetail>()
+
+// 凭据配置弹窗
+const editing = ref<WorkbenchMcpItem>()
 const fields = ref<CredentialFieldSchema[]>([])
 const instructions = ref('')
 const form = ref<Record<string, string>>({})
+
+// 原地权限申请弹窗
+const applyModalVisible = ref(false)
+const applyServiceId = ref('')
+const applyAccessStatus = ref('')
+const applyExistingBinding = ref<UserMcpDetail | null>(null)
+
 let session = new AbortController()
 
 const accountFields: CredentialFieldSchema[] = [
@@ -30,36 +60,117 @@ const accountFields: CredentialFieldSchema[] = [
   { field_name: 'password', label: '业务密码', field_type: 'password', secret: true, required: true },
 ]
 
-const configured = (item: UserMcpDetail) => ['saved', 'verified', 'active'].includes(item.credential_status)
-const configAction = (item: UserMcpDetail) => configured(item) ? '修改配置' : '填写配置'
+const configured = (item: WorkbenchMcpItem) => ['saved', 'verified', 'active'].includes(item.credential_status)
+const configAction = (item: WorkbenchMcpItem) => configured(item) ? '修改配置' : '填写配置'
 
-function isServiceRunning(item: UserMcpDetail): boolean {
-  return item.user_enabled !== false && item.downstream_status !== 'unavailable' && item.service_status !== 'inactive'
+function isServiceRunning(item: WorkbenchMcpItem): boolean {
+  return computeEffectiveEnabled(item) && !isServiceUnavailable(item)
 }
 
-function statusPill(item: UserMcpDetail): { label: string; tone: 'success' | 'warning' | 'neutral' } {
-  if (!item.requires_credentials) return { label: '无需配置', tone: 'neutral' }
+function statusPill(item: WorkbenchMcpItem): { label: string; tone: 'success' | 'warning' | 'neutral' | 'primary' | 'danger' } {
+  const badge = getCapabilityAccessBadge(item)
+  if (badge && getCapabilitySwitchAction(item) !== 'toggle') {
+    return badge
+  }
+  if (!item.requires_credentials) {
+    return badge ?? { label: '无需配置', tone: 'neutral' }
+  }
   if (configured(item)) return { label: '已配置', tone: 'success' }
   return { label: '待填写', tone: 'warning' }
 }
 
-function credentialSummaryText(item: UserMcpDetail): string {
+function credentialSummaryText(item: WorkbenchMcpItem): string {
   const summary = item.credential_summary
-  if (!item.requires_credentials) return ''
+  if (!item.requires_credentials || getCapabilitySwitchAction(item) !== 'toggle') return ''
   if (summary?.display_label && summary?.display_value) return `${summary.display_label}：${summary.display_value}`
   if (summary?.username) return `账号：${summary.username}`
   return ''
 }
 
+function mergeCapabilitiesAndMyMcps(
+  caps: PortalCapabilityCard[],
+  myMcps: UserMcpDetail[]
+): WorkbenchMcpItem[] {
+  const myMap = new Map<string, UserMcpDetail>()
+  for (const item of myMcps) {
+    if (item?.service_id) myMap.set(item.service_id, item)
+  }
+
+  const merged: WorkbenchMcpItem[] = []
+  const seen = new Set<string>()
+
+  for (const cap of caps) {
+    seen.add(cap.id)
+    const my = myMap.get(cap.id)
+    merged.push({
+      service_id: cap.id,
+      service_name: my?.service_name || cap.name,
+      category: my?.category || cap.category,
+      description: cap.description,
+      endpoint_url: my?.endpoint_url || '',
+      requires_credentials: my ? my.requires_credentials : Boolean(cap.credential_schema?.enabled),
+      credential_status: my?.credential_status || 'not_required',
+      service_status: my?.service_status ?? cap.status,
+      downstream_status: my?.downstream_status,
+      downstream_error: my?.downstream_error,
+      credential_summary: my?.credential_summary ?? {},
+      credential_version: my?.credential_version ?? 0,
+      approved_tools: my?.approved_tools ?? [],
+      pending_tools: my?.pending_tools ?? [],
+      risk_level: cap.risk_level ?? my?.risk_level,
+      access_status: cap.access_status ?? my?.access_status,
+      user_enabled: cap.user_enabled ?? my?.user_enabled,
+      effective_enabled: cap.effective_enabled ?? my?.effective_enabled,
+    })
+  }
+
+  for (const my of myMcps) {
+    if (!seen.has(my.service_id)) {
+      merged.push({ ...my })
+    }
+  }
+
+  return merged.sort((a, b) => {
+    const ea = computeEffectiveEnabled(a) ? 1 : 0
+    const eb = computeEffectiveEnabled(b) ? 1 : 0
+    if (ea !== eb) return eb - ea
+    return a.service_name.localeCompare(b.service_name, 'zh-CN')
+  })
+}
+
+const filteredServices = computed(() => {
+  if (filterMode.value === 'enabled') {
+    return services.value.filter(item => computeEffectiveEnabled(item))
+  }
+  if (filterMode.value === 'pending_apply') {
+    return services.value.filter(item => getCapabilitySwitchAction(item) !== 'toggle')
+  }
+  return services.value
+})
+
+const filterCounts = computed(() => ({
+  all: services.value.length,
+  enabled: services.value.filter(item => computeEffectiveEnabled(item)).length,
+  pending_apply: services.value.filter(item => getCapabilitySwitchAction(item) !== 'toggle').length,
+}))
+
 async function load(signal = session.signal) {
   loading.value = true
   unavailable.value = false
   try {
-    const items = await getPortalMyMcps(false, signal, true)
-    if (!Array.isArray(items) || items.some(item => !item || typeof item.service_id !== 'string' || typeof item.service_name !== 'string')) {
+    const userId = auth.empNo || ''
+    const [caps, myMcps, grants] = await Promise.all([
+      getPortalCapabilities({}, signal),
+      getPortalMyMcps(false, signal, true).catch(() => [] as UserMcpDetail[]),
+      userId ? getPortalMyGrants(userId, signal).catch(() => null) : Promise.resolve(null),
+    ])
+    if (!Array.isArray(caps)) {
       throw new Error('MCP 服务数据格式异常')
     }
-    if (!signal.aborted) services.value = items
+    if (!signal.aborted) {
+      services.value = mergeCapabilitiesAndMyMcps(caps, Array.isArray(myMcps) ? myMcps : [])
+      grantedToolIds.value = new Set(grants?.granted_tool_ids || [])
+    }
   } catch {
     if (!signal.aborted) unavailable.value = true
   } finally {
@@ -71,10 +182,12 @@ watch(() => auth.empToken, token => {
   session.abort()
   session = new AbortController()
   services.value = []
+  grantedToolIds.value = new Set()
   loading.value = false
   unavailable.value = false
   pending.value = false
   closeBinding()
+  applyModalVisible.value = false
   if (token) void load()
 }, { immediate: true })
 
@@ -104,7 +217,32 @@ async function discover() {
   }
 }
 
-async function toggle(item: UserMcpDetail, enabled: boolean) {
+function openApply(item: WorkbenchMcpItem) {
+  if (getCapabilitySwitchAction(item) === 'locked_pending') {
+    toast.info('该能力权限申请正在审批中，请耐心等待')
+    return
+  }
+  applyServiceId.value = item.service_id
+  applyAccessStatus.value = item.access_status || ''
+  applyExistingBinding.value = configured(item) ? item : null
+  applyModalVisible.value = true
+}
+
+function handleSwitchChange(item: WorkbenchMcpItem, enabled: boolean) {
+  const action = getCapabilitySwitchAction(item)
+  if (action === 'locked_pending') return
+  if (action === 'apply') {
+    openApply(item)
+    return
+  }
+  void toggle(item, enabled)
+}
+
+async function handleApplySubmitted() {
+  await load(session.signal)
+}
+
+async function toggle(item: WorkbenchMcpItem, enabled: boolean) {
   if (pending.value) return
   const { signal } = session
   pending.value = true
@@ -113,11 +251,10 @@ async function toggle(item: UserMcpDetail, enabled: boolean) {
     const result = await togglePortalServiceEnabled(item.service_id, enabled, { signal, isolateUnauthorized: true })
     if (!signal.aborted) {
       if (typeof result?.user_enabled !== 'boolean') throw new Error('MCP 服务状态格式异常')
-      services.value = services.value.map(service => service.service_id === item.service_id
-        ? { ...service, user_enabled: result.user_enabled } : service)
       toast.success(
         `已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，服务端立即生效；刷新 DSH 对话工具列表请重启客户端`
       )
+      await load(signal)
     }
   } catch {
     if (!signal.aborted) actionError.value = '暂时无法更新 MCP 服务状态，请重试'
@@ -126,7 +263,7 @@ async function toggle(item: UserMcpDetail, enabled: boolean) {
   }
 }
 
-async function openBinding(item: UserMcpDetail) {
+async function openBinding(item: WorkbenchMcpItem) {
   if (pending.value) return
   closeBinding()
   const { signal } = session
@@ -185,23 +322,57 @@ async function saveBinding() {
 <template>
   <section :class="['mcp-workbench', { 'mcp-workbench--compact': embed }]" aria-label="我的 MCP 快捷装配">
     <header class="mcp-workbench__header">
-      <h2>我的 MCP 快捷装配</h2>
+      <div class="mcp-workbench__title-group">
+        <h2>我的 MCP 快捷装配</h2>
+        <div class="mcp-workbench__filters" role="tablist" aria-label="筛选 MCP 服务">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="filterMode === 'all'"
+            :class="['mcp-filter-pill', { 'is-active': filterMode === 'all' }]"
+            @click="filterMode = 'all'"
+          >
+            全部 ({{ filterCounts.all }})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="filterMode === 'enabled'"
+            :class="['mcp-filter-pill', { 'is-active': filterMode === 'enabled' }]"
+            @click="filterMode = 'enabled'"
+          >
+            已启用 ({{ filterCounts.enabled }})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="filterMode === 'pending_apply'"
+            :class="['mcp-filter-pill', { 'is-active': filterMode === 'pending_apply' }]"
+            @click="filterMode = 'pending_apply'"
+          >
+            待申请 ({{ filterCounts.pending_apply }})
+          </button>
+        </div>
+      </div>
       <MdButton variant="outlined" class="mcp-workbench__discover-btn" @click="discover">
         <template #icon><Compass :size="14" /></template>
         前往能力中心发现更多
       </MdButton>
     </header>
+
     <p v-if="unavailable" class="mcp-workbench__hint" role="status">
       MCP 能力暂不可用 <MdButton variant="text" :disabled="loading || pending" @click="load()">重试</MdButton>
     </p>
     <p v-else-if="loading && !services.length" class="mcp-workbench__hint" role="status">正在加载 MCP 服务…</p>
-    <p v-else-if="!services.length" class="mcp-workbench__hint">暂无已开通的 MCP 服务。</p>
+    <p v-else-if="!filteredServices.length" class="mcp-workbench__hint">
+      {{ services.length ? '当前筛选下暂无 MCP 服务。' : '暂无已发布的 MCP 服务。' }}
+    </p>
     <p v-if="actionError && !editing" class="mcp-workbench__error" role="alert">{{ actionError }}</p>
 
-    <div v-if="!unavailable && services.length" class="mcp-workbench__grid">
-      <article v-for="service in services" :key="service.service_id" class="mcp-card">
+    <div v-if="!unavailable && filteredServices.length" class="mcp-workbench__grid">
+      <article v-for="service in filteredServices" :key="service.service_id" class="mcp-card">
         <div class="mcp-card__left">
-          <span :class="['mcp-card__icon-box', { 'is-active': service.user_enabled !== false }]">
+          <span :class="['mcp-card__icon-box', { 'is-active': computeEffectiveEnabled(service) }]">
             <Plug :size="17" aria-hidden="true" />
           </span>
           <div class="mcp-card__info">
@@ -225,7 +396,17 @@ async function saveBinding() {
 
         <div class="mcp-card__ops">
           <MdButton
-            v-if="service.requires_credentials"
+            v-if="getCapabilitySwitchAction(service) === 'apply'"
+            variant="tonal"
+            class="mcp-card__cfg-btn"
+            :disabled="pending || loading"
+            :aria-label="`申请启用 ${service.service_name}`"
+            @click="openApply(service)"
+          >
+            申请启用
+          </MdButton>
+          <MdButton
+            v-else-if="getCapabilitySwitchAction(service) === 'toggle' && service.requires_credentials"
             variant="tonal"
             class="mcp-card__cfg-btn"
             :disabled="pending || loading"
@@ -235,10 +416,10 @@ async function saveBinding() {
             {{ configAction(service) }}
           </MdButton>
           <MdSwitch
-            :model-value="service.user_enabled !== false"
-            :disabled="pending || loading"
+            :model-value="computeEffectiveEnabled(service)"
+            :disabled="pending || loading || getCapabilitySwitchAction(service) === 'locked_pending'"
             :aria-label="`启用 ${service.service_name}`"
-            @update:model-value="enabled => toggle(service, enabled)"
+            @update:model-value="enabled => handleSwitchChange(service, enabled)"
           />
         </div>
       </article>
@@ -262,6 +443,16 @@ async function saveBinding() {
         <MdButton type="submit" form="workbench-mcp-binding" :disabled="pending">{{ pending ? '保存中…' : '保存' }}</MdButton>
       </template>
     </AdaptiveModal>
+
+    <McpApplyModal
+      v-model="applyModalVisible"
+      :service-id="applyServiceId"
+      :granted-tool-ids="grantedToolIds"
+      :access-status="applyAccessStatus"
+      :existing-binding="applyExistingBinding"
+      :isolate-unauthorized="true"
+      @submitted="handleApplySubmitted"
+    />
   </section>
 </template>
 
@@ -280,11 +471,43 @@ async function saveBinding() {
   gap: 8px 12px;
 }
 
+.mcp-workbench__title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
 .mcp-workbench h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
+}
+
+.mcp-workbench__filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-filter-pill {
+  appearance: none;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 3px 10px;
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mcp-filter-pill.is-active {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: transparent;
 }
 
 .mcp-workbench__discover-btn {
@@ -405,6 +628,16 @@ async function saveBinding() {
 .mcp-card__pill--warning {
   background-color: var(--sys-status-warning-bg);
   color: var(--sys-status-warning-text);
+}
+
+.mcp-card__pill--primary {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.mcp-card__pill--danger {
+  background-color: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
 }
 
 .mcp-card__pill--neutral {
