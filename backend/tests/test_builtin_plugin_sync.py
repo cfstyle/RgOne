@@ -11,6 +11,7 @@ import pytest
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
 from backend.app.models.plugin import Plugin, PluginVersion
+from backend.app.services.plugin_validator import extract_version_changelog
 from backend.app.services.verdaccio_publisher import VerdaccioPublisher
 
 SYNC = "/api/v1/admin/plugins/sync-builtin"
@@ -218,3 +219,72 @@ def test_sync_requires_admin(client, admin, artifact_dir, publisher):
     assert client.post(SYNC, headers=auth("06700956", "employee")).status_code == 403
     assert sync(client, admin) == {"synced": [], "skipped": [{"reason": "无内置插件包"}], "failed": []}
     publisher.assert_not_awaited()
+
+
+def test_extract_version_changelog():
+    md = """# 变更日志
+
+## v1.0.15 (2026-12-03)
+
+- 新增快速上手提示
+- 修复路由参数丢失
+
+## 1.0.14 (2026-12-02)
+
+- 初始版本
+"""
+    assert extract_version_changelog(md, "1.0.15") == "- 新增快速上手提示\n- 修复路由参数丢失"
+    assert extract_version_changelog(md, "1.0.14") == "- 初始版本"
+    assert extract_version_changelog(md, "9.9.9") == ""
+    long_md = "## v2.0.0\n\n" + ("a" * 1200)
+    extracted = extract_version_changelog(long_md, "2.0.0")
+    assert len(extracted) <= 1000 and extracted.endswith("...")
+
+
+def test_builtin_sync_writes_and_backfills_changelog(client, admin, db_session, artifact_dir, publisher):
+    name = "@rgone/builtin-changelog"
+    version = "1.0.2"
+    filename = f"rgone-builtin-changelog-{version}.tgz"
+    pkg_bytes = json.dumps({"name": name, "version": version, "description": "changelog test"}).encode()
+    changelog_bytes = (
+        "# 变更日志\n\n"
+        "## v1.0.2 (2026-12-03)\n\n"
+        "- 支持从内置包自动提取真实变更日志\n\n"
+        "## v1.0.1 (2026-12-02)\n\n"
+        "- 旧版本变更\n"
+    ).encode("utf-8")
+
+    tgz_path = artifact_dir / filename
+    with tarfile.open(tgz_path, "w:gz") as archive:
+        m1 = tarfile.TarInfo("package/package.json")
+        m1.size = len(pkg_bytes)
+        archive.addfile(m1, io.BytesIO(pkg_bytes))
+        m2 = tarfile.TarInfo("package/changelog.md")
+        m2.size = len(changelog_bytes)
+        archive.addfile(m2, io.BytesIO(changelog_bytes))
+
+    entry = {
+        "name": name,
+        "version": version,
+        "file": filename,
+        "sha256": hashlib.sha256(tgz_path.read_bytes()).hexdigest(),
+        "display_name": "changelog-test",
+        "category": "测试",
+        "tags": ["官方"],
+        "icon": "Puzzle",
+        "sort_weight": 10,
+    }
+    manifest(artifact_dir, entry)
+
+    # 1. 首次发布写入 changelog
+    assert sync(client, admin)["synced"] == [f"{name}@{version}"]
+    _, ver_record = records(db_session, entry)
+    assert ver_record.changelog == "- 支持从内置包自动提取真实变更日志"
+
+    # 2. 模拟历史版本 changelog 为空，再次同步时在 already_synced 分支回填
+    ver_record.changelog = ""
+    db_session.commit()
+    res2 = sync(client, admin)
+    assert res2["skipped"][0]["reason"] == "already_synced"
+    _, ver_after = records(db_session, entry)
+    assert ver_after.changelog == "- 支持从内置包自动提取真实变更日志"

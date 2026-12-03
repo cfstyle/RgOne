@@ -133,6 +133,14 @@ async def _sync_artifact(db: Session, directory: Path, entry: BuiltinArtifact, p
             logger.warning("内置插件 %s@%s 内容已变更，请递增版本号", package.name, package.version)
             return "version_conflict"
         if any(record.review_status == "approved" for record in versions):
+            if package.changelog:
+                updated = False
+                for record in versions:
+                    if not (record.changelog or "").strip():
+                        record.changelog = package.changelog
+                        updated = True
+                if updated:
+                    db.commit()
             return "already_synced"
         version = next(iter(versions), None)
 
@@ -179,6 +187,8 @@ async def _sync_artifact(db: Session, directory: Path, entry: BuiltinArtifact, p
     version.tarball_path = str(target)
     version.tarball_sha256 = package.sha256
     version.package_json_snapshot = json.dumps(package.package_json, ensure_ascii=False)
+    if package.changelog:
+        version.changelog = package.changelog
     version.submit_source = "builtin"
     version.has_lifecycle_scripts = package.has_lifecycle_scripts
     version.review_status = "approved"

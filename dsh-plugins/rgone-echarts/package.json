@@ -1,6 +1,6 @@
 {
   "name": "@rgone/echarts-renderer",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "在 DeepSeek Harness 中渲染 RgOne ECharts 图表与交互视图",
   "type": "module",
   "license": "UNLICENSED",
@@ -24,7 +24,7 @@
       ]
     }
   },
-  "files": ["dist/", "cordis.patch.yml", "README.md", "package.json"],
+  "files": ["dist/", "cordis.patch.yml", "README.md", "CHANGELOG.md", "package.json"],
   "scripts": {
     "build": "node scripts/build.mjs",
     "pack:tgz": "node scripts/build.mjs --pack",

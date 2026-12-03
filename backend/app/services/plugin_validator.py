@@ -44,6 +44,40 @@ class ValidatedPluginPackage:
     package_json: Dict[str, Any]
     has_lifecycle_scripts: bool = False
     detected_scripts: List[str] = field(default_factory=list)
+    changelog: str = ""
+
+
+def extract_version_changelog(changelog_md: str, version: str, max_length: int = 1000) -> str:
+    """从 CHANGELOG.md 中提取指定版本号对应的变更说明正文（不含标题行，限制长度 1000 字内）"""
+    clean_md = (changelog_md or "").strip()
+    clean_ver = (version or "").strip().lstrip("vV")
+    if not clean_md or not clean_ver:
+        return ""
+
+    heading_re = re.compile(
+        rf"^\s*##\s+v?{re.escape(clean_ver)}(?:\s|\(|$)",
+        re.IGNORECASE,
+    )
+    next_heading_re = re.compile(r"^\s*#{1,2}\s+")
+
+    lines = clean_md.splitlines()
+    collecting = False
+    collected: List[str] = []
+    for line in lines:
+        if not collecting:
+            if heading_re.match(line):
+                collecting = True
+            continue
+        if next_heading_re.match(line):
+            break
+        collected.append(line.rstrip())
+
+    body = "\n".join(collected).strip()
+    if not body:
+        return ""
+    if len(body) > max_length:
+        return body[: max_length - 3].rstrip() + "..."
+    return body
 
 
 def validate_package_name(name: str) -> str:
@@ -105,6 +139,7 @@ def validate_plugin_tgz(
         raise PluginValidationError(f"无效的 .tgz 压缩包: {exc}") from exc
 
     pkg_json_bytes: bytes | None = None
+    changelog_bytes: bytes | None = None
     with tf:
         for member in tf.getmembers():
             normalized = _validate_tar_member_safe(member)
@@ -112,6 +147,10 @@ def validate_plugin_tgz(
                 extracted = tf.extractfile(member)
                 if extracted is not None:
                     pkg_json_bytes = extracted.read()
+            elif normalized.lower() == "package/changelog.md" and member.isfile():
+                extracted = tf.extractfile(member)
+                if extracted is not None:
+                    changelog_bytes = extracted.read()
 
     if pkg_json_bytes is None:
         raise PluginValidationError("压缩包必须包含标准 npm 目录结构 package/package.json")
@@ -141,6 +180,11 @@ def validate_plugin_tgz(
             f"检测到高危生命周期脚本 ({', '.join(detected_scripts)})，默认拒绝直接发布"
         )
 
+    changelog_md = ""
+    if changelog_bytes is not None:
+        changelog_md = changelog_bytes.decode("utf-8", errors="replace")
+    changelog = extract_version_changelog(changelog_md, version)
+
     return ValidatedPluginPackage(
         name=name,
         version=version,
@@ -150,4 +194,5 @@ def validate_plugin_tgz(
         package_json=pkg_json,
         has_lifecycle_scripts=has_lifecycle,
         detected_scripts=detected_scripts,
+        changelog=changelog,
     )

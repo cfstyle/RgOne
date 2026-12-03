@@ -1,5 +1,9 @@
 # 变更日志 (@rgone/echarts-renderer)
 
+## v1.0.5 (2026-12-03)
+
+- 将 `CHANGELOG.md` 纳入插件发布包 `files` 清单，支持插件市场自动提取并展示真实版本变更说明。
+
 ## v1.0.4 (2026-12-03)
 
 - 在 `displayOption` 中新增通用排版护栏：对直角坐标系图表强制开启 `grid.containLabel = true`，并依据 `title.subtext` 与 `yAxis.name` 兜底抬高 `grid.top` 下限，防止标题、副标题、轴名称撞字。

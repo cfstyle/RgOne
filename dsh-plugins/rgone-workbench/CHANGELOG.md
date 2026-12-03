@@ -1,5 +1,9 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.15 (2026-12-03)
+
+- 将 `CHANGELOG.md` 纳入插件发布包 `files` 清单，支持插件市场自动提取并展示真实版本变更说明。
+
 ## v1.0.14 (2026-12-03)
 
 - 新增独立包装组件 `MainWorkbenchPanel` 与 `TilesWorkbenchPanel`，在 `main` 与 `sidebar.right.pane.tab` 槽位硬锁定 `mode`（`''` vs `'tiles'`），防止右侧业务磁贴栏串成完整工作台。
