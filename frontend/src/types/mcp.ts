@@ -220,6 +220,7 @@ export interface AuditLog {
   service_id: string
   tool_name: string
   params_summary: Record<string, unknown>
+  response_summary?: string
   result_status: string
   duration_ms: number
   client_ip?: string

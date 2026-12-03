@@ -103,6 +103,24 @@ const highlightedParamsHtml = computed(() =>
   highlightDebugJson(formatArgs(activeLog.value?.params_summary))
 )
 
+const parsedResponseSummary = computed<{ isJson: boolean; html: string; text: string }>(() => {
+  const raw = activeLog.value?.response_summary?.trim() || ''
+  if (!raw) return { isJson: false, html: '', text: '' }
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed !== null && typeof parsed === 'object') {
+      return {
+        isJson: true,
+        html: highlightDebugJson(formatDebugResponse(parsed)),
+        text: raw,
+      }
+    }
+  } catch {
+    // 非 JSON 文本直接原样展示
+  }
+  return { isJson: false, html: '', text: raw }
+})
+
 onMounted(() => {
   void fetchLogs()
 })
@@ -263,6 +281,18 @@ onBeforeUnmount(() => {
           </div>
           <!-- eslint-disable-next-line vue/no-v-html -->
           <pre v-else class="detail-pre"><code v-html="highlightedParamsHtml"></code></pre>
+        </div>
+        <div class="detail-block">
+          <strong>响应 / 错误摘要 (Response Summary)</strong>
+          <div
+            v-if="!activeLog.response_summary"
+            class="empty-params-hint"
+          >
+            无返回摘要
+          </div>
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <pre v-else-if="parsedResponseSummary.isJson" class="detail-pre"><code v-html="parsedResponseSummary.html"></code></pre>
+          <pre v-else class="detail-pre"><code>{{ parsedResponseSummary.text }}</code></pre>
         </div>
       </div>
       <template #actions>
