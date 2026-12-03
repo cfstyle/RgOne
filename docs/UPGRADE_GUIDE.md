@@ -1,0 +1,104 @@
+# RgOne & AI Capability Hub 增量打包与内网无损更新手册
+
+> **适用场景**：内网服务器已完成首次全量离线部署，日常仅需升级应用代码、内置服务与 DSH 插件，**无需重新打包或传输基础底座镜像**（`mcp-runner` / `python` / `nginx` / `verdaccio`）。
+> **零破坏承诺**：全流程严禁覆盖 `.env`、`./data/`（SQLite 与加密凭据）、`./logs/` 与 `verdaccio/config.yaml`；自动保留宿主机自定义端口（如 `HUB_PORT=8002`）并在重启前自动备份数据库与旧版 Compose/Nginx 配置。
+
+---
+
+## 一、打包机操作（联网/构建机）
+
+仅构建应用增量包（默认 `linux/amd64`，ARM64 请在末尾追加 `linux/arm64`）：
+
+```bash
+# 1. 打包 AI Capability Hub 增量包（仅构建 hub-core，跳过 mcp-runner 底座）
+cd /path/to/ai-capability-hub
+bash scripts/export-offline.sh app linux/amd64
+# 产物: build/ach-app-amd64.tar.gz (+ .sha256)
+
+# 2. 打包 RgOne 增量包（仅构建 rgone-app，含前后端与最新内置 DSH 插件）
+cd /path/to/RgOne
+bash deploy/export-images.sh app linux/amd64
+# 产物: build/rgone-app-amd64.tar.gz (+ .sha256)
+```
+
+将上述两个 `.tar.gz` 增量包上传至内网服务器（例如 `/opt/updates/`）。
+
+---
+
+## 二、内网服务器一键更新顺序
+
+> **严格顺序**：**先更新 AI Capability Hub，再更新 RgOne**。
+
+### Step 1：无损升级 AI Capability Hub
+
+```bash
+cd /opt/ai-capability-hub
+bash install.sh app /opt/updates/ach-app-amd64.tar.gz
+```
+
+**脚本自动完成以下保护**：
+- 保留现有 `.env`、`./data/`（含加密凭据）与 `./logs/`；
+- 若 `.env` 未显式设置 `HUB_PORT` 但旧 `docker-compose.yml` 映射了自定义端口（如 `8002:8080`），自动提取并写入 `HUB_PORT=8002`，绝不回退为 `8080`；
+- 自动备份旧 `docker-compose.yml` / `docker-compose.prod.yml` 为 `.bak.<timestamp>` 后更新（确保 `rgone-shared-net` 生效）；
+- 增量同步官方内置 `./services/`（保留后台上传的自定义插件目录）；
+- 停止 `hub-core` 后自动备份 `./data/hub.db` 为 `./data/hub.db.bak.<timestamp>`，再拉起新镜像完成表结构平滑迁移并探测 `/healthz`。
+
+### Step 2：无损升级 RgOne
+
+```bash
+cd /opt/rgone
+sh install.sh app /opt/updates/rgone-app-amd64.tar.gz
+```
+
+**脚本自动完成以下保护**：
+- 保留现有 `.env`、`RGONE_PORT`、`./data/` 与 `verdaccio/config.yaml`；
+- 停止 `backend` 后自动调用 `backup-sqlite.sh` 备份 `./data/app.db` 至 `./data/backups/rgone-app-<timestamp>.db`（无 Python 时退化为 `./data/app.db.bak.<timestamp>`）；
+- 若检测到旧版 `compose.yaml` 缺少 `rgone-shared-net` 或 `nginx.conf.template` 缺失/过旧，自动备份为 `.bak.<timestamp>` 并按 `.env` 中的 `CAPABILITY_HUB_UPSTREAM` 重新渲染 `nginx.conf`；
+- 重建 `app-release` 与 `backend`（`nginx.conf` 有更新时同步重建 `nginx`），自动发布并同步最新内置 DSH 插件（`@rgone/workbench@1.0.15`、`@rgone/echarts-renderer@1.0.5`）及真实 `CHANGELOG.md`。
+
+---
+
+## 三、更新后 30 秒快速验收清单
+
+1. **ACH 健康检查（确认端口仍为 8002 且服务就绪）**：
+   ```bash
+   curl -sf http://127.0.0.1:8002/healthz && echo "ACH OK"
+   ```
+2. **RgOne 页面与插件市场 CHANGELOG**：
+   - 浏览器打开 RgOne 门户，确认页面正常加载且已有用户/任务数据完整；
+   - 进入「插件市场」，核验 `@rgone/workbench`（`1.0.15`）与 `@rgone/echarts-renderer`（`1.0.5`）已同步，且「更新日志 / CHANGELOG」展示真实版本变更内容。
+3. **工作台 MCP 状态对齐**：
+   - 打开工作台 / DSH 会话面板，确认 MCP 工具列表与 AI Capability Hub 实际启用状态一致。
+4. **审计日志响应摘要**：
+   - 在 AI Capability Hub 管理端查看审计日志，确认新请求正常记录且包含 `response_summary` 响应摘要字段。
+
+---
+
+## 四、异常一键回滚方法
+
+若升级后发现异常，使用自动留存的数据库与配置备份回退：
+
+### 1. 回滚 AI Capability Hub
+```bash
+cd /opt/ai-capability-hub
+docker compose -f docker-compose.yml -f docker-compose.prod.yml stop hub-core
+# 恢复数据库与旧配置（将 <timestamp> 替换为实际备份文件名）
+cp -p data/hub.db.bak.<timestamp> data/hub.db
+cp -p docker-compose.yml.bak.<timestamp> docker-compose.yml   # 若有生成
+# 重新导入上一版本增量包或离线包中的镜像后拉起
+docker load -i /opt/updates/prev-ach-image.tar
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --force-recreate hub-core
+```
+
+### 2. 回滚 RgOne
+```bash
+cd /opt/rgone
+docker compose stop backend
+# 恢复数据库与旧配置（将 <timestamp> 替换为实际备份文件名）
+cp -p data/backups/rgone-app-<timestamp>.db data/app.db
+cp -p compose.yaml.bak.<timestamp> compose.yaml               # 若有生成
+cp -p nginx.conf.bak.<timestamp> nginx.conf                   # 若有生成
+# 导入上一版本 rgone-app 镜像后重建
+docker load -i /opt/updates/prev-rgone-app-image.tar
+docker compose up -d --wait --force-recreate app-release backend nginx
+```

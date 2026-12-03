@@ -304,4 +304,46 @@ grep -Fq '/mcp' rgone/nginx.conf
 grep -Fq 'Backed up legacy compose.yaml' upgrade.log
 grep -Fq 'Backed up legacy nginx.conf' upgrade.log
 grep -Fq 'rgone-pub:' rgone/data/verdaccio/storage/htpasswd
+
+# Test sh install.sh app incremental upgrade with legacy compose/nginx + SQLite backup + .env/port/verdaccio preservation
+sed -i 's|^CAPABILITY_HUB_UPSTREAM=.*|CAPABILITY_HUB_UPSTREAM=10.0.0.9:8002|' rgone/.env
+printf '# custom verdaccio config\n' >> rgone/verdaccio/config.yaml
+verdaccio_checksum="$(sha256sum rgone/verdaccio/config.yaml)"
+env_checksum="$(sha256sum rgone/.env)"
+if python3 -c 'import sqlite3' >/dev/null 2>&1; then
+    python3 -c 'import sqlite3; c=sqlite3.connect("rgone/data/app.db"); c.execute("CREATE TABLE IF NOT EXISTS t(x INT)"); c.execute("INSERT INTO t VALUES (42)"); c.commit(); c.close()'
+elif python -c 'import sqlite3' >/dev/null 2>&1; then
+    python -c 'import sqlite3; c=sqlite3.connect("rgone/data/app.db"); c.execute("CREATE TABLE IF NOT EXISTS t(x INT)"); c.execute("INSERT INTO t VALUES (42)"); c.commit(); c.close()'
+else
+    printf 'sqlite-placeholder\n' > rgone/data/app.db
+fi
+rm -f rgone/compose.yaml.bak.* rgone/nginx.conf.bak.* rgone/nginx.conf.template.bak.* rgone/data/app.db.bak.*
+rm -rf rgone/data/backups
+cat > rgone/compose.yaml <<'LEGACY_COMPOSE_APP'
+services:
+  backend:
+    image: python:3.11-slim-bookworm
+LEGACY_COMPOSE_APP
+rm -f rgone/nginx.conf.template
+cat > rgone/nginx.conf <<'LEGACY_NGINX_APP'
+server {
+    listen 80;
+}
+LEGACY_NGINX_APP
+app_upgrade_start="$(wc -l < docker.log)"
+sh rgone/install.sh app rgone-app-amd64.tar.gz </dev/null > app-upgrade.log 2>&1
+tail -n "+$(( app_upgrade_start + 1 ))" docker.log > docker-app-upgrade.log
+test "$env_checksum" = "$(sha256sum rgone/.env)"
+test "$verdaccio_checksum" = "$(sha256sum rgone/verdaccio/config.yaml)"
+grep -Fxq 'RGONE_PORT=8002' rgone/.env
+test -n "$(find rgone -maxdepth 1 -name 'compose.yaml.bak.*' -print -quit)"
+test -n "$(find rgone -maxdepth 1 -name 'nginx.conf.bak.*' -print -quit)"
+test -n "$(find rgone/data -maxdepth 2 \( -name 'rgone-app-*.db' -o -name 'app.db.bak.*' \) -print -quit)"
+grep -Fq 'rgone-shared-net' rgone/compose.yaml
+grep -Fq 'set $hub_core 10.0.0.9:8002;' rgone/nginx.conf
+grep -Fq 'map $request_uri $npm_raw_path' rgone/nginx.conf
+grep -Fxc 'compose stop backend' docker-app-upgrade.log | grep -Fxq '1'
+grep -Fxc 'compose up -d --wait --force-recreate app-release backend nginx' docker-app-upgrade.log | grep -Fxq '1'
+grep -Fq '0.0.0.0:8002' app-upgrade.log
+
 echo "Offline installation tests passed"

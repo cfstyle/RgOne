@@ -23,6 +23,112 @@ if ! "${compose[@]}" version >/dev/null 2>&1; then
     "${compose[@]}" version >/dev/null
 fi
 
+read_env_var() {
+    local key="$1"
+    awk -v k="$key" '
+        /^[[:space:]]*(#|$)/ { next }
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
+            idx = index(line, "=")
+            if (idx == 0) next
+            name = substr(line, 1, idx - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            if (name != k) next
+            val = substr(line, idx + 1)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+            if ((val ~ /^".*"$/) || (val ~ /^\047.*\047$/)) {
+                val = substr(val, 2, length(val) - 2)
+            } else {
+                sub(/[[:space:]]+#.*/, "", val)
+                gsub(/[[:space:]]+$/, "", val)
+            }
+            found = val
+        }
+        END { printf "%s", found }
+    ' .env
+}
+
+render_nginx_conf() {
+    local upstream
+    upstream="$(read_env_var CAPABILITY_HUB_UPSTREAM)"
+    upstream="${upstream:-hub-core:8080}"
+    export CAPABILITY_HUB_UPSTREAM="$upstream"
+    if ! command -v envsubst >/dev/null 2>&1; then
+        echo "envsubst is required to render nginx.conf from nginx.conf.template." >&2
+        exit 1
+    fi
+    envsubst '${CAPABILITY_HUB_UPSTREAM}' < nginx.conf.template > nginx.conf
+}
+
+upgrade_compose_and_nginx_if_legacy() {
+    local src_dir="$1"
+    local stamp="$2"
+    local backup_compose backup_nginx
+    COMPOSE_UPGRADED=0
+    NGINX_UPGRADED=0
+
+    if [[ ! -e compose.yaml ]]; then
+        cp -- "$src_dir/compose.yaml" compose.yaml
+        COMPOSE_UPGRADED=1
+    elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-shared-net' compose.yaml; then
+        backup_compose="compose.yaml.bak.${stamp}"
+        while [[ -e "$backup_compose" ]]; do
+            backup_compose="compose.yaml.bak.${stamp}.$$"
+        done
+        cp -p -- compose.yaml "$backup_compose"
+        cp -- "$src_dir/compose.yaml" compose.yaml
+        COMPOSE_UPGRADED=1
+        printf '==> [UPGRADE] Backed up legacy compose.yaml -> %s (replaced with new version)\n' "$backup_compose"
+    fi
+
+    if [[ ! -e nginx.conf.template ]]; then
+        if [[ -e nginx.conf ]] && { ! grep -q '/npm/' nginx.conf || ! grep -q '/mcp' nginx.conf; }; then
+            backup_nginx="nginx.conf.bak.${stamp}"
+            while [[ -e "$backup_nginx" ]]; do
+                backup_nginx="nginx.conf.bak.${stamp}.$$"
+            done
+            cp -p -- nginx.conf "$backup_nginx"
+            printf '==> [UPGRADE] Backed up legacy nginx.conf -> %s (replaced with template)\n' "$backup_nginx"
+        fi
+        cp -- "$src_dir/nginx.conf.template" nginx.conf.template
+        NGINX_UPGRADED=1
+    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template; then
+        backup_nginx="nginx.conf.template.bak.${stamp}"
+        while [[ -e "$backup_nginx" ]]; do
+            backup_nginx="nginx.conf.template.bak.${stamp}.$$"
+        done
+        cp -p -- nginx.conf.template "$backup_nginx"
+        cp -- "$src_dir/nginx.conf.template" nginx.conf.template
+        NGINX_UPGRADED=1
+        printf '==> [UPGRADE] Backed up legacy nginx.conf.template -> %s (replaced with new version)\n' "$backup_nginx"
+    fi
+}
+
+backup_rgone_db() {
+    local stamp="$1"
+    if [[ ! -f data/app.db ]]; then
+        return 0
+    fi
+    local py_bin=""
+    if python3 -c 'import sqlite3' >/dev/null 2>&1; then
+        py_bin="python3"
+    elif python -c 'import sqlite3' >/dev/null 2>&1; then
+        py_bin="python"
+    fi
+    if [[ -x ./backup-sqlite.sh && -n "$py_bin" ]]; then
+        PYTHON_BIN="$py_bin" RGONE_DB="data/app.db" HUB_DB="/dev/null/nonexistent" BACKUP_DIR="data/backups" ./backup-sqlite.sh
+    else
+        local db_backup="data/app.db.bak.${stamp}"
+        while [[ -e "$db_backup" ]]; do
+            db_backup="data/app.db.bak.${stamp}.$$"
+        done
+        cp -p -- data/app.db "$db_backup"
+        printf '==> [UPGRADE] Backed up SQLite database -> %s\n' "$db_backup"
+    fi
+}
+
 start_and_check() {
     local started_at
     docker network inspect rgone-shared-net >/dev/null 2>&1 || docker network create rgone-shared-net
@@ -74,8 +180,22 @@ if [[ "${1:-}" == app ]]; then
         cp -- "$stage/app/backup-sqlite.sh" backup-sqlite.sh
         chmod +x backup-sqlite.sh
     fi
+    upgrade_stamp="$(date +%Y%m%d_%H%M%S)"
+    upgrade_compose_and_nginx_if_legacy "$stage/app" "$upgrade_stamp"
+    recreate_services=(app-release backend)
+    if [[ "$NGINX_UPGRADED" -eq 1 ]]; then
+        render_nginx_conf
+        recreate_services+=(nginx)
+    elif [[ "$COMPOSE_UPGRADED" -eq 1 ]]; then
+        recreate_services+=(nginx)
+    fi
+    app_port="$(read_env_var RGONE_PORT)"
+    if [[ -n "$app_port" ]]; then
+        export RGONE_PORT="$app_port"
+    fi
     "${compose[@]}" stop backend
-    start_and_check --force-recreate app-release backend
+    backup_rgone_db "$upgrade_stamp"
+    start_and_check --force-recreate "${recreate_services[@]}"
     echo "RgOne application updated. Published address:"
     "${compose[@]}" port nginx 80
     exit 0
@@ -179,37 +299,7 @@ for component in python nginx verdaccio app; do
 done
 
 upgrade_stamp="$(date +%Y%m%d_%H%M%S)"
-if [[ ! -e compose.yaml ]]; then
-    cp -- incoming/app/compose.yaml compose.yaml
-elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-shared-net' compose.yaml; then
-    backup_compose="compose.yaml.bak.${upgrade_stamp}"
-    while [[ -e "$backup_compose" ]]; do
-        backup_compose="compose.yaml.bak.${upgrade_stamp}.$$"
-    done
-    cp -p -- compose.yaml "$backup_compose"
-    cp -- incoming/app/compose.yaml compose.yaml
-    printf '==> [UPGRADE] Backed up legacy compose.yaml -> %s (replaced with new version)\n' "$backup_compose"
-fi
-
-if [[ ! -e nginx.conf.template ]]; then
-    if [[ -e nginx.conf ]] && { ! grep -q '/npm/' nginx.conf || ! grep -q '/mcp' nginx.conf; }; then
-        backup_nginx="nginx.conf.bak.${upgrade_stamp}"
-        while [[ -e "$backup_nginx" ]]; do
-            backup_nginx="nginx.conf.bak.${upgrade_stamp}.$$"
-        done
-        cp -p -- nginx.conf "$backup_nginx"
-        printf '==> [UPGRADE] Backed up legacy nginx.conf -> %s (replaced with template)\n' "$backup_nginx"
-    fi
-    cp -- incoming/app/nginx.conf.template nginx.conf.template
-elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template; then
-    backup_nginx="nginx.conf.template.bak.${upgrade_stamp}"
-    while [[ -e "$backup_nginx" ]]; do
-        backup_nginx="nginx.conf.template.bak.${upgrade_stamp}.$$"
-    done
-    cp -p -- nginx.conf.template "$backup_nginx"
-    cp -- incoming/app/nginx.conf.template nginx.conf.template
-    printf '==> [UPGRADE] Backed up legacy nginx.conf.template -> %s (replaced with new version)\n' "$backup_nginx"
-fi
+upgrade_compose_and_nginx_if_legacy incoming/app "$upgrade_stamp"
 
 if [[ -f incoming/app/backup-sqlite.sh ]]; then
     cp -- incoming/app/backup-sqlite.sh backup-sqlite.sh
@@ -278,41 +368,7 @@ if [[ "$port" != "$configured_port" ]]; then
 fi
 export RGONE_PORT="$port"
 
-read_env_var() {
-    local key="$1"
-    awk -v k="$key" '
-        /^[[:space:]]*(#|$)/ { next }
-        {
-            line = $0
-            sub(/\r$/, "", line)
-            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
-            idx = index(line, "=")
-            if (idx == 0) next
-            name = substr(line, 1, idx - 1)
-            gsub(/[[:space:]]+$/, "", name)
-            if (name != k) next
-            val = substr(line, idx + 1)
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-            if ((val ~ /^".*"$/) || (val ~ /^\047.*\047$/)) {
-                val = substr(val, 2, length(val) - 2)
-            } else {
-                sub(/[[:space:]]+#.*/, "", val)
-                gsub(/[[:space:]]+$/, "", val)
-            }
-            found = val
-        }
-        END { printf "%s", found }
-    ' .env
-}
-
-capability_hub_upstream="$(read_env_var CAPABILITY_HUB_UPSTREAM)"
-capability_hub_upstream="${capability_hub_upstream:-hub-core:8080}"
-export CAPABILITY_HUB_UPSTREAM="$capability_hub_upstream"
-if ! command -v envsubst >/dev/null 2>&1; then
-    echo "envsubst is required to render nginx.conf from nginx.conf.template." >&2
-    exit 1
-fi
-envsubst '${CAPABILITY_HUB_UPSTREAM}' < nginx.conf.template > nginx.conf
+render_nginx_conf
 
 "${compose[@]}" config --quiet
 mkdir -p -- data/verdaccio/storage/data data/storage/plugins
