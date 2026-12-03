@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import LoginModal from '@/components/LoginModal.vue'
 import WorkbenchCore from '@/components/workbench/WorkbenchCore.vue'
 import WorkbenchLogin from '@/components/workbench/WorkbenchLogin.vue'
 import WorkbenchTiles from '@/components/workbench/WorkbenchTiles.vue'
@@ -96,6 +97,7 @@ onBeforeUnmount(() => {
       <WorkbenchCore v-else ref="coreRef" :key="auth.empToken" :embed="true" />
     </template>
     <WorkbenchLogin v-else :embed="true" />
+    <LoginModal v-model="auth.loginModalVisible" default-mode="employee" :employee-only="true" />
   </main>
 </template>
 

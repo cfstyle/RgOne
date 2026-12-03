@@ -9,7 +9,11 @@ const tools = ['build_echarts_chart', 'build_histogram']
 const toolNames = tools.flatMap(name => {
   const mounted = [`${service}_${name}`, `${service}__${name}`]
   return [name, `mcp__${service}__${name}`, ...mounted.flatMap(wire => [
-    wire, `rgone-hub__${wire}`, `mcp__rgone-hub__${wire}`,
+    wire,
+    `rgone-hub__${wire}`,
+    `mcp__rgone-hub__${wire}`,
+    `ai-capability-hub__${wire}`,
+    `mcp__ai-capability-hub__${wire}`,
   ])]
 })
 

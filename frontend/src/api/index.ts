@@ -57,7 +57,7 @@ function getAdminToken(): string {
   return localStorage.getItem('rgone_admin_token') || ''
 }
 
-const AUTH_PUBLIC_ENDPOINTS = new Set(['/auth/login', '/auth/send-code', '/admin/login'])
+const AUTH_PUBLIC_ENDPOINTS = new Set(['/auth/login', '/auth/send-code', '/admin/login', '/auth/admin/login'])
 
 function handleUnauthorizedResponse(endpoint: string, useAdminAuth: boolean) {
   const path = endpoint.split('?')[0] || ''
