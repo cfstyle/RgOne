@@ -1,7 +1,7 @@
 # RgOne & AI Capability Hub 增量打包与内网无损更新手册
 
 > **适用场景**：内网服务器已完成首次全量离线部署，日常仅需升级应用代码、内置服务与 DSH 插件，**无需重新打包或传输基础底座镜像**（`mcp-runner` / `python` / `nginx` / `verdaccio`）。
-> **零破坏承诺**：全流程严禁覆盖 `.env`、`./data/`（SQLite 与加密凭据）、`./logs/` 与 `verdaccio/config.yaml`；自动保留宿主机自定义端口（如 `HUB_PORT=8002`）并在重启前自动备份数据库与旧版 Compose/Nginx 配置。
+> **零破坏承诺**：全流程严禁覆盖 `.env`、`./data/`（SQLite 与加密凭据）、`./logs/` 与 `verdaccio/config.yaml`；自动保留宿主机自定义端口（如 `RGONE_PORT=8001`、`HUB_PORT=8002`）并在重启前自动备份数据库与旧版 Compose/Nginx 配置。
 
 ---
 
@@ -21,19 +21,21 @@ bash deploy/export-images.sh app linux/amd64
 # 产物: build/rgone-app-amd64.tar.gz (+ .sha256)
 ```
 
-将上述两个 `.tar.gz` 增量包上传至内网服务器（例如 `/opt/updates/`）。
+将上述两个 `.tar.gz` 增量包上传至内网服务器 `/home/projects/` 目录（与两个服务目录同级）。
 
 ---
 
 ## 二、内网服务器一键更新顺序
 
 > **严格顺序**：**先更新 AI Capability Hub，再更新 RgOne**。
+> 每次升级前，先从增量包解压覆盖新版 `install.sh`，再执行增量升级命令。
 
 ### Step 1：无损升级 AI Capability Hub
 
 ```bash
-cd /opt/ai-capability-hub
-bash install.sh app /opt/updates/ach-app-amd64.tar.gz
+cd /home/projects/ai-capability-hub
+tar -xzf /home/projects/ach-app-amd64.tar.gz --strip-components=1 ach-app/install.sh
+bash install.sh app /home/projects/ach-app-amd64.tar.gz
 ```
 
 **脚本自动完成以下保护**：
@@ -46,13 +48,14 @@ bash install.sh app /opt/updates/ach-app-amd64.tar.gz
 ### Step 2：无损升级 RgOne
 
 ```bash
-cd /opt/rgone
-sh install.sh app /opt/updates/rgone-app-amd64.tar.gz
+cd /home/projects/rgone
+tar -xzf /home/projects/rgone-app-amd64.tar.gz --strip-components=1 app/install.sh
+sh install.sh app /home/projects/rgone-app-amd64.tar.gz
 ```
 
 **脚本自动完成以下保护**：
-- 保留现有 `.env`、`RGONE_PORT`、`./data/` 与 `verdaccio/config.yaml`；
-- 停止 `backend` 后自动调用 `backup-sqlite.sh` 备份 `./data/app.db` 至 `./data/backups/rgone-app-<timestamp>.db`（无 Python 时退化为 `./data/app.db.bak.<timestamp>`）；
+- 保留现有 `.env`、`RGONE_PORT`（如 `8001`）、`./data/` 与 `verdaccio/config.yaml`；
+- 停止 `backend` 后自动调用 `backup-sqlite.sh` 备份 `./data/app.db` 至 `./data/backups/rgone-app-<timestamp>.db`（无 Python 时退化为 `./data/app.db.bak.<timestamp>`）；宿主机每日凌晨 3:00 另通过 `crontab` 调用 `/home/projects/rgone/backup-sqlite.sh` 统一热备 `app.db` 与 `hub.db` 至 `/home/projects/backups/sqlite`；
 - 若检测到旧版 `compose.yaml` 缺少 `rgone-shared-net` 或 `nginx.conf.template` 缺失/过旧，自动备份为 `.bak.<timestamp>` 并按 `.env` 中的 `CAPABILITY_HUB_UPSTREAM` 重新渲染 `nginx.conf`；
 - 重建 `app-release` 与 `backend`（`nginx.conf` 有更新时同步重建 `nginx`），自动发布并同步最新内置 DSH 插件（`@rgone/workbench@1.0.15`、`@rgone/echarts-renderer@1.0.5`）及真实 `CHANGELOG.md`。
 
@@ -65,7 +68,7 @@ sh install.sh app /opt/updates/rgone-app-amd64.tar.gz
    curl -sf http://127.0.0.1:8002/healthz && echo "ACH OK"
    ```
 2. **RgOne 页面与插件市场 CHANGELOG**：
-   - 浏览器打开 RgOne 门户，确认页面正常加载且已有用户/任务数据完整；
+   - 浏览器打开 RgOne 门户（如 `http://<内网IP>:8001`），确认页面正常加载且已有用户/任务数据完整；
    - 进入「插件市场」，核验 `@rgone/workbench`（`1.0.15`）与 `@rgone/echarts-renderer`（`1.0.5`）已同步，且「更新日志 / CHANGELOG」展示真实版本变更内容。
 3. **工作台 MCP 状态对齐**：
    - 打开工作台 / DSH 会话面板，确认 MCP 工具列表与 AI Capability Hub 实际启用状态一致。
@@ -80,25 +83,25 @@ sh install.sh app /opt/updates/rgone-app-amd64.tar.gz
 
 ### 1. 回滚 AI Capability Hub
 ```bash
-cd /opt/ai-capability-hub
+cd /home/projects/ai-capability-hub
 docker compose -f docker-compose.yml -f docker-compose.prod.yml stop hub-core
 # 恢复数据库与旧配置（将 <timestamp> 替换为实际备份文件名）
 cp -p data/hub.db.bak.<timestamp> data/hub.db
 cp -p docker-compose.yml.bak.<timestamp> docker-compose.yml   # 若有生成
 # 重新导入上一版本增量包或离线包中的镜像后拉起
-docker load -i /opt/updates/prev-ach-image.tar
+docker load -i /home/projects/prev-ach-image.tar
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --force-recreate hub-core
 ```
 
 ### 2. 回滚 RgOne
 ```bash
-cd /opt/rgone
+cd /home/projects/rgone
 docker compose stop backend
 # 恢复数据库与旧配置（将 <timestamp> 替换为实际备份文件名）
 cp -p data/backups/rgone-app-<timestamp>.db data/app.db
 cp -p compose.yaml.bak.<timestamp> compose.yaml               # 若有生成
 cp -p nginx.conf.bak.<timestamp> nginx.conf                   # 若有生成
 # 导入上一版本 rgone-app 镜像后重建
-docker load -i /opt/updates/prev-rgone-app-image.tar
+docker load -i /home/projects/prev-rgone-app-image.tar
 docker compose up -d --wait --force-recreate app-release backend nginx
 ```

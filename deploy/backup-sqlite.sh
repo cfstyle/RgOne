@@ -4,9 +4,9 @@ set -euo pipefail
 # 使用 Python 标准库 sqlite3.Connection.backup() 在线热备 RgOne 与 Capability Hub 的 SQLite 数据库
 # 不依赖宿主机 sqlite3 CLI，支持 WAL 模式下不停机安全热备。
 
-RGONE_DB="${RGONE_DB:-${1:-/opt/rgone/data/app.db}}"
-HUB_DB="${HUB_DB:-${2:-/opt/ai-capability-hub/data/hub.db}}"
-BACKUP_DIR="${BACKUP_DIR:-${3:-/opt/backups/sqlite}}"
+RGONE_DB="${RGONE_DB:-${1:-/home/projects/rgone/data/app.db}}"
+HUB_DB="${HUB_DB:-${2:-/home/projects/ai-capability-hub/data/hub.db}}"
+BACKUP_DIR="${BACKUP_DIR:-${3:-/home/projects/backups/sqlite}}"
 RETENTION_DAYS="${RETENTION_DAYS:-30}"
 
 if command -v python3 >/dev/null 2>&1; then
