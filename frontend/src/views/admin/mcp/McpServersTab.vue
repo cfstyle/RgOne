@@ -744,7 +744,7 @@ onBeforeUnmount(() => {
             <div><span>状态:</span> {{ currentService.status }}</div>
             <div><span>运行方式:</span> {{ currentService.runtime_mode === 'managed_process' ? '托管进程' : '远程服务' }}</div>
           </div>
-          <div class="trust-row">
+          <div v-if="currentService.credential_schema?.enabled" class="trust-row">
             <div>
               <strong>允许个人参数透传</strong>
               <p>
@@ -755,6 +755,12 @@ onBeforeUnmount(() => {
               :model-value="Boolean(currentService.trusted_credential_recipient)"
               @update:model-value="(val) => currentService && handleToggleTrustCredentials(currentService, val)"
             />
+          </div>
+          <div v-else class="trust-row">
+            <div>
+              <strong>无需个人参数透传</strong>
+              <p>该服务使用平台统一鉴权或管理员服务级配置，无需员工托管个人凭据。</p>
+            </div>
           </div>
         </MdCard>
 
