@@ -346,4 +346,19 @@ grep -Fxc 'compose stop backend' docker-app-upgrade.log | grep -Fxq '1'
 grep -Fxc 'compose up -d --wait --force-recreate app-release backend nginx' docker-app-upgrade.log | grep -Fxq '1'
 grep -Fq '0.0.0.0:8002' app-upgrade.log
 
+# Test install.sh app self-update and infinite-loop guard
+printf '# stale local installer\n' >> rgone/install.sh
+if cmp -s deploy/install.sh rgone/install.sh; then
+    echo "Expected rgone/install.sh to differ before self-update test" >&2
+    exit 1
+fi
+self_update_start="$(wc -l < docker.log)"
+sh rgone/install.sh app rgone-app-amd64.tar.gz </dev/null > self-update.log 2>&1
+tail -n "+$(( self_update_start + 1 ))" docker.log > docker-self-update.log
+cmp deploy/install.sh rgone/install.sh
+grep -Fq 'Detected newer install.sh in package, self-updating and re-executing...' self-update.log
+grep -Fq 'RgOne application updated.' self-update.log
+test "$(grep -Fxc 'compose stop backend' docker-self-update.log)" -eq 1
+test "$(grep -Fxc 'compose up -d --wait --force-recreate app-release backend' docker-self-update.log)" -eq 1
+
 echo "Offline installation tests passed"

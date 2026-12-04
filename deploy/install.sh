@@ -175,6 +175,15 @@ if [[ "${1:-}" == app ]]; then
     trap 'if [[ "${stage%/*}" == "$PWD" && "${stage##*/}" == .rgone-app.* ]]; then rm -rf -- "$stage"; fi' EXIT
     tar --no-same-owner -xzf "$app_archive" -C "$stage" app
     (cd -- "$stage/app" && sha256sum -c SHA256SUMS)
+    if [[ "${RGONE_INSTALL_SELF_UPDATED:-0}" != "1" && -f "$stage/app/install.sh" ]] &&
+        ! cmp -s "$stage/app/install.sh" "$PWD/install.sh"; then
+        echo "==> [UPGRADE] Detected newer install.sh in package, self-updating and re-executing..."
+        cp -- "$stage/app/install.sh" "$PWD/install.sh"
+        chmod +x "$PWD/install.sh"
+        rm -rf -- "$stage"
+        trap - EXIT
+        RGONE_INSTALL_SELF_UPDATED=1 exec bash "$PWD/install.sh" app "$app_archive"
+    fi
     docker image load -i "$stage/app/image.tar"
     if [[ -f "$stage/app/backup-sqlite.sh" ]]; then
         cp -- "$stage/app/backup-sqlite.sh" backup-sqlite.sh

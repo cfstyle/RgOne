@@ -28,14 +28,17 @@ bash deploy/export-images.sh app linux/amd64
 ## 二、内网服务器一键更新顺序
 
 > **严格顺序**：**先更新 AI Capability Hub，再更新 RgOne**。
-> 每次升级前，先从增量包解压覆盖新版 `install.sh`，再执行增量升级命令。
+> **自动自更新**：新版 `install.sh` 已内置 `app` 模式自更新能力，直接执行下方 1 条命令即可自动替换为包内最新 `install.sh` 并接力完成升级。
 
 ### Step 1：无损升级 AI Capability Hub
 
 ```bash
-cd /home/projects/ai-capability-hub
-tar -xzf /home/projects/ach-app-amd64.tar.gz --strip-components=1 ach-app/install.sh
-bash install.sh app /home/projects/ach-app-amd64.tar.gz
+bash /home/projects/ai-capability-hub/install.sh app /home/projects/ach-app-amd64.tar.gz
+```
+
+*(仅当首次从尚不支持自更新的极老版本升级时，先用带 `-C` 的绝对路径命令预解压覆盖新版 `install.sh`：)*
+```bash
+tar -xzf /home/projects/ach-app-amd64.tar.gz -C /home/projects/ai-capability-hub --strip-components=1 ach-app/install.sh
 ```
 
 **脚本自动完成以下保护**：
@@ -48,9 +51,12 @@ bash install.sh app /home/projects/ach-app-amd64.tar.gz
 ### Step 2：无损升级 RgOne
 
 ```bash
-cd /home/projects/rgone
-tar -xzf /home/projects/rgone-app-amd64.tar.gz --strip-components=1 app/install.sh
-sh install.sh app /home/projects/rgone-app-amd64.tar.gz
+sh /home/projects/rgone/install.sh app /home/projects/rgone-app-amd64.tar.gz
+```
+
+*(仅当首次从尚不支持自更新的极老版本升级时，先用带 `-C` 的绝对路径命令预解压覆盖新版 `install.sh`：)*
+```bash
+tar -xzf /home/projects/rgone-app-amd64.tar.gz -C /home/projects/rgone --strip-components=1 app/install.sh
 ```
 
 **脚本自动完成以下保护**：
