@@ -7,11 +7,17 @@
 
 ## 一、打包机操作（联网/构建机）
 
-仅构建应用增量包（默认 `linux/amd64`，ARM64 请在末尾追加 `linux/arm64`）：
+- **AI Capability Hub 模式选择**：
+  - **日常只改 Python 代码 / 内置 MCP 服务 / 文档（推荐）**：使用 `code` 纯代码模式（`< 300KB`，无需 Docker 构建与镜像导出，秒级完成）；
+  - **仅当新增 Python 依赖或修改 `Dockerfile` 时**：使用 `app` 模式（构建并导出 `hub-core` 镜像）。
 
 ```bash
-# 1. 打包 AI Capability Hub 增量包（仅构建 hub-core，跳过 mcp-runner 底座）
+# 1A. 打包 AI Capability Hub 纯代码增量包（日常首选，< 300KB，与架构无关）
 cd /path/to/ai-capability-hub
+bash scripts/export-offline.sh code
+# 产物: build/ach-code.tar.gz (+ .sha256)
+
+# 1B. 仅在新增依赖或修改 Dockerfile 时，打包 ACH 镜像增量包
 bash scripts/export-offline.sh app linux/amd64
 # 产物: build/ach-app-amd64.tar.gz (+ .sha256)
 
@@ -21,24 +27,28 @@ bash deploy/export-images.sh app linux/amd64
 # 产物: build/rgone-app-amd64.tar.gz (+ .sha256)
 ```
 
-将上述两个 `.tar.gz` 增量包上传至内网服务器 `/home/projects/` 目录（与两个服务目录同级）。
+将上述 `.tar.gz` 增量包上传至内网服务器 `/home/projects/` 目录（与两个服务目录同级）。
 
 ---
 
 ## 二、内网服务器一键更新顺序
 
 > **严格顺序**：**先更新 AI Capability Hub，再更新 RgOne**。
-> **自动自更新**：新版 `install.sh` 已内置 `app` 模式自更新能力，直接执行下方 1 条命令即可自动替换为包内最新 `install.sh` 并接力完成升级。
+> **自动自更新**：新版 `install.sh` 已内置 `code` / `app` 模式自更新能力，直接执行下方 1 条命令即可自动替换为包内最新 `install.sh` 并接力完成升级。
 
 ### Step 1：无损升级 AI Capability Hub
 
 ```bash
-bash /home/projects/ai-capability-hub/install.sh app /home/projects/ach-app-amd64.tar.gz
+# 日常纯代码增量更新（对应 ach-code.tar.gz）
+bash /home/projects/ai-capability-hub/install.sh code /home/projects/ach-code.tar.gz
+
+# 若本次使用了镜像增量包（新增依赖/改 Dockerfile），则执行：
+# bash /home/projects/ai-capability-hub/install.sh app /home/projects/ach-app-amd64.tar.gz
 ```
 
 *(仅当首次从尚不支持自更新的极老版本升级时，先用带 `-C` 的绝对路径命令预解压覆盖新版 `install.sh`：)*
 ```bash
-tar -xzf /home/projects/ach-app-amd64.tar.gz -C /home/projects/ai-capability-hub --strip-components=1 ach-app/install.sh
+tar -xzf /home/projects/ach-code.tar.gz -C /home/projects/ai-capability-hub --strip-components=1 ach-code/install.sh
 ```
 
 **脚本自动完成以下保护**：
