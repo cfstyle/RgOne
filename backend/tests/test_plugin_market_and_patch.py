@@ -270,8 +270,8 @@ def test_cordis_patch_logged_in_and_degraded(client: TestClient, db_session, mon
     }
     assert ids_anon["plugin-manager"]["name"] == "@deepseek-ai/dsh-plugin-manager"
     assert ids_anon["plugin-manager"]["config"] == {
+        "registry": "https://rgone.internal/npm",
         "fallbackRegistries": [
-            "https://registry.npmmirror.com/",
             "https://rgone.internal/npm",
         ],
     }

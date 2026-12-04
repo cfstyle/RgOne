@@ -123,8 +123,8 @@ class PatchGenerator:
                 "id": "plugin-manager",
                 "name": "@deepseek-ai/dsh-plugin-manager",
                 "config": {
+                    "registry": f"{resolved_base}/npm",
                     "fallbackRegistries": [
-                        "https://registry.npmmirror.com/",
                         f"{resolved_base}/npm",
                     ],
                 },
