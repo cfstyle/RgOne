@@ -30,7 +30,7 @@ class XiaomishuService:
         """优先从数据库 SystemSetting 获取动态配置，缺省使用环境变量"""
         api_url = settings.XIAOMISHU_API or ""
         send_user = settings.XIAOMISHU_SEND_USER or ""
-        source = settings.XIAOMISHU_SOURCE or "金融市场部RPA"
+        source = settings.XIAOMISHU_SOURCE or "One工作台"
 
         if db is not None:
             try:
@@ -180,7 +180,7 @@ class XiaomishuService:
         content = [
             f"时间: {now_str}",
             f"来源: {source}",
-            f"【One 大模型服务平台】{greeting}您好，您的登录验证码为: {code}，5 分钟内有效。如非本人操作请忽略此提醒。"
+            f"{greeting}您好，您的登录验证码为: {code}，5 分钟内有效。如非本人操作请忽略此提醒。"
         ]
 
         logger.info(f"正在向小秘书网关请求验证码推送: touser={touser}")

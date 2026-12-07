@@ -140,6 +140,8 @@ def test_verification_code_security_and_login(client: TestClient, db_session, mo
     assert len(MockPusher.captured_messages) == 1
 
     last_msg = MockPusher.captured_messages[0]["content"]
+    assert "来源: One工作台" in last_msg
+    assert "【One 大模型服务平台】" not in last_msg
     code = extract_code_from_msg(last_msg)
     assert len(code) == 6
     assert code not in r_ok.text
