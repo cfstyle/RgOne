@@ -74,6 +74,12 @@ export function attachChart(host, option, onError) {
     png() {
       return chart?.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: palette(host, media).background })
     },
+    reset() {
+      repaint()
+    },
+    resize() {
+      resize()
+    },
     dispose() {
       disposed = true
       if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)

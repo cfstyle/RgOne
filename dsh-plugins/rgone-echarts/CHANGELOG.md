@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/echarts-renderer)
 
+## v1.2.0 (2026-12-07)
+
+- 在 `chart.mjs` 的 `attachChart` 控制对象中新增 `reset()` 与 `resize()` 方法，支持一键重置缩放/拖拽后的视图及外部容器尺寸变化后主动重绘。
+- 在 `client.mjs` 工具栏新增「全屏 / 退出全屏」（支持 `Esc` 键及点击遮罩退出）和「重置视图」按钮；全屏模式采用固定定位遮罩层与自适应画布高度（`calc(100vh - 140px)`），并在切换全屏时自动触发 `resize()`，确保复杂图谱与股权树节点充分展开、导出 PNG 清晰完整。
+
 ## v1.1.0 (2026-12-07)
 
 - 新增按需注册 ECharts 图表与组件：`GraphChart`、`TreeChart`、`TreemapChart`、`SunburstChart`、`SankeyChart`、`FunnelChart`、`GaugeChart`、`HeatmapChart` 及 `VisualMapComponent`，完整支持企业图谱、股权穿透树、桑基图、矩形树图、旭日图等关系与层级可视化。
