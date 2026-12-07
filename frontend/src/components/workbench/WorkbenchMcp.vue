@@ -402,66 +402,75 @@ async function saveBinding() {
 
     <div v-if="!unavailable && filteredServices.length" class="mcp-workbench__grid">
       <article v-for="service in filteredServices" :key="service.service_id" class="mcp-card">
-        <div class="mcp-card__left">
-          <span :class="['mcp-card__icon-box', { 'is-active': computeEffectiveEnabled(service) }]">
-            <Plug :size="17" aria-hidden="true" />
-          </span>
-          <div class="mcp-card__info">
+        <div class="mcp-card__top">
+          <div class="mcp-card__left">
+            <span :class="['mcp-card__icon-box', { 'is-active': computeEffectiveEnabled(service) }]">
+              <Plug :size="17" aria-hidden="true" />
+            </span>
             <div class="mcp-card__title-row">
-              <strong class="mcp-card__name">{{ service.service_name }}</strong>
+              <strong class="mcp-card__name" :title="service.service_name">{{ service.service_name }}</strong>
               <span
                 :class="['mcp-card__dot', { 'is-running': isServiceRunning(service) }]"
                 :aria-label="isServiceRunning(service) ? '运行中' : '未启用'"
               />
             </div>
-            <div class="mcp-card__meta-row">
-              <span :class="['mcp-card__pill', `mcp-card__pill--${statusPill(service).tone}`]">
-                {{ statusPill(service).label }}
-              </span>
-              <span v-if="credentialSummaryText(service)" class="mcp-card__summary">
-                {{ credentialSummaryText(service) }}
-              </span>
-            </div>
+          </div>
+          <div class="mcp-card__switch-wrap">
+            <MdSwitch
+              :model-value="computeEffectiveEnabled(service)"
+              :disabled="pending || loading || getCapabilitySwitchAction(service) === 'locked_pending'"
+              :aria-label="`启用 ${service.service_name}`"
+              @update:model-value="enabled => handleSwitchChange(service, enabled)"
+            />
           </div>
         </div>
 
-        <div class="mcp-card__ops">
-          <MdButton
-            variant="text"
-            class="mcp-card__guide-btn"
-            :disabled="loading"
-            :aria-label="`查看 ${service.service_name} 用法`"
-            @click="openGuide(service)"
-          >
-            <BookOpen :size="13" />
-            <span>用法</span>
-          </MdButton>
-          <MdButton
-            v-if="getCapabilitySwitchAction(service) === 'apply'"
-            variant="tonal"
-            class="mcp-card__cfg-btn"
-            :disabled="pending || loading"
-            :aria-label="`申请启用 ${service.service_name}`"
-            @click="openApply(service)"
-          >
-            申请启用
-          </MdButton>
-          <MdButton
-            v-else-if="getCapabilitySwitchAction(service) === 'toggle' && service.requires_credentials"
-            variant="tonal"
-            class="mcp-card__cfg-btn"
-            :disabled="pending || loading"
-            :aria-label="`${configAction(service)} ${service.service_name}`"
-            @click="openBinding(service)"
-          >
-            {{ configAction(service) }}
-          </MdButton>
-          <MdSwitch
-            :model-value="computeEffectiveEnabled(service)"
-            :disabled="pending || loading || getCapabilitySwitchAction(service) === 'locked_pending'"
-            :aria-label="`启用 ${service.service_name}`"
-            @update:model-value="enabled => handleSwitchChange(service, enabled)"
-          />
+        <div class="mcp-card__bottom">
+          <div class="mcp-card__meta-row">
+            <span :class="['mcp-card__pill', `mcp-card__pill--${statusPill(service).tone}`]">
+              {{ statusPill(service).label }}
+            </span>
+            <span
+              v-if="credentialSummaryText(service)"
+              class="mcp-card__summary"
+              :title="credentialSummaryText(service)"
+            >
+              {{ credentialSummaryText(service) }}
+            </span>
+          </div>
+
+          <div class="mcp-card__ops">
+            <MdButton
+              variant="text"
+              class="mcp-card__guide-btn"
+              :disabled="loading"
+              :aria-label="`查看 ${service.service_name} 用法`"
+              @click="openGuide(service)"
+            >
+              <BookOpen :size="13" />
+              <span>用法</span>
+            </MdButton>
+            <MdButton
+              v-if="getCapabilitySwitchAction(service) === 'apply'"
+              variant="tonal"
+              class="mcp-card__cfg-btn"
+              :disabled="pending || loading"
+              :aria-label="`申请启用 ${service.service_name}`"
+              @click="openApply(service)"
+            >
+              申请启用
+            </MdButton>
+            <MdButton
+              v-else-if="getCapabilitySwitchAction(service) === 'toggle' && service.requires_credentials"
+              variant="tonal"
+              class="mcp-card__cfg-btn"
+              :disabled="pending || loading"
+              :aria-label="`${configAction(service)} ${service.service_name}`"
+              @click="openBinding(service)"
+            >
+              {{ configAction(service) }}
+            </MdButton>
+          </div>
         </div>
       </article>
     </div>
@@ -585,12 +594,16 @@ async function saveBinding() {
   gap: 10px;
 }
 
+.mcp-workbench--compact .mcp-workbench__grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+}
+
 .mcp-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: 14px;
   background-color: var(--md-sys-color-surface-container-lowest);
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -604,12 +617,26 @@ async function saveBinding() {
   box-shadow: var(--md-sys-elevation-level1);
 }
 
+.mcp-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
 .mcp-card__left {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
   flex: 1 1 0;
+}
+
+.mcp-card__switch-wrap {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
 }
 
 .mcp-card__icon-box {
@@ -629,16 +656,11 @@ async function saveBinding() {
   color: var(--md-sys-color-on-primary-container);
 }
 
-.mcp-card__info {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
 .mcp-card__title-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   min-width: 0;
 }
 
@@ -664,17 +686,27 @@ async function saveBinding() {
   background-color: var(--sys-status-success-text);
 }
 
+.mcp-card__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
 .mcp-card__meta-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 
 .mcp-card__pill {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   padding: 2px 7px;
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 11px;
@@ -714,19 +746,21 @@ async function saveBinding() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .mcp-card__ops {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
 .mcp-card__cfg-btn {
-  height: 30px;
-  padding: 0 11px;
+  height: 28px;
+  padding: 0 10px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .mcp-card__guide-btn {
@@ -734,6 +768,7 @@ async function saveBinding() {
   padding: 0 8px;
   font-size: 12px;
   gap: 4px;
+  white-space: nowrap;
   color: var(--md-sys-color-primary);
 }
 
