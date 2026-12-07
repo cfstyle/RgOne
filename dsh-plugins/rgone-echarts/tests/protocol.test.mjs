@@ -170,3 +170,81 @@ test('displayOption enforces cartesian grid guardrails, strips saveAsImage, and 
   }, darkColors)
   assert.equal(pie.series[0].itemStyle.borderColor, '#1c1e23')
 })
+
+test('parseMarkdownChart and parseJsonFenceChart preserve graph and tree structures', () => {
+  const graphOption = {
+    title: { text: '企业关联图谱' },
+    series: [{
+      type: 'graph',
+      layout: 'force',
+      categories: [{ name: '母公司' }, { name: '子公司' }],
+      nodes: [
+        { id: '1', name: '集团总部', category: 0 },
+        { id: '2', name: '科技子公司', category: 1 },
+      ],
+      links: [{ source: '1', target: '2', value: '控股100%' }],
+      edges: [{ source: '1', target: '2' }],
+    }],
+  }
+  const treeOption = {
+    title: { text: '股权穿透树' },
+    series: [{
+      type: 'tree',
+      data: [{
+        name: '母公司',
+        children: [
+          { name: '子公司A', children: [{ name: '孙公司A1' }] },
+          { name: '子公司B' },
+        ],
+      }],
+    }],
+  }
+
+  for (const [label, opt] of [['graph', graphOption], ['tree', treeOption]]) {
+    const raw = JSON.stringify(opt)
+    const fromMd = parseMarkdownChart(raw)
+    const fromFence = parseJsonFenceChart(raw)
+    assert.deepEqual(fromMd?.option, opt, `${label} markdown parse mismatch`)
+    assert.deepEqual(fromFence?.option, opt, `${label} json fence parse mismatch`)
+  }
+})
+
+test('displayOption applies dark-mode label/edgeLabel and roam defaults to graph/tree/sankey without injecting grid', () => {
+  const darkColors = { foreground: '#f0f1f4', grid: '#565963', background: '#1c1e23' }
+  const graph = displayOption({
+    title: { text: '企业图谱' },
+    series: [
+      {
+        type: 'graph',
+        nodes: [{ name: 'A' }, { name: 'B' }],
+        links: [{ source: 'A', target: 'B' }],
+      },
+      {
+        type: 'tree',
+        roam: false,
+        label: { show: true, color: '#00ff00' },
+        data: [{ name: 'Root', children: [{ name: 'Child' }] }],
+      },
+      {
+        type: 'sankey',
+        data: [{ name: 'X' }, { name: 'Y' }],
+        links: [{ source: 'X', target: 'Y', value: 10 }],
+      },
+    ],
+  }, darkColors)
+
+  assert.equal(graph.grid, undefined)
+
+  // graph: auto label.color, edgeLabel.color, roam: true
+  assert.equal(graph.series[0].label.color, '#f0f1f4')
+  assert.equal(graph.series[0].edgeLabel.color, '#f0f1f4')
+  assert.equal(graph.series[0].roam, true)
+
+  // tree: respects explicit roam: false and custom label.color
+  assert.equal(graph.series[1].roam, false)
+  assert.equal(graph.series[1].label.color, '#00ff00')
+  assert.equal(graph.series[1].label.show, true)
+
+  // sankey: auto label.color
+  assert.equal(graph.series[2].label.color, '#f0f1f4')
+})

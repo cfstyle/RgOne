@@ -2,6 +2,8 @@
 
 DeepSeek Harness 客户端图表插件。ECharts 和 Canvas 渲染器打入单文件，React 由已安装的 DSH 客户端提供。
 
+支持柱状图、折线图、饼图、散点图、雷达图，以及企业图谱（Graph）、股权穿透树（Tree）、矩形树图（Treemap）、旭日图（Sunburst）、桑基图（Sankey）、漏斗图（Funnel）、仪表盘（Gauge）、热力图（Heatmap + VisualMap）等；针对关系/层级图表内置深色模式标签适配、默认缩放平移（`roam: true`）及加高画布容器。
+
 ## 离线构建
 
 在 RgOne 的 `dsh-plugins/rgone-echarts` 目录运行：

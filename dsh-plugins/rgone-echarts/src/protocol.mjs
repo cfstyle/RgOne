@@ -257,12 +257,28 @@ export function displayOption(option, colors) {
 
   if (Array.isArray(option.series)) {
     rendered.series = option.series.map(item => {
-      if (!item || item.type !== 'pie') return item
-      const itemStyle = item.itemStyle && typeof item.itemStyle === 'object' ? { ...item.itemStyle } : {}
-      if (isWhiteColor(itemStyle.borderColor) || (itemStyle.borderWidth && !itemStyle.borderColor)) {
-        itemStyle.borderColor = colors.background
+      if (!item || typeof item !== 'object') return item
+      if (item.type === 'pie') {
+        const itemStyle = item.itemStyle && typeof item.itemStyle === 'object' ? { ...item.itemStyle } : {}
+        if (isWhiteColor(itemStyle.borderColor) || (itemStyle.borderWidth && !itemStyle.borderColor)) {
+          itemStyle.borderColor = colors.background
+        }
+        return { ...item, itemStyle }
       }
-      return { ...item, itemStyle }
+      if (item.type === 'graph' || item.type === 'tree' || item.type === 'sankey') {
+        const next = { ...item }
+        if (!item.label?.color) {
+          next.label = { ...item.label, color: colors.foreground }
+        }
+        if (item.type === 'graph' && !item.edgeLabel?.color) {
+          next.edgeLabel = { ...item.edgeLabel, color: colors.foreground }
+        }
+        if ((item.type === 'graph' || item.type === 'tree') && item.roam === undefined) {
+          next.roam = true
+        }
+        return next
+      }
+      return item
     })
   }
   return rendered

@@ -26,6 +26,7 @@ const style = `
 .rgone-chart-actions button{min-height:44px;border:1px solid var(--dsw-alias-border-l1,GrayText);border-radius:8px;padding:0 10px;background:var(--dsw-alias-markdown-code-block,ButtonFace);color:inherit;font:inherit;cursor:pointer}
 .rgone-chart-actions button:focus-visible,.rgone-chart-card summary:focus-visible{outline:2px solid var(--dsw-alias-link,Highlight);outline-offset:2px}
 .rgone-chart-canvas{width:100%;min-width:0;min-height:360px;height:clamp(360px,44vh,480px);margin-top:8px}
+.rgone-chart-canvas--tall{min-height:460px;height:clamp(460px,56vh,620px)}
 .rgone-chart-error{margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,GrayText);background:var(--dsw-alias-markdown-code-block,ButtonFace)}
 .rgone-chart-card pre,.rgone-chart-fallback{white-space:pre-wrap;overflow-wrap:anywhere;max-height:460px;overflow:auto}
 .rgone-chart-card details{margin-top:8px}
@@ -54,6 +55,12 @@ function Summary({ summary }) {
   return h('details', null, h('summary', null, '统计摘要'), h('dl', { className: 'rgone-chart-stats' },
     entries.map(([key, value]) => h('div', { key },
       h('dt', null, Object.hasOwn(statLabels, key) ? statLabels[key] : key), h('dd', null, value)))))
+}
+
+const tallSeriesTypes = new Set(['graph', 'tree', 'sankey', 'treemap', 'sunburst'])
+
+function isTallChart(option) {
+  return Array.isArray(option?.series) && option.series.some(item => tallSeriesTypes.has(item?.type))
 }
 
 function ChartCard({ artifact }) {
@@ -99,6 +106,10 @@ function ChartCard({ artifact }) {
     }
   }
 
+  const canvasClass = isTallChart(artifact.option)
+    ? 'rgone-chart-canvas rgone-chart-canvas--tall'
+    : 'rgone-chart-canvas'
+
   const action = (text, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, text)
   return h('section', { className: 'rgone-chart-card', 'aria-label': artifact.title },
     h('style', null, style),
@@ -121,7 +132,7 @@ function ChartCard({ artifact }) {
             h('pre', null, h('code', null, json))))
       : viewJson
         ? h('pre', null, h('code', null, json))
-        : h('div', { className: 'rgone-chart-canvas', ref: host, role: 'img', 'aria-label': artifact.title }),
+        : h('div', { className: canvasClass, ref: host, role: 'img', 'aria-label': artifact.title }),
     h(Summary, { summary: artifact.summary }))
 }
 

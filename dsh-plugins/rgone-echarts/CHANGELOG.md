@@ -1,5 +1,11 @@
 # 变更日志 (@rgone/echarts-renderer)
 
+## v1.1.0 (2026-12-07)
+
+- 新增按需注册 ECharts 图表与组件：`GraphChart`、`TreeChart`、`TreemapChart`、`SunburstChart`、`SankeyChart`、`FunnelChart`、`GaugeChart`、`HeatmapChart` 及 `VisualMapComponent`，完整支持企业图谱、股权穿透树、桑基图、矩形树图、旭日图等关系与层级可视化。
+- 在 `displayOption` 中增强 `graph` / `tree` / `sankey` 深色模式与交互护栏：自动补齐未显式设置的 `label.color`、`graph.edgeLabel.color` 为当前主题前景色 `colors.foreground`，并为 `graph` / `tree` 默认开启 `roam: true`（支持滚轮缩放与拖拽平移，同时保留用户显式 `roam: false` 与自定义颜色）。
+- 在 `client.mjs` 中为包含 `graph`、`tree`、`sankey`、`treemap`、`sunburst` 系列的图表画布自动附加 `.rgone-chart-canvas--tall`（`clamp(460px, 56vh, 620px)`），避免复杂关系图被压缩。
+
 ## v1.0.5 (2026-12-03)
 
 - 将 `CHANGELOG.md` 纳入插件发布包 `files` 清单，支持插件市场自动提取并展示真实版本变更说明。

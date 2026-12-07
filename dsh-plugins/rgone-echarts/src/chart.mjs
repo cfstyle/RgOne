@@ -1,15 +1,22 @@
-import { BarChart, LineChart, PieChart, RadarChart, ScatterChart } from 'echarts/charts'
+import {
+  BarChart, FunnelChart, GaugeChart, GraphChart, HeatmapChart,
+  LineChart, PieChart, RadarChart, SankeyChart, ScatterChart,
+  SunburstChart, TreeChart, TreemapChart,
+} from 'echarts/charts'
 import {
   DataZoomComponent, DatasetComponent, GridComponent, LegendComponent, RadarComponent,
-  TitleComponent, ToolboxComponent, TooltipComponent,
+  TitleComponent, ToolboxComponent, TooltipComponent, VisualMapComponent,
 } from 'echarts/components'
 import { init, use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { displayOption } from './protocol.mjs'
 
 use([
-  BarChart, LineChart, PieChart, RadarChart, ScatterChart, DataZoomComponent, DatasetComponent,
-  GridComponent, LegendComponent, RadarComponent, TitleComponent, ToolboxComponent, TooltipComponent,
+  BarChart, FunnelChart, GaugeChart, GraphChart, HeatmapChart,
+  LineChart, PieChart, RadarChart, SankeyChart, ScatterChart,
+  SunburstChart, TreeChart, TreemapChart,
+  DataZoomComponent, DatasetComponent, GridComponent, LegendComponent, RadarComponent,
+  TitleComponent, ToolboxComponent, TooltipComponent, VisualMapComponent,
   CanvasRenderer,
 ])
 
