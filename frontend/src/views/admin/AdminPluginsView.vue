@@ -47,10 +47,25 @@ const editForm = reactive({
   category: '',
 })
 
+// 管理员直传发布插件弹窗
+const publishModalVisible = ref(false)
+const publishingPlugin = ref(false)
+const publishFileInputRef = ref<HTMLInputElement | null>(null)
+const publishForm = reactive({
+  file: null as File | null,
+  display_name: '',
+  category: '',
+  tags: '',
+  description: '',
+  changelog: '',
+  allow_lifecycle_scripts: false,
+})
+
 let isMounted = true
 let requestSequence = 0
 let builtinSyncController: AbortController | undefined
 let depUploadController: AbortController | undefined
+let pluginPublishController: AbortController | undefined
 
 async function fetchPlugins() {
   const sequence = ++requestSequence
@@ -219,7 +234,57 @@ onBeforeUnmount(() => {
   isMounted = false
   builtinSyncController?.abort()
   depUploadController?.abort()
+  pluginPublishController?.abort()
 })
+
+function openPublishModal() {
+  publishForm.file = null
+  publishForm.display_name = ''
+  publishForm.category = ''
+  publishForm.tags = ''
+  publishForm.description = ''
+  publishForm.changelog = ''
+  publishForm.allow_lifecycle_scripts = false
+  if (publishFileInputRef.value) publishFileInputRef.value.value = ''
+  publishModalVisible.value = true
+}
+
+function handlePublishFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  publishForm.file = input.files?.[0] || null
+}
+
+async function submitAdminPublish() {
+  if (!publishForm.file || publishingPlugin.value || pluginPublishController) return
+  const controller = new AbortController()
+  pluginPublishController = controller
+  publishingPlugin.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', publishForm.file)
+    if (publishForm.display_name.trim()) fd.append('display_name', publishForm.display_name.trim())
+    if (publishForm.category.trim()) fd.append('category', publishForm.category.trim())
+    if (publishForm.tags.trim()) fd.append('tags', publishForm.tags.trim())
+    if (publishForm.description.trim()) fd.append('description', publishForm.description.trim())
+    if (publishForm.changelog.trim()) fd.append('changelog', publishForm.changelog.trim())
+    fd.append('allow_lifecycle_scripts', String(publishForm.allow_lifecycle_scripts))
+
+    const res = await api.adminPublishPlugin(fd, controller.signal)
+    if (!isMounted) return
+    toast.success(res.message)
+    publishModalVisible.value = false
+    if (statusFilter.value === 'pending') statusFilter.value = 'all'
+    window.dispatchEvent(new CustomEvent('rgone:admin-badges-refresh'))
+    await fetchPlugins()
+  } catch (err: unknown) {
+    if (isMounted && !(err instanceof Error && err.name === 'AbortError')) {
+      toast.error(err instanceof Error ? err.message : '上传发布插件失败')
+    }
+  } finally {
+    pluginPublishController = undefined
+    if (isMounted) publishingPlugin.value = false
+  }
+}
 </script>
 
 <template>
@@ -237,6 +302,10 @@ onBeforeUnmount(() => {
           style="display: none"
           @change="handleDepFileChange"
         />
+        <MdButton variant="filled" :disabled="publishingPlugin || syncingBuiltins" @click="openPublishModal">
+          <Upload :size="15" />
+          <span>上传发布插件 (.tgz)</span>
+        </MdButton>
         <MdButton variant="tonal" :disabled="uploadingDep || syncingBuiltins" @click="triggerDepUpload">
           <Upload :size="15" />
           <span>{{ uploadingDep ? '正在推送依赖包' : '补传依赖包' }}</span>
@@ -454,6 +523,89 @@ onBeforeUnmount(() => {
           <MdButton variant="text" @click="editModalVisible = false">取消</MdButton>
           <MdButton variant="filled" :disabled="savingEdit" @click="saveEdit">
             {{ savingEdit ? '保存中...' : '保存修改' }}
+          </MdButton>
+        </div>
+      </template>
+    </AdaptiveModal>
+
+    <!-- 管理员直传发布插件弹窗 -->
+    <AdaptiveModal v-model="publishModalVisible" title="上传发布插件 (.tgz)" max-width="540px">
+      <div class="review-body">
+        <p class="review-desc">
+          支持直传新插件或升级官方内置 / 已有插件。升级已有插件时，仅需选择 .tgz 文件，其余留空将保留原有元数据。
+        </p>
+        <div class="form-item">
+          <label class="form-label">插件压缩包 (.tgz，必填)</label>
+          <input
+            ref="publishFileInputRef"
+            type="file"
+            accept=".tgz,.tar.gz"
+            class="form-input"
+            @change="handlePublishFileChange"
+          />
+        </div>
+        <div class="form-item">
+          <label class="form-label">显示名称（可选）</label>
+          <input
+            v-model="publishForm.display_name"
+            type="text"
+            placeholder="留空则沿用原名称或包名"
+            class="form-input"
+          />
+        </div>
+        <div class="form-item">
+          <label class="form-label">插件分类（可选）</label>
+          <input
+            v-model="publishForm.category"
+            type="text"
+            placeholder="如：数据可视化 / 效率工具（留空沿用原值）"
+            class="form-input"
+          />
+        </div>
+        <div class="form-item">
+          <label class="form-label">标签（可选，逗号分隔）</label>
+          <input
+            v-model="publishForm.tags"
+            type="text"
+            placeholder="如：echarts,图表,可视化"
+            class="form-input"
+          />
+        </div>
+        <div class="form-item">
+          <label class="form-label">插件说明（可选）</label>
+          <textarea
+            v-model="publishForm.description"
+            rows="2"
+            placeholder="留空则沿用原说明或 package.json 中的 description"
+            class="form-textarea"
+          ></textarea>
+        </div>
+        <div class="form-item">
+          <label class="form-label">版本变更说明（可选）</label>
+          <textarea
+            v-model="publishForm.changelog"
+            rows="2"
+            placeholder="留空则自动从压缩包 CHANGELOG.md 提取对应版本说明"
+            class="form-textarea"
+          ></textarea>
+        </div>
+        <div class="warn-box">
+          <div class="warn-text">
+            <AlertTriangle :size="16" />
+            <span>允许包含 npm 生命周期脚本（仅限可信包）</span>
+          </div>
+          <MdSwitch v-model="publishForm.allow_lifecycle_scripts" />
+        </div>
+      </div>
+      <template #actions>
+        <div class="modal-footer-actions">
+          <MdButton variant="text" :disabled="publishingPlugin" @click="publishModalVisible = false">取消</MdButton>
+          <MdButton
+            variant="filled"
+            :disabled="!publishForm.file || publishingPlugin"
+            @click="submitAdminPublish"
+          >
+            {{ publishingPlugin ? '正在上传发布...' : '确认发布' }}
           </MdButton>
         </div>
       </template>

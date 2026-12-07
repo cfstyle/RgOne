@@ -13,7 +13,7 @@ from backend.app.core.database import get_db
 from backend.app.models.admin_user import AdminUser
 from backend.app.models.employee import Employee
 from backend.app.models.plugin import Plugin, PluginVersion
-from backend.app.services.builtin_plugin_sync import sync_builtin_plugins
+from backend.app.services.builtin_plugin_sync import _semver_key, sync_builtin_plugins
 from backend.app.services.plugin_validator import (
     PluginValidationError,
     validate_package_name,
@@ -500,6 +500,127 @@ async def admin_publish_dependency(
         "name": validated.name,
         "version": validated.version,
         "publish_status": msg,
+    }
+
+
+@admin_plugins_router.post("/publish", summary="管理员直传 .tgz 插件包并直接发布上线")
+async def admin_publish_plugin(
+    request: Request,
+    file: UploadFile = File(...),
+    display_name: str = Form(""),
+    description: str = Form(""),
+    category: str = Form(""),
+    tags: str = Form(""),
+    icon: str = Form(""),
+    repo_url: str = Form(""),
+    changelog: str = Form(""),
+    allow_lifecycle_scripts: bool = Form(False),
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    raw_bytes = await file.read()
+    try:
+        validated = validate_plugin_tgz(raw_bytes, allow_lifecycle_scripts=allow_lifecycle_scripts)
+    except PluginValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    existing_plugin = db.query(Plugin).filter(Plugin.name == validated.name).first()
+    tags_list = _parse_tags_input(tags)
+
+    if existing_plugin:
+        prior_version = (
+            db.query(PluginVersion)
+            .filter(
+                PluginVersion.plugin_id == existing_plugin.id,
+                PluginVersion.version == validated.version,
+                PluginVersion.review_status.in_(["pending", "approved"]),
+            )
+            .first()
+        )
+        if prior_version:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{validated.name}@{validated.version} 已存在，请递增版本号后重新上传",
+            )
+        if display_name.strip():
+            existing_plugin.display_name = display_name.strip()
+        if description.strip():
+            existing_plugin.description = description.strip()
+        if category.strip():
+            existing_plugin.category = category.strip()
+        if tags_list:
+            existing_plugin.tags_json = json.dumps(tags_list, ensure_ascii=False)
+        if icon.strip():
+            existing_plugin.icon = icon.strip()
+        if repo_url.strip():
+            existing_plugin.repo_url = repo_url.strip()
+    else:
+        existing_plugin = Plugin(
+            name=validated.name,
+            display_name=display_name.strip() or validated.name.split("/")[-1],
+            description=description.strip() or validated.description,
+            category=category.strip() or "效率工具",
+            tags_json=json.dumps(tags_list, ensure_ascii=False),
+            icon=icon.strip() or "Puzzle",
+            author_emp_no=admin.username,
+            author_name=admin.username,
+            repo_url=repo_url.strip(),
+            status="published",
+        )
+        db.add(existing_plugin)
+        db.flush()
+
+    is_latest = not existing_plugin.latest_version or (
+        _semver_key(validated.version) >= _semver_key(existing_plugin.latest_version)
+    )
+
+    safe_dir_name = validated.name.replace("@", "").replace("/", "__")
+    target_dir = settings.resolved_plugins_dir / safe_dir_name
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_file = target_dir / f"{safe_dir_name}-{validated.version}-{validated.sha256}.tgz"
+    target_file.write_bytes(raw_bytes)
+
+    public_registry = f"{_resolve_public_base(request)}/npm"
+    ok, msg = await VerdaccioPublisher.publish_tarball(
+        package_name=validated.name,
+        version=validated.version,
+        tarball_bytes=raw_bytes,
+        package_json=validated.package_json,
+        public_registry_url=public_registry,
+        dist_tag="latest" if is_latest else "admin",
+    )
+    if not ok or msg == "verdaccio_not_configured":
+        db.rollback()
+        raise HTTPException(status_code=502, detail="未配置 Verdaccio" if ok else msg)
+
+    now = datetime.utcnow()
+    pv = PluginVersion(
+        plugin_id=existing_plugin.id,
+        version=validated.version,
+        tarball_path=str(target_file),
+        tarball_sha256=validated.sha256,
+        package_json_snapshot=json.dumps(validated.package_json, ensure_ascii=False),
+        changelog=changelog.strip() or validated.changelog,
+        submit_source="admin",
+        review_status="approved",
+        reviewed_by=admin.username,
+        review_comment="管理员直传发布上线",
+        has_lifecycle_scripts=validated.has_lifecycle_scripts,
+        published_at=now,
+    )
+    db.add(pv)
+    existing_plugin.status = "published"
+    if is_latest:
+        existing_plugin.latest_version = validated.version
+    db.commit()
+    db.refresh(existing_plugin)
+    db.refresh(pv)
+
+    return {
+        "message": f"插件 {validated.name}@{validated.version} 已发布上线",
+        "publish_status": msg,
+        "plugin": _serialize_plugin(existing_plugin, versions=[pv]),
+        "version": _serialize_version(pv),
     }
 
 

@@ -1,4 +1,4 @@
-import type { PluginItem, PluginMarketListResponse } from '@/types/mcp'
+import type { PluginItem, PluginMarketListResponse, PluginVersionItem } from '@/types/mcp'
 import { useAuthStore } from '@/stores/auth'
 
 // 前端统一 API 客户端封装（离线无 CDN，标准 fetch）
@@ -462,6 +462,17 @@ export const api = {
   publishPluginDependency: (formData: FormData, signal?: AbortSignal) =>
     request<{ message: string; name: string; version: string; publish_status: string }>(
       '/admin/plugins/publish-dependency',
+      { method: 'POST', body: formData, signal },
+      true
+    ),
+  adminPublishPlugin: (formData: FormData, signal?: AbortSignal) =>
+    request<{
+      message: string
+      publish_status: string
+      plugin: PluginItem
+      version: PluginVersionItem
+    }>(
+      '/admin/plugins/publish',
       { method: 'POST', body: formData, signal },
       true
     ),

@@ -14,7 +14,7 @@ sys.path.insert(0, str(BASE_DIR))
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
 from backend.app.models.employee import Employee
-from backend.app.models.plugin import Plugin
+from backend.app.models.plugin import Plugin, PluginVersion
 from backend.app.models.setting import SystemSetting
 from backend.app.services.plugin_validator import PluginValidationError, validate_plugin_tgz
 
@@ -398,3 +398,158 @@ def test_admin_publish_dependency_direct_to_verdaccio(client: TestClient, db_ses
     assert res.json()["version"] == "8.14.0"
     assert verdaccio_puts == ["http://mock-verdaccio:4873/undici"]
     assert db_session.query(Plugin).filter_by(name="undici").count() == 0
+
+
+def test_admin_direct_publish_upgrade_builtin_duplicate_auth_and_new_plugin(
+    client: TestClient, db_session, monkeypatch
+):
+    """管理员直传发布接口：升级内置插件、409 重复版本拦截、鉴权校验与新插件直接上架"""
+    monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "https://one.internal")
+    monkeypatch.setattr(settings, "VERDACCIO_URL", "http://mock-verdaccio:4873")
+    monkeypatch.setattr(settings, "VERDACCIO_AUTH_TOKEN", "verdaccio-token-xyz")
+
+    verdaccio_puts = []
+    orig_put = httpx.AsyncClient.put
+
+    async def mock_put(self, url, *args, **kwargs):
+        if "mock-verdaccio" in str(url):
+            verdaccio_puts.append({
+                "url": str(url),
+                "json": kwargs.get("json") or {},
+            })
+            return httpx.Response(status_code=201, json={"ok": "created"})
+        return await orig_put(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "put", mock_put)
+
+    # 预置一个 author_emp_no="system" 的官方内置插件 1.0.5
+    builtin_plugin = Plugin(
+        name="@rgone/echarts-renderer",
+        display_name="ECharts 图表渲染",
+        description="官方内置图表插件",
+        category="数据可视化",
+        tags_json=json.dumps(["echarts", "图表"], ensure_ascii=False),
+        icon="BarChart3",
+        author_emp_no="system",
+        author_name="RgOne 官方",
+        status="published",
+        latest_version="1.0.5",
+    )
+    db_session.add(builtin_plugin)
+    db_session.flush()
+    db_session.add(PluginVersion(
+        plugin_id=builtin_plugin.id,
+        version="1.0.5",
+        tarball_path="builtin-1.0.5.tgz",
+        tarball_sha256="abc123",
+        package_json_snapshot=json.dumps({"name": "@rgone/echarts-renderer", "version": "1.0.5"}),
+        submit_source="builtin",
+        review_status="approved",
+        reviewed_by="system",
+    ))
+    db_session.commit()
+
+    upgrade_tgz = _build_tgz({
+        "package/package.json": json.dumps({
+            "name": "@rgone/echarts-renderer",
+            "version": "1.1.0",
+            "description": "from-package-json",
+        }).encode(),
+        "package/CHANGELOG.md": "## v1.1.0 (2026-12-07)\n\n- 新增图谱与股权树支持\n".encode("utf-8"),
+        "package/dist/index.js": b"export default {};",
+    })
+
+    # c) 未登录与非管理员调用返回 401/403
+    r_unauth = client.post(
+        "/api/v1/admin/plugins/publish",
+        files={"file": ("echarts-1.1.0.tgz", upgrade_tgz, "application/gzip")},
+    )
+    assert r_unauth.status_code in (401, 403)
+
+    emp = Employee(
+        emp_no="06701088",
+        name="普通员工",
+        department="科技部",
+        is_active=True,
+    )
+    db_session.add(emp)
+    db_session.commit()
+    emp_token = create_access_token({
+        "sub": emp.emp_no,
+        "name": emp.name,
+        "department": emp.department,
+        "role": "employee",
+    })
+    r_emp = client.post(
+        "/api/v1/admin/plugins/publish",
+        files={"file": ("echarts-1.1.0.tgz", upgrade_tgz, "application/gzip")},
+        headers={"Authorization": f"Bearer {emp_token}"},
+    )
+    assert r_emp.status_code in (401, 403)
+
+    # a) 管理员直接为 system 内置插件发布 1.1.0 新版本（留空可选字段保留原元数据）
+    adm_token = create_access_token({"sub": settings.INIT_ADMIN_USERNAME, "role": "admin"})
+    r_up = client.post(
+        "/api/v1/admin/plugins/publish",
+        files={"file": ("rgone-echarts-renderer-1.1.0.tgz", upgrade_tgz, "application/gzip")},
+        headers={"Authorization": f"Bearer {adm_token}"},
+    )
+    assert r_up.status_code == 200, r_up.text
+    up_body = r_up.json()
+    assert up_body["publish_status"] == "published"
+    assert up_body["plugin"]["author_emp_no"] == "system"
+    assert up_body["plugin"]["display_name"] == "ECharts 图表渲染"
+    assert up_body["plugin"]["description"] == "官方内置图表插件"
+    assert up_body["plugin"]["latest_version"] == "1.1.0"
+    assert up_body["version"]["version"] == "1.1.0"
+    assert up_body["version"]["submit_source"] == "admin"
+    assert up_body["version"]["review_status"] == "approved"
+    assert "新增图谱与股权树支持" in up_body["version"]["changelog"]
+    assert len(verdaccio_puts) == 1
+    assert verdaccio_puts[0]["json"]["dist-tags"] == {"latest": "1.1.0"}
+
+    # 验证 /market/index.json 已更新为 1.1.0
+    r_idx = client.get("/market/index.json")
+    assert r_idx.status_code == 200
+    hit = next((item for item in r_idx.json()["plugins"] if item["name"] == "@rgone/echarts-renderer"), None)
+    assert hit is not None
+    assert hit["version"] == "1.1.0"
+
+    # b) 重复上传同版本号 1.1.0 返回 409
+    r_dup = client.post(
+        "/api/v1/admin/plugins/publish",
+        files={"file": ("rgone-echarts-renderer-1.1.0.tgz", upgrade_tgz, "application/gzip")},
+        headers={"Authorization": f"Bearer {adm_token}"},
+    )
+    assert r_dup.status_code == 409
+
+    # d) 管理员上传全新插件直接发布上线
+    new_tgz = _build_tgz({
+        "package/package.json": json.dumps({
+            "name": "@rgone/dsh-admin-tool",
+            "version": "0.1.0",
+            "description": "管理员直传新插件",
+        }).encode(),
+        "package/index.js": b"export default {};",
+    })
+    r_new = client.post(
+        "/api/v1/admin/plugins/publish",
+        data={
+            "display_name": "管理直传工具",
+            "category": "效率工具",
+            "tags": "效率,内置",
+        },
+        files={"file": ("dsh-admin-tool-0.1.0.tgz", new_tgz, "application/gzip")},
+        headers={"Authorization": f"Bearer {adm_token}"},
+    )
+    assert r_new.status_code == 200, r_new.text
+    new_body = r_new.json()
+    assert new_body["plugin"]["status"] == "published"
+    assert new_body["plugin"]["latest_version"] == "0.1.0"
+    assert new_body["plugin"]["display_name"] == "管理直传工具"
+    assert new_body["version"]["submit_source"] == "admin"
+    assert new_body["version"]["review_status"] == "approved"
+    assert len(verdaccio_puts) == 2
+
+    r_idx2 = client.get("/market/index.json")
+    assert any(item["name"] == "@rgone/dsh-admin-tool" and item["version"] == "0.1.0" for item in r_idx2.json()["plugins"])
