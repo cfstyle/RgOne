@@ -190,7 +190,7 @@ onBeforeUnmount(() => {
 
     <!-- 底部简要版权 -->
     <footer class="portal-footer">
-      <p>RgOne 行内 AI 平台 · 内网运行</p>
+      <p>如皋农商行 信息科技部</p>
     </footer>
 
     <!-- 全局统一登录弹窗 -->
