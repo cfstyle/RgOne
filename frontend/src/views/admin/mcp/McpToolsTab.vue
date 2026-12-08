@@ -17,15 +17,17 @@ const riskLevelOptions: SelectOption[] = [
 import { useToast } from '@/composables/useToast'
 import {
   getMcpErrorMessage,
+  getMcpUsageStats,
   getServices,
   isMcpEngineUnavailable,
   listTools,
   updateToolPolicy,
 } from '@/api/mcp'
-import type { McpService, RegisteredTool, RiskLevel } from '@/types/mcp'
+import type { McpService, McpUsageStat, RegisteredTool, RiskLevel } from '@/types/mcp'
 
 const emit = defineEmits<{
   (e: 'debug-tool', payload: { serviceId: string; toolName: string }): void
+  (e: 'view-failed-logs', payload: { serviceId: string }): void
   (e: 'engine-error', message: string): void
 }>()
 
@@ -33,8 +35,16 @@ const toast = useToast()
 const loading = ref(true)
 const tools = ref<RegisteredTool[]>([])
 const services = ref<McpService[]>([])
+const toolStats = ref<Record<string, McpUsageStat>>({})
 const selectedServiceId = ref('')
 const searchKeyword = ref('')
+const sortMode = ref<'default' | 'failed_desc' | 'calls_desc'>('default')
+
+const sortOptions: SelectOption[] = [
+  { label: '默认排序', value: 'default' },
+  { label: '失败次数降序', value: 'failed_desc' },
+  { label: '调用次数降序', value: 'calls_desc' },
+]
 
 // Schema 弹窗
 const schemaModalVisible = ref(false)
@@ -62,8 +72,15 @@ const serviceFilterOptions = computed<SelectOption[]>(() => [
   ...services.value.map((svc) => ({ label: svc.name, value: svc.id })),
 ])
 
+function getToolStat(tool: RegisteredTool): McpUsageStat | undefined {
+  return (
+    toolStats.value[`${tool.service_id}:${tool.name}`] ??
+    toolStats.value[`${tool.service_id}:${tool.namespace_name}`]
+  )
+}
+
 const filteredTools = computed(() => {
-  return tools.value.filter((tool) => {
+  const list = tools.value.filter((tool) => {
     if (selectedServiceId.value && tool.service_id !== selectedServiceId.value) return false
     const kw = searchKeyword.value.trim().toLowerCase()
     if (!kw) return true
@@ -74,7 +91,23 @@ const filteredTools = computed(() => {
       (tool.description || '').toLowerCase().includes(kw)
     )
   })
+  if (sortMode.value === 'failed_desc') {
+    return [...list].sort(
+      (a, b) => (getToolStat(b)?.failed_calls ?? 0) - (getToolStat(a)?.failed_calls ?? 0)
+    )
+  }
+  if (sortMode.value === 'calls_desc') {
+    return [...list].sort(
+      (a, b) => (getToolStat(b)?.total_calls ?? 0) - (getToolStat(a)?.total_calls ?? 0)
+    )
+  }
+  return list
 })
+
+async function fetchUsageStats() {
+  const res = await getMcpUsageStats(30).catch(() => ({ days: 30, by_service: {}, by_tool: {} }))
+  toolStats.value = res.by_tool || {}
+}
 
 async function fetchData() {
   if (abortController) abortController.abort()
@@ -87,6 +120,7 @@ async function fetchData() {
     ])
     tools.value = toolRes
     services.value = svcRes
+    void fetchUsageStats()
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'AbortError') return
     const msg = getMcpErrorMessage(err, '获取工具列表失败')
@@ -148,6 +182,7 @@ onBeforeUnmount(() => {
           <template #prefix><Search :size="15" /></template>
         </MdInput>
         <MdSelect v-model="selectedServiceId" :options="serviceFilterOptions" size="sm" />
+        <MdSelect v-model="sortMode" :options="sortOptions" size="sm" />
       </div>
       <MdButton variant="tonal" :disabled="loading" @click="fetchData">
         <RefreshCw :size="15" :class="{ 'is-spinning': loading }" />
@@ -165,6 +200,7 @@ onBeforeUnmount(() => {
               <th>工具名称</th>
               <th>所属服务</th>
               <th>风险等级</th>
+              <th>近30天调用 / 失败 / 成功率 / 耗时</th>
               <th>安全约束</th>
               <th>操作</th>
             </tr>
@@ -182,6 +218,21 @@ onBeforeUnmount(() => {
                 <span class="risk-pill" :class="`risk-${tool.risk_level.toLowerCase()}`">
                   {{ tool.risk_level }}
                 </span>
+              </td>
+              <td>
+                <div class="stat-cell tabular-nums">
+                  <span>{{ getToolStat(tool)?.total_calls ?? 0 }} 次</span>
+                  <span
+                    v-if="(getToolStat(tool)?.failed_calls ?? 0) > 0"
+                    class="fail-badge"
+                  >
+                    失败 {{ getToolStat(tool)?.failed_calls }}
+                  </span>
+                  <span v-else class="sub-text">失败 0</span>
+                  <span class="sub-text">
+                    {{ getToolStat(tool)?.total_calls ? `${getToolStat(tool)?.success_rate}% · ${getToolStat(tool)?.avg_latency_ms}ms` : '—' }}
+                  </span>
+                </div>
               </td>
               <td>
                 <div class="constraint-tags">
@@ -258,6 +309,12 @@ onBeforeUnmount(() => {
       :title="`Input Schema: ${selectedTool?.name || ''}`"
       max-width="640px"
     >
+      <div v-if="selectedTool" class="schema-stats-bar tabular-nums">
+        <span>近30天调用: <strong>{{ getToolStat(selectedTool)?.total_calls ?? 0 }}</strong> 次</span>
+        <span>失败: <strong>{{ getToolStat(selectedTool)?.failed_calls ?? 0 }}</strong> 次</span>
+        <span>成功率: <strong>{{ getToolStat(selectedTool)?.total_calls ? `${getToolStat(selectedTool)?.success_rate}%` : '—' }}</strong></span>
+        <span>平均耗时: <strong>{{ getToolStat(selectedTool)?.total_calls ? `${getToolStat(selectedTool)?.avg_latency_ms} ms` : '—' }}</strong></span>
+      </div>
       <pre class="schema-pre"><code>{{ JSON.stringify(selectedTool?.input_schema || {}, null, 2) }}</code></pre>
       <template #actions>
         <div class="modal-footer-actions">
@@ -434,5 +491,32 @@ onBeforeUnmount(() => {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.stat-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.fail-badge {
+  padding: 1px 7px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.schema-stats-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container);
+  font-size: 12.5px;
 }
 </style>

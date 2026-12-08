@@ -49,6 +49,8 @@ const pendingServerAction = ref<string | undefined>(undefined)
 const pendingServerId = ref<string | undefined>(undefined)
 const debugServiceId = ref<string | undefined>(undefined)
 const debugToolName = ref<string | undefined>(undefined)
+const auditServiceId = ref<string | undefined>(undefined)
+const auditStatus = ref<string | undefined>(undefined)
 
 const engineUnavailable = ref(false)
 const engineErrorMessage = ref('')
@@ -89,6 +91,12 @@ function handleDebugTool(payload: { serviceId: string; toolName: string }) {
   debugServiceId.value = payload.serviceId
   debugToolName.value = payload.toolName
   switchTab('debug')
+}
+
+function handleViewFailedLogs(payload: { serviceId: string }) {
+  auditServiceId.value = payload.serviceId
+  auditStatus.value = 'failed'
+  switchTab('audit')
 }
 
 function handleEngineError(message: string) {
@@ -166,6 +174,7 @@ watch(
         :pending-action="pendingServerAction"
         :initial-service-id="pendingServerId"
         @debug-tool="handleDebugTool"
+        @view-failed-logs="handleViewFailedLogs"
         @action-handled="
           () => {
             pendingServerAction = undefined
@@ -178,6 +187,7 @@ watch(
         v-else-if="activeTab === 'tools'"
         :key="`tools-${retryNonce}`"
         @debug-tool="handleDebugTool"
+        @view-failed-logs="handleViewFailedLogs"
         @engine-error="handleEngineError"
       />
       <McpDebugTab
@@ -195,6 +205,8 @@ watch(
       <McpAuditTab
         v-else-if="activeTab === 'audit'"
         :key="`audit-${retryNonce}`"
+        :initial-service-id="auditServiceId"
+        :initial-status="auditStatus"
         @engine-error="handleEngineError"
       />
       <McpSystemTab

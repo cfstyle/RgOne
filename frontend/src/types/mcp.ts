@@ -509,3 +509,18 @@ export interface PluginMarketListResponse {
   items: PluginItem[]
 }
 
+export interface McpUsageStat {
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  success_rate: number
+  avg_latency_ms: number
+  last_called_at?: string | null
+}
+
+export interface McpUsageStatsResponse {
+  days: number
+  by_service: Record<string, McpUsageStat>
+  by_tool: Record<string, McpUsageStat>
+}
+

@@ -8,6 +8,7 @@ import type {
   McpBindingResponse,
   McpService,
   McpToggleResponse,
+  McpUsageStatsResponse,
   PermissionRequest,
   PermissionRequestCreate,
   PermissionRequestReview,
@@ -637,4 +638,19 @@ export function getAuditLogs(
 
 export function getSystemStatus(signal?: AbortSignal): Promise<SystemStatusResponse> {
   return mcpFetch<SystemStatusResponse>('admin', '/system/status', { signal })
+}
+
+export async function getMcpUsageStats(
+  days: number = 30,
+  signal?: AbortSignal
+): Promise<McpUsageStatsResponse> {
+  try {
+    return await mcpFetch<McpUsageStatsResponse>('admin', '/stats/usage', {
+      params: { days },
+      signal,
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err
+    return { days, by_service: {}, by_tool: {} }
+  }
 }

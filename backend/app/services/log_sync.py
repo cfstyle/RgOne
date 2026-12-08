@@ -636,3 +636,79 @@ class LogSyncService:
             "page_size": page_size,
             "items": items,
         }
+
+    @classmethod
+    def get_weekly_usage_trend(cls, db: Session, weeks: int = 12) -> List[dict]:
+        """按北京时间自然周（周一 00:00 至周日 23:59）聚合每周 Token 用量趋势"""
+        now_bj = datetime.now(SHANGHAI_TIME)
+        current_monday = (now_bj - timedelta(days=now_bj.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        start_monday = current_monday - timedelta(weeks=weeks - 1)
+        start_ts = int(start_monday.timestamp())
+
+        rows = (
+            db.query(
+                UsageLogCache.created_at,
+                UsageLogCache.prompt_tokens,
+                UsageLogCache.completion_tokens,
+                UsageLogCache.emp_no,
+            )
+            .filter(UsageLogCache.created_at >= start_ts)
+            .all()
+        )
+
+        buckets: Dict[str, dict] = {}
+        for i in range(weeks):
+            monday = start_monday + timedelta(weeks=i)
+            key = monday.strftime("%Y-%m-%d")
+            buckets[key] = {
+                "monday": monday,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "request_count": 0,
+                "users": set(),
+            }
+
+        for created_at, prompt_tokens, completion_tokens, emp_no in rows:
+            dt_bj = datetime.fromtimestamp(int(created_at), SHANGHAI_TIME)
+            monday = (dt_bj - timedelta(days=dt_bj.weekday())).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            key = monday.strftime("%Y-%m-%d")
+            bucket = buckets.get(key)
+            if not bucket:
+                continue
+            bucket["prompt_tokens"] += int(prompt_tokens or 0)
+            bucket["completion_tokens"] += int(completion_tokens or 0)
+            bucket["request_count"] += 1
+            if emp_no and emp_no != "UNKNOWN":
+                bucket["users"].add(emp_no)
+
+        result: List[dict] = []
+        prev_total = 0
+        for idx, key in enumerate(sorted(buckets.keys())):
+            b = buckets[key]
+            monday = b["monday"]
+            sunday = monday + timedelta(days=6)
+            iso_year, iso_week, _ = monday.isocalendar()
+            p_tok = b["prompt_tokens"]
+            c_tok = b["completion_tokens"]
+            total_tok = p_tok + c_tok
+            wow_pct = round((total_tok - prev_total) / prev_total * 100, 1) if (idx > 0 and prev_total > 0) else None
+            prev_total = total_tok
+            result.append({
+                "week_key": f"{iso_year}-W{iso_week:02d}",
+                "week_start": monday.strftime("%Y-%m-%d"),
+                "week_end": sunday.strftime("%Y-%m-%d"),
+                "label": f"{monday.strftime('%m/%d')}-{sunday.strftime('%m/%d')}",
+                "total_tokens": total_tok,
+                "prompt_tokens": p_tok,
+                "completion_tokens": c_tok,
+                "request_count": b["request_count"],
+                "active_users": len(b["users"]),
+                "wow_pct": wow_pct,
+                "is_current_week": monday == current_monday,
+            })
+
+        return result

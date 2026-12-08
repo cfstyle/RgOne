@@ -15,6 +15,20 @@ export interface ApiResult<T = unknown> {
 
 export type UsageRankingDimension = 'user' | 'model'
 export type UsageRankingRange = 'today' | '7d' | '30d' | 'all'
+
+export interface WeeklyUsagePoint {
+  week_key: string
+  week_start: string
+  week_end: string
+  label: string
+  total_tokens: number
+  prompt_tokens: number
+  completion_tokens: number
+  request_count: number
+  active_users: number
+  wow_pct: number | null
+  is_current_week: boolean
+}
 export type FeedbackCategory = 'suggestion' | 'bug' | 'wish'
 export type FeedbackStatus = 'open' | 'resolved'
 
@@ -247,6 +261,14 @@ export const api = {
   getAdminOverview: () => request('/admin/overview', {}, true),
   getAdminUsageRanking: (dimension: UsageRankingDimension, range: UsageRankingRange, signal: AbortSignal) =>
     request<ApiResult<unknown>>(`/admin/usage/ranking?dimension=${dimension}&range=${range}`, { signal }, true),
+  getAdminWeeklyUsageTrend: (weeks: number = 12, signal?: AbortSignal) =>
+    request<{ success: boolean; data: WeeklyUsagePoint[] }>(
+      `/admin/usage/weekly-trend?weeks=${weeks}`,
+      { signal },
+      true
+    ),
+  getAdminEmployeeNameMap: (signal?: AbortSignal) =>
+    request<Record<string, string>>('/admin/employees/name-map', { signal }, true),
   adminSyncLogs: () =>
     request(
       '/admin/logs/sync',

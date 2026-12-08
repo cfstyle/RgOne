@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
@@ -90,6 +90,15 @@ def get_admin_usage_ranking(
     db: Session = Depends(get_db),
 ):
     return {"success": True, "data": LogSyncService.get_usage_ranking(db, dimension, range)}
+
+
+@router.get("/usage/weekly-trend", summary="管理员查看每周 Token 用量趋势")
+def get_admin_weekly_usage_trend(
+    weeks: int = Query(12, ge=4, le=52),
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return {"success": True, "data": LogSyncService.get_weekly_usage_trend(db, weeks=weeks)}
 
 
 @router.post("/logs/sync", summary="管理员触发网关日志增量同步")

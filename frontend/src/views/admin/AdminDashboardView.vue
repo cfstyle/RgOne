@@ -16,6 +16,7 @@ import {
 } from 'lucide-vue-next'
 import { api } from '@/api'
 import UsageRankingPanel from './UsageRankingPanel.vue'
+import WeeklyUsageTrendPanel from './WeeklyUsageTrendPanel.vue'
 
 export interface DepartmentRankingItem {
   department: string
@@ -194,6 +195,8 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <WeeklyUsageTrendPanel :revision="rankingRevision" />
 
     <UsageRankingPanel :revision="rankingRevision" />
 

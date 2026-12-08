@@ -18,6 +18,16 @@ from backend.app.services.new_api_client import new_api_client
 router = APIRouter(prefix="/admin/employees", tags=["管理员员工白名单管理"])
 
 
+@router.get("/name-map", summary="获取全量员工工号与姓名映射字典")
+def get_employee_name_map(
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """不过滤离职/禁用状态，确保历史审计记录仍可还原员工姓名"""
+    rows = db.query(Employee.emp_no, Employee.name).all()
+    return {emp_no: name for emp_no, name in rows if emp_no}
+
+
 class EmployeeCreate(BaseModel):
     emp_no: str = Field(..., min_length=1, max_length=64)
     name: str = Field(..., min_length=1, max_length=64)

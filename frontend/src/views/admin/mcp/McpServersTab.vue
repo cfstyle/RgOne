@@ -24,6 +24,7 @@ import {
   downloadPluginTemplate,
   getDeveloperGuide,
   getMcpErrorMessage,
+  getMcpUsageStats,
   getService,
   getServices,
   inspectPluginZip,
@@ -39,6 +40,7 @@ import {
 } from '@/api/mcp'
 import type {
   McpService,
+  McpUsageStat,
   PluginInspectResult,
   RegisteredTool,
   ServiceStatus,
@@ -53,6 +55,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'debug-tool', payload: { serviceId: string; toolName: string }): void
+  (e: 'view-failed-logs', payload: { serviceId: string }): void
   (e: 'engine-error', message: string): void
   (e: 'action-handled'): void
 }>()
@@ -61,6 +64,7 @@ const toast = useToast()
 const loading = ref(true)
 const services = ref<McpService[]>([])
 const allTools = ref<RegisteredTool[]>([])
+const serviceStats = ref<Record<string, McpUsageStat>>({})
 const searchKeyword = ref('')
 const statusFilter = ref<'all' | ServiceStatus>('all')
 const busyIds = ref<Set<string>>(new Set())
@@ -462,8 +466,18 @@ watch(
   { immediate: true }
 )
 
+function getServiceStat(serviceId: string): McpUsageStat | undefined {
+  return serviceStats.value[serviceId]
+}
+
+async function fetchUsageStats() {
+  const res = await getMcpUsageStats(30).catch(() => ({ days: 30, by_service: {}, by_tool: {} }))
+  serviceStats.value = res.by_service || {}
+}
+
 onMounted(() => {
   void fetchServices()
+  void fetchUsageStats()
 })
 
 onBeforeUnmount(() => {
@@ -526,6 +540,7 @@ onBeforeUnmount(() => {
               <th>协议</th>
               <th>端点 / 运行时</th>
               <th>工具数</th>
+              <th>近30天调用 / 失败 / 成功率</th>
               <th>状态</th>
               <th>操作</th>
             </tr>
@@ -545,6 +560,29 @@ onBeforeUnmount(() => {
                 <span class="mono endpoint-text">{{ svc.endpoint_url }}</span>
               </td>
               <td>{{ getToolCount(svc) }}</td>
+              <td>
+                <div class="stat-cell tabular-nums">
+                  <span>{{ getServiceStat(svc.id)?.total_calls ?? 0 }} 次</span>
+                  <span
+                    v-if="(getServiceStat(svc.id)?.failed_calls ?? 0) > 0"
+                    class="fail-badge"
+                  >
+                    失败 {{ getServiceStat(svc.id)?.failed_calls }}
+                  </span>
+                  <span v-else class="sub-id">失败 0</span>
+                  <span class="sub-id">
+                    ({{ getServiceStat(svc.id)?.total_calls ? `${getServiceStat(svc.id)?.success_rate}%` : '—' }})
+                  </span>
+                  <button
+                    v-if="(getServiceStat(svc.id)?.failed_calls ?? 0) > 0"
+                    type="button"
+                    class="fail-link-btn"
+                    @click="emit('view-failed-logs', { serviceId: svc.id })"
+                  >
+                    查看失败日志
+                  </button>
+                </div>
+              </td>
               <td>
                 <span class="status-pill" :class="`st-${svc.status}`">{{ svc.status }}</span>
               </td>
@@ -743,6 +781,12 @@ onBeforeUnmount(() => {
             <div><span>分类:</span> {{ currentService.category || '通用' }}</div>
             <div><span>状态:</span> {{ currentService.status }}</div>
             <div><span>运行方式:</span> {{ currentService.runtime_mode === 'managed_process' ? '托管进程' : '远程服务' }}</div>
+            <div><span>近30天调用:</span> {{ getServiceStat(currentService.id)?.total_calls ?? 0 }} 次</div>
+            <div>
+              <span>近30天失败 / 成功率:</span>
+              {{ getServiceStat(currentService.id)?.failed_calls ?? 0 }} 次 /
+              {{ getServiceStat(currentService.id)?.total_calls ? `${getServiceStat(currentService.id)?.success_rate}%` : '—' }}
+            </div>
           </div>
           <div v-if="currentService.credential_schema?.enabled" class="trust-row">
             <div>
@@ -1203,5 +1247,32 @@ onBeforeUnmount(() => {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.stat-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.fail-badge {
+  padding: 1px 7px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fail-link-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--md-sys-color-error);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Eye, RefreshCw, Search } from 'lucide-vue-next'
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
 import MdButton from '@/components/m3/MdButton.vue'
@@ -8,12 +8,19 @@ import MdInput from '@/components/m3/MdInput.vue'
 import MdPagination from '@/components/m3/MdPagination.vue'
 import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
 import { useToast } from '@/composables/useToast'
+import { api } from '@/api'
 import { getAuditLogs, getMcpErrorMessage, getServices, isMcpEngineUnavailable } from '@/api/mcp'
 import type { AuditLog, McpService } from '@/types/mcp'
 import { formatDebugResponse, highlightDebugJson } from './responseFormat'
 
+const props = defineProps<{
+  initialServiceId?: string
+  initialStatus?: string
+}>()
+
 const statusOptions: SelectOption[] = [
   { label: '全部状态', value: '' },
+  { label: '仅看失败 (非 success)', value: 'failed' },
   { label: 'success', value: 'success' },
   { label: 'tool_error', value: 'tool_error' },
   { label: 'exception', value: 'exception' },
@@ -33,10 +40,17 @@ const page = ref(1)
 const pageSize = ref(20)
 
 const filters = reactive({
-  service_id: '',
+  service_id: props.initialServiceId || '',
   tool_name: '',
-  status: '',
+  status: props.initialStatus || '',
 })
+const employeeNameMap = ref<Record<string, string>>({})
+
+function formatAuditUser(userId?: string): string {
+  if (!userId) return '-'
+  const name = employeeNameMap.value[userId]
+  return name ? `${name}(${userId})` : userId
+}
 
 const serviceOptions = computed<SelectOption[]>(() => [
   { label: '全部服务', value: '' },
@@ -122,8 +136,30 @@ const parsedResponseSummary = computed<{ isJson: boolean; html: string; text: st
 })
 
 onMounted(() => {
+  void api.getAdminEmployeeNameMap().then((map) => {
+    employeeNameMap.value = map || {}
+  }).catch(() => ({}))
   void fetchLogs()
 })
+
+watch(
+  () => [props.initialServiceId, props.initialStatus],
+  ([svcId, st]) => {
+    let changed = false
+    if (svcId !== undefined && svcId !== filters.service_id) {
+      filters.service_id = svcId
+      changed = true
+    }
+    if (st !== undefined && st !== filters.status) {
+      filters.status = st
+      changed = true
+    }
+    if (changed) {
+      page.value = 1
+      void fetchLogs()
+    }
+  }
+)
 
 onBeforeUnmount(() => {
   if (abortController) abortController.abort()
@@ -160,6 +196,27 @@ onBeforeUnmount(() => {
           @change="handleSearch"
         />
 
+        <div class="quick-status-pills" role="group" aria-label="快捷状态筛选">
+          <button
+            v-for="pill in [
+              { label: '全部', value: '' },
+              { label: '仅看失败', value: 'failed' },
+              { label: '仅看成功', value: 'success' },
+            ]"
+            :key="pill.value"
+            type="button"
+            :class="['quick-pill', { 'is-active': filters.status === pill.value }]"
+            @click="
+              () => {
+                filters.status = pill.value
+                handleSearch()
+              }
+            "
+          >
+            {{ pill.label }}
+          </button>
+        </div>
+
         <MdButton variant="tonal" @click="handleSearch">查询</MdButton>
       </div>
 
@@ -191,7 +248,7 @@ onBeforeUnmount(() => {
               <td class="mono sub-text">
                 {{ item.timestamp ? item.timestamp.slice(0, 19).replace('T', ' ') : '-' }}
               </td>
-              <td>{{ item.user_id || '-' }}</td>
+              <td>{{ formatAuditUser(item.user_id) }}</td>
               <td class="mono sub-text">{{ item.client_ip || '-' }}</td>
               <td>
                 <div class="tool-cell">
@@ -244,7 +301,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="kv-item">
             <span class="kv-label">调用主体</span>
-            <span class="kv-val">{{ activeLog.user_id || '-' }}</span>
+            <span class="kv-val">{{ formatAuditUser(activeLog.user_id) }}</span>
           </div>
           <div class="kv-item">
             <span class="kv-label">来源 IP</span>
@@ -511,5 +568,27 @@ onBeforeUnmount(() => {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.quick-status-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-pill {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 5px 12px;
+  font-size: 12px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+}
+
+.quick-pill.is-active {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: transparent;
+  font-weight: 600;
 }
 </style>
