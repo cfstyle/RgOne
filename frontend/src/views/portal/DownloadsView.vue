@@ -5,6 +5,7 @@ import {
   Layers,
   FileText,
   Package,
+  Film,
   Check,
   Copy,
   Sparkles,
@@ -22,6 +23,7 @@ interface DownloadFileItem {
   sha256?: string | null
   download_count: number
   download_url?: string
+  stream_url?: string
   created_at?: string
   is_recommended?: boolean
 }
@@ -34,6 +36,7 @@ const copiedSha = ref<string>('')
 const categories = [
   { label: '全部资料', val: '' },
   { label: '客户端安装包', val: 'installer' },
+  { label: '宣传视频', val: 'video' },
   { label: '使用手册', val: 'manual' },
   { label: '插件工具', val: 'plugin' },
   { label: '其他文件', val: 'other' },
@@ -121,6 +124,7 @@ onMounted(() => {
         <div class="file-card-top">
           <div class="file-icon-box">
             <Layers v-if="item.category === 'installer'" :size="20" />
+            <Film v-else-if="item.category === 'video'" :size="20" />
             <FileText v-else-if="item.category === 'manual'" :size="20" />
             <Package v-else :size="20" />
           </div>
@@ -144,6 +148,14 @@ onMounted(() => {
             <span>·</span>
             <span>发布: {{ item.created_at ? item.created_at.substring(0, 10) : '-' }}</span>
           </div>
+
+          <video
+            v-if="item.category === 'video'"
+            class="video-preview"
+            :src="item.stream_url || `/api/v1/files/stream/${item.id}`"
+            controls
+            preload="metadata"
+          />
 
           <div v-if="item.sha256" class="sha-box">
             <span class="sha-label">SHA256:</span>
@@ -171,6 +183,14 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+.video-preview {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  background-color: #0b1020;
+  margin-top: 6px;
 }
 
 .page-header {

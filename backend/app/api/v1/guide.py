@@ -75,6 +75,37 @@ def get_recommended_installer(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/hero-video", summary="获取首页 Hero 剧场宣传视频")
+def get_hero_video(db: Session = Depends(get_db)):
+    """优先返回 category='video' 且 is_recommended=True 的最新视频，无推荐时回退最新 .mp4/.webm 文件"""
+    video = db.query(SharedFile).filter(
+        SharedFile.category == "video",
+        SharedFile.is_recommended.is_(True),
+    ).order_by(SharedFile.id.desc()).first()
+
+    if not video:
+        video = db.query(SharedFile).filter(
+            (SharedFile.category == "video")
+            | SharedFile.original_filename.ilike("%.mp4")
+            | SharedFile.original_filename.ilike("%.webm")
+        ).order_by(SharedFile.id.desc()).first()
+
+    if not video:
+        return {"has_video": False, "data": None}
+
+    return {
+        "has_video": True,
+        "data": {
+            "id": video.id,
+            "title": video.title,
+            "description": video.description,
+            "stream_url": f"/api/v1/files/stream/{video.id}",
+            "file_size": video.file_size,
+            "created_at": video.created_at.strftime("%Y-%m-%d %H:%M:%S") if video.created_at else None,
+        },
+    }
+
+
 def _resolve_public_base_url(request: Request) -> str:
     if settings.RGONE_PUBLIC_URL and settings.RGONE_PUBLIC_URL.strip():
         return settings.RGONE_PUBLIC_URL.strip().rstrip("/")

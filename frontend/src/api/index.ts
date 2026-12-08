@@ -113,6 +113,7 @@ export const api = {
   getModels: () => request('/guide/models'),
   getGatewayStatus: () => request('/guide/status'),
   getRecommendedInstaller: () => request('/guide/recommended-installer'),
+  getHeroVideo: () => request('/guide/hero-video'),
   getCordisPatchUrl: () => `${API_BASE}/guide/cordis-patch-yml`,
   downloadCordisPatch: async (): Promise<{ blob: Blob; hasMcp: boolean }> => {
     const headers = new Headers()

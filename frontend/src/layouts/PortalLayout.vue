@@ -11,6 +11,7 @@ import {
   BookOpen,
   LayoutDashboard,
   Compass,
+  Home,
   Blocks,
   Puzzle,
   MessageSquarePlus,
@@ -37,7 +38,8 @@ function openFeedback() {
 }
 
 const navItems = [
-  { label: '快速上手', path: '/', icon: Compass },
+  { label: '首页', path: '/', icon: Home },
+  { label: '快速上手', path: '/quickstart', icon: Compass },
   { label: '能力中心 (MCP)', path: '/capabilities', icon: Blocks },
   { label: '插件市场', path: '/plugins', icon: Puzzle },
   { label: '我的工作台', path: '/workspace', icon: LayoutDashboard },

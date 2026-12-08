@@ -11,6 +11,7 @@ import { api } from '@/api'
 
 const fileCategoryOptions: SelectOption[] = [
   { label: '客户端安装包 (installer)', value: 'installer' },
+  { label: '宣传/教学视频 (video)', value: 'video' },
   { label: '使用手册 (manual)', value: 'manual' },
   { label: '插件工具 (plugin)', value: 'plugin' },
   { label: '其他资料 (other)', value: 'other' },

@@ -18,7 +18,16 @@ router = APIRouter(tags=["资料与安装包下载中心"])
 
 ALLOWED_EXTENSIONS = {
     ".exe", ".msi", ".zip", ".tar.gz", ".tgz", ".dmg", ".pkg",
-    ".pdf", ".docx", ".xlsx", ".pptx", ".md", ".txt", ".json", ".yml", ".yaml"
+    ".pdf", ".docx", ".xlsx", ".pptx", ".md", ".txt", ".json", ".yml", ".yaml",
+    ".mp4", ".webm", ".mov",
+}
+
+VALID_FILE_CATEGORIES = {"installer", "manual", "plugin", "video", "other"}
+
+VIDEO_MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
 }
 
 
@@ -32,7 +41,7 @@ class FileMetadataUpdate(BaseModel):
 
 @router.get("/files", summary="公开资料与安装包列表")
 def list_shared_files(
-    category: Optional[str] = Query(None, pattern="^(installer|manual|plugin|other)$"),
+    category: Optional[str] = Query(None, pattern="^(installer|manual|plugin|video|other)$"),
     db: Session = Depends(get_db)
 ):
     """公开下载中心列表，支持按分类检索"""
@@ -56,6 +65,7 @@ def list_shared_files(
             "is_recommended": f.is_recommended,
             "created_at": f.created_at.strftime("%Y-%m-%d %H:%M:%S"),
             "download_url": f"/api/v1/files/download/{f.id}",
+            "stream_url": f"/api/v1/files/stream/{f.id}",
         })
     return {
         "success": True,
@@ -88,6 +98,25 @@ def download_shared_file(file_id: int, db: Session = Depends(get_db)):
     )
 
 
+@router.get("/files/stream/{file_id}", summary="内联流式播放视频或媒体文件")
+def stream_shared_file(file_id: int, db: Session = Depends(get_db)):
+    """内联返回媒体流（支持 HTTP Range 206 拖动），不递增 download_count"""
+    file_record = db.query(SharedFile).filter(SharedFile.id == file_id).first()
+    if not file_record:
+        raise HTTPException(status_code=404, detail="资料文件不存在")
+
+    target_path = settings.resolved_downloads_dir / file_record.stored_filename
+    if not target_path.exists():
+        raise HTTPException(status_code=404, detail="磁盘上的文件已被移除")
+
+    ext = os.path.splitext(file_record.original_filename or file_record.stored_filename)[1].lower()
+    media_type = VIDEO_MEDIA_TYPES.get(ext, "application/octet-stream")
+    return FileResponse(
+        path=str(target_path),
+        media_type=media_type,
+    )
+
+
 # ---------------------- 管理员文件管理接口 ----------------------
 
 @router.post("/admin/files/upload", summary="管理员分块流式上传资料/安装包")
@@ -105,6 +134,12 @@ async def upload_shared_file(
     分块流式接收上传文件（避免 500MB+ 安装包引发内存溢出）
     安全重命名防路径穿越，同时在流式写入过程中实时计算 SHA256 哈希
     """
+    if category not in VALID_FILE_CATEGORIES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"不支持的分类: {category}，仅允许 {', '.join(sorted(VALID_FILE_CATEGORIES))}"
+        )
+
     orig_name = file.filename or "unknown_file"
     ext = os.path.splitext(orig_name)[1].lower()
 
@@ -139,9 +174,9 @@ async def upload_shared_file(
             detail=f"文件流式写入磁盘失败: {str(e)}"
         )
 
-    # 若设为主推安装包，则先取消其它记录的主推标记
-    if is_recommended and category == "installer":
-        db.query(SharedFile).filter(SharedFile.category == "installer").update({"is_recommended": False})
+    # 若设为主推安装包或主推视频，则先取消同分类其它记录的推荐标记
+    if is_recommended and category in ("installer", "video"):
+        db.query(SharedFile).filter(SharedFile.category == category).update({"is_recommended": False})
 
     new_file = SharedFile(
         category=category,
@@ -185,8 +220,17 @@ def update_shared_file(
         raise HTTPException(status_code=404, detail="未找到目标文件记录")
 
     updates = meta.model_dump(exclude_unset=True)
-    if updates.get("is_recommended") and rec.category == "installer":
-        db.query(SharedFile).filter(SharedFile.category == "installer").update({"is_recommended": False})
+    target_category = updates.get("category") or rec.category
+    if "category" in updates and target_category not in VALID_FILE_CATEGORIES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"不支持的分类: {target_category}",
+        )
+    if updates.get("is_recommended") and target_category in ("installer", "video"):
+        db.query(SharedFile).filter(
+            SharedFile.category == target_category,
+            SharedFile.id != rec.id,
+        ).update({"is_recommended": False})
 
     for k, v in updates.items():
         setattr(rec, k, v)

@@ -183,6 +183,12 @@ class NewApiClient:
                     "context_length": 65536,
                     "is_recommended": True,
                     "description": "行内自部署主力低延迟推理模型，适合日常问答、代码辅助与长文本总结",
+                    "group": "default",
+                    "endpoint_type": "openai",
+                    "availability_pct": 100.0,
+                    "health_slots": [1] * 20,
+                    "avg_latency_sec": 4.25,
+                    "throughput_tps": 92.4,
                 },
                 {
                     "id": "Qwen3.8-27B-BF16",
@@ -193,6 +199,12 @@ class NewApiClient:
                     "context_length": 32768,
                     "is_recommended": True,
                     "description": "通用综合能力优秀，具备极高的金融与中文语义理解水平",
+                    "group": "default",
+                    "endpoint_type": "openai",
+                    "availability_pct": 98.5,
+                    "health_slots": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1],
+                    "avg_latency_sec": 12.64,
+                    "throughput_tps": 88.2,
                 },
                 {
                     "id": "Qwen3.7-Plus-VL-Thinking-INT8",
@@ -203,6 +215,12 @@ class NewApiClient:
                     "context_length": 32768,
                     "is_recommended": False,
                     "description": "支持票据、报表截图解析与多图混合推理，支持 Visual Thinking",
+                    "group": "default",
+                    "endpoint_type": "openai",
+                    "availability_pct": 94.44,
+                    "health_slots": [-1, -1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                    "avg_latency_sec": 19.12,
+                    "throughput_tps": 54.6,
                 },
                 {
                     "id": "DeepSeek-R1-Distill-Qwen-32B",
@@ -213,6 +231,12 @@ class NewApiClient:
                     "context_length": 65536,
                     "is_recommended": False,
                     "description": "擅长复杂数学计算、逻辑推演与深度代码生成",
+                    "group": "default",
+                    "endpoint_type": "openai",
+                    "availability_pct": 100.0,
+                    "health_slots": [-1, -1, -1, -1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                    "avg_latency_sec": 22.8,
+                    "throughput_tps": 61.3,
                 },
             ]
             self._models_cache = mock_models
@@ -231,6 +255,9 @@ class NewApiClient:
                 raw_data = result.get("data") if isinstance(result, dict) and result.get("success") is not False else None
                 if not isinstance(raw_data, list):
                     raise ValueError("网关模型目录响应格式异常")
+
+                pricing_map = await self._fetch_pricing_map(client)
+                metrics_map = await self._collect_model_health_metrics(client)
 
                 processed = {}
                 for entry in raw_data:
@@ -251,6 +278,8 @@ class NewApiClient:
                         supports_image = any(
                             marker in model_id for marker in ("VL", "VISION", "MULTIMODAL", "IMAGE", "4O")
                         )
+                    pricing_info = pricing_map.get(mid) or {}
+                    metric = metrics_map.get(mid) or {}
                     processed[mid] = {
                         "id": mid,
                         "object": "model",
@@ -259,7 +288,13 @@ class NewApiClient:
                         "input": ["text", "image"] if supports_image else ["text"],
                         "context_length": model.get("context_length"),
                         "is_recommended": "DEEPSEEK" in model_id or "QWEN" in model_id,
-                        "description": "行内大模型网关提供",
+                        "description": pricing_info.get("description") or "行内大模型网关提供",
+                        "group": pricing_info.get("group") or model.get("group") or "default",
+                        "endpoint_type": pricing_info.get("endpoint_type") or model.get("endpoint_type") or "openai",
+                        "availability_pct": metric.get("availability_pct"),
+                        "health_slots": metric.get("health_slots") or [-1] * 20,
+                        "avg_latency_sec": metric.get("avg_latency_sec"),
+                        "throughput_tps": metric.get("throughput_tps"),
                     }
         except Exception as e:
             logger.warning(f"拉取模型列表失败: {e}")
@@ -270,6 +305,122 @@ class NewApiClient:
             self._models_cache = models
             self._models_cache_time = now
         return models
+
+    async def _fetch_pricing_map(self, client: httpx.AsyncClient) -> Dict[str, Dict[str, Any]]:
+        """尝试从 /api/pricing 获取模型分组、端点类型与描述，异常时静默降级"""
+        pricing_map: Dict[str, Dict[str, Any]] = {}
+        try:
+            resp = await client.get(f"{self.base_url}/api/pricing", headers=self._headers(), timeout=5.0)
+            if resp.status_code != 200:
+                return pricing_map
+            body = resp.json()
+            items = body.get("data") if isinstance(body, dict) else None
+            if not isinstance(items, list):
+                return pricing_map
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                mname = item.get("model_name") or item.get("model") or item.get("id")
+                if not isinstance(mname, str) or not mname.strip():
+                    continue
+                groups = item.get("enable_groups")
+                group_name = groups[0] if isinstance(groups, list) and groups else item.get("group") or "default"
+                ep = item.get("supported_endpoint_types")
+                endpoint_type = ep[0] if isinstance(ep, list) and ep else item.get("endpoint_type") or "openai"
+                pricing_map[mname.strip()] = {
+                    "group": str(group_name),
+                    "endpoint_type": str(endpoint_type),
+                    "description": str(item.get("description") or "").strip(),
+                }
+        except Exception as exc:
+            logger.debug(f"读取 /api/pricing 失败，已降级: {exc}")
+        return pricing_map
+
+    async def _collect_model_health_metrics(self, client: httpx.AsyncClient) -> Dict[str, Dict[str, Any]]:
+        """汇总 new-api 日志与本地 usage_logs_cache，生成可用率、20 槽位健康条、平均延迟与吞吐"""
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+
+        # 1. 优先拉取 new-api 最近日志
+        try:
+            resp = await client.get(
+                f"{self.base_url}/api/log/",
+                params={"p": 0, "page_size": 200},
+                headers=self._headers(),
+                timeout=5.0,
+            )
+            if resp.status_code == 200:
+                body = resp.json()
+                raw_logs = body.get("data")
+                if isinstance(raw_logs, dict) and "items" in raw_logs:
+                    raw_logs = raw_logs.get("items")
+                if isinstance(raw_logs, list):
+                    for row in raw_logs:
+                        if not isinstance(row, dict):
+                            continue
+                        mname = str(row.get("model_name") or "").strip()
+                        if not mname:
+                            continue
+                        log_type = row.get("type")
+                        ok = 0 if log_type == 5 else 1
+                        buckets.setdefault(mname, []).append({
+                            "ok": ok,
+                            "use_time": int(row.get("use_time") or 0),
+                            "completion_tokens": int(row.get("completion_tokens") or 0),
+                        })
+        except Exception as exc:
+            logger.debug(f"读取 /api/log/ 健康指标失败，已降级: {exc}")
+
+        # 2. 若远程日志为空，回退本地 usage_logs_cache 最近记录
+        if not buckets:
+            try:
+                from backend.app.core.database import SessionLocal
+                from backend.app.models.log_cache import UsageLogCache
+
+                db = SessionLocal()
+                try:
+                    rows = (
+                        db.query(UsageLogCache)
+                        .order_by(UsageLogCache.created_at.desc(), UsageLogCache.id.desc())
+                        .limit(400)
+                        .all()
+                    )
+                    for row in rows:
+                        mname = (row.model_name or "").strip()
+                        if not mname:
+                            continue
+                        buckets.setdefault(mname, []).append({
+                            "ok": 1,
+                            "use_time": int(row.use_time or 0),
+                            "completion_tokens": int(row.completion_tokens or 0),
+                        })
+                finally:
+                    db.close()
+            except Exception as exc:
+                logger.debug(f"读取本地 usage_logs_cache 指标失败，已降级: {exc}")
+
+        metrics: Dict[str, Dict[str, Any]] = {}
+        for mname, samples in buckets.items():
+            recent = samples[:20]
+            ok_count = sum(1 for s in samples if s["ok"] == 1)
+            availability_pct = round(ok_count / len(samples) * 100, 2) if samples else None
+
+            slot_values = [s["ok"] for s in reversed(recent)]
+            health_slots = ([-1] * max(0, 20 - len(slot_values))) + slot_values[-20:]
+
+            latencies = [s["use_time"] / 1000.0 for s in samples if s["ok"] == 1 and s["use_time"] > 0]
+            avg_latency_sec = round(sum(latencies) / len(latencies), 2) if latencies else None
+
+            total_tokens = sum(s["completion_tokens"] for s in samples if s["ok"] == 1 and s["completion_tokens"] > 0)
+            total_sec = sum(s["use_time"] / 1000.0 for s in samples if s["ok"] == 1 and s["use_time"] > 0 and s["completion_tokens"] > 0)
+            throughput_tps = round(total_tokens / total_sec, 1) if total_sec > 0 and total_tokens > 0 else None
+
+            metrics[mname] = {
+                "availability_pct": availability_pct,
+                "health_slots": health_slots,
+                "avg_latency_sec": avg_latency_sec,
+                "throughput_tps": throughput_tps,
+            }
+        return metrics
 
     async def create_token(self, name: str) -> Dict[str, Any]:
         """

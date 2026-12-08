@@ -36,6 +36,12 @@ export interface ModelItem {
   context_length?: number | null
   is_recommended: boolean
   description: string
+  group?: string
+  endpoint_type?: string
+  availability_pct?: number | null
+  health_slots?: number[]
+  avg_latency_sec?: number | null
+  throughput_tps?: number | null
 }
 
 export interface InstallerData {
@@ -205,7 +211,16 @@ onMounted(() => {
           class="model-elevated-card studio-elevated-card"
         >
           <div class="model-card-header">
-            <span class="model-name-text">{{ m.id }}</span>
+            <button
+              type="button"
+              class="model-name-btn"
+              :title="`点击复制模型 ID: ${m.id}`"
+              @click="copyText(m.id, `model:${m.id}`)"
+            >
+              <span class="model-name-text">{{ m.id }}</span>
+              <Check v-if="copiedField === `model:${m.id}`" :size="13" class="model-copy-icon is-copied" />
+              <Copy v-else :size="13" class="model-copy-icon" />
+            </button>
             <span v-if="m.is_recommended" class="main-rec-badge">主力推荐</span>
           </div>
           <p class="model-desc-text">{{ m.description }}</p>
@@ -215,6 +230,31 @@ onMounted(() => {
               <span>{{ inp === 'image' ? '多模态 (图文)' : '纯文本' }}</span>
             </span>
             <span v-if="m.context_length" class="m-tag-pill">{{ Math.round(m.context_length / 1024) }}k 上下文</span>
+          </div>
+          <div class="model-metrics-bar">
+            <div class="metric-status-row">
+              <span class="metric-label">状态</span>
+              <span class="metric-val tabular-nums">
+                {{ m.availability_pct !== null && m.availability_pct !== undefined ? `${m.availability_pct}%` : '—' }}
+              </span>
+              <div class="health-slots" :aria-label="`模型 ${m.id} 健康槽位`">
+                <span
+                  v-for="(slot, idx) in (m.health_slots && m.health_slots.length ? m.health_slots : Array(20).fill(-1))"
+                  :key="idx"
+                  :class="['health-slot', slot === 1 ? 'is-ok' : slot === 0 ? 'is-err' : 'is-idle']"
+                />
+              </div>
+            </div>
+            <div class="metric-kv-row tabular-nums">
+              <span class="metric-kv">
+                <span class="metric-label">延迟</span>
+                <span class="metric-val">{{ m.avg_latency_sec !== null && m.avg_latency_sec !== undefined ? `${m.avg_latency_sec}s` : '—' }}</span>
+              </span>
+              <span class="metric-kv">
+                <span class="metric-label">吞吐</span>
+                <span class="metric-val">{{ m.throughput_tps !== null && m.throughput_tps !== undefined ? `${m.throughput_tps}t/s` : '—' }}</span>
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -676,11 +716,42 @@ onMounted(() => {
   gap: 8px;
 }
 
+.model-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+}
+
 .model-name-text {
   font-size: 15px;
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
   line-height: 1.3;
+  word-break: break-all;
+}
+
+.model-copy-icon {
+  flex-shrink: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.7;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.model-name-btn:hover .model-copy-icon {
+  opacity: 1;
+  color: var(--md-sys-color-primary);
+}
+
+.model-copy-icon.is-copied {
+  opacity: 1;
+  color: var(--sys-status-success-text);
 }
 
 .main-rec-badge {
@@ -723,6 +794,70 @@ onMounted(() => {
   border-radius: var(--md-sys-shape-corner-small);
   background-color: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-surface-variant);
+}
+
+.model-metrics-bar {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.metric-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.metric-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.metric-kv {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.metric-label {
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.metric-val {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.health-slots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.health-slot {
+  width: 3px;
+  height: 12px;
+  border-radius: 1.5px;
+}
+
+.health-slot.is-ok {
+  background-color: #22c55e;
+}
+
+.health-slot.is-err {
+  background-color: #ef4444;
+}
+
+.health-slot.is-idle {
+  background-color: var(--md-sys-color-outline-variant);
 }
 
 /* Stepper 引导区 */

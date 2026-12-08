@@ -28,6 +28,11 @@ const router = createRouter({
       children: [
         {
           path: '',
+          name: 'portal-home',
+          component: () => import('@/views/portal/PortalHomeView.vue'),
+        },
+        {
+          path: 'quickstart',
           name: 'home-guide',
           component: () => import('@/views/portal/HomeGuideView.vue'),
         },
