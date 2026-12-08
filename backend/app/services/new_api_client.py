@@ -257,7 +257,17 @@ class NewApiClient:
                     raise ValueError("网关模型目录响应格式异常")
 
                 pricing_map = await self._fetch_pricing_map(client)
-                metrics_map = await self._collect_model_health_metrics(client)
+                model_ids: List[str] = []
+                for entry in raw_data:
+                    model = {"id": entry} if isinstance(entry, str) else entry
+                    if not isinstance(model, dict):
+                        continue
+                    mid = model.get("id")
+                    if isinstance(mid, str) and mid.strip():
+                        mid_s = mid.strip()
+                        if mid_s not in model_ids:
+                            model_ids.append(mid_s)
+                metrics_map = await self._collect_model_health_metrics(client, model_ids)
 
                 processed = {}
                 for entry in raw_data:
@@ -336,63 +346,84 @@ class NewApiClient:
             logger.debug(f"读取 /api/pricing 失败，已降级: {exc}")
         return pricing_map
 
-    async def _collect_model_health_metrics(self, client: httpx.AsyncClient) -> Dict[str, Dict[str, Any]]:
+    async def _collect_model_health_metrics(
+        self,
+        client: httpx.AsyncClient,
+        model_ids: Optional[List[str]] = None,
+    ) -> Dict[str, Dict[str, Any]]:
         """汇总 new-api 日志与本地 usage_logs_cache，生成可用率、20 槽位健康条、平均延迟与吞吐"""
-        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        target_models = [m.strip() for m in (model_ids or []) if isinstance(m, str) and m.strip()]
+        if not target_models:
+            return {}
 
-        # 1. 优先拉取 new-api 最近日志
-        try:
-            resp = await client.get(
-                f"{self.base_url}/api/log/",
-                params={"p": 0, "page_size": 200},
-                headers=self._headers(),
-                timeout=5.0,
-            )
-            if resp.status_code == 200:
-                body = resp.json()
-                raw_logs = body.get("data")
-                if isinstance(raw_logs, dict) and "items" in raw_logs:
-                    raw_logs = raw_logs.get("items")
-                if isinstance(raw_logs, list):
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        semaphore = asyncio.Semaphore(8)
+
+        async def _fetch_model_logs(mid: str) -> None:
+            async with semaphore:
+                try:
+                    resp = await client.get(
+                        f"{self.base_url}/api/log/",
+                        params={"model_name": mid, "p": 1, "page_size": 100},
+                        headers=self._headers(),
+                        timeout=5.0,
+                    )
+                    if resp.status_code != 200:
+                        return
+                    body = resp.json()
+                    raw_logs = body.get("data")
+                    if isinstance(raw_logs, dict) and "items" in raw_logs:
+                        raw_logs = raw_logs.get("items")
+                    if not isinstance(raw_logs, list):
+                        return
                     for row in raw_logs:
                         if not isinstance(row, dict):
                             continue
-                        mname = str(row.get("model_name") or "").strip()
-                        if not mname:
+                        row_mname = str(row.get("model_name") or "").strip()
+                        if row_mname and row_mname != mid:
                             continue
                         log_type = row.get("type")
-                        ok = 0 if log_type == 5 else 1
-                        buckets.setdefault(mname, []).append({
+                        if log_type == 2:
+                            ok = 1
+                        elif log_type == 5:
+                            ok = 0
+                        else:
+                            # 忽略充值/管理/系统等非推理日志
+                            continue
+                        buckets.setdefault(mid, []).append({
                             "ok": ok,
                             "use_time": int(row.get("use_time") or 0),
                             "completion_tokens": int(row.get("completion_tokens") or 0),
                         })
-        except Exception as exc:
-            logger.debug(f"读取 /api/log/ 健康指标失败，已降级: {exc}")
+                except Exception as exc:
+                    logger.debug(f"读取 /api/log/ ({mid}) 健康指标失败，已降级: {exc}")
 
-        # 2. 若远程日志为空，回退本地 usage_logs_cache 最近记录
-        if not buckets:
+        # 1. 按模型并发拉取 new-api 最近推理日志，避免单页全局日志被高频模型占满
+        await asyncio.gather(*(_fetch_model_logs(mid) for mid in target_models))
+
+        # 2. 对远程未查到推理日志的模型，逐个从本地 usage_logs_cache 补齐最近 100 条
+        missing_models = [mid for mid in target_models if not buckets.get(mid)]
+        if missing_models:
             try:
                 from backend.app.core.database import SessionLocal
                 from backend.app.models.log_cache import UsageLogCache
 
                 db = SessionLocal()
                 try:
-                    rows = (
-                        db.query(UsageLogCache)
-                        .order_by(UsageLogCache.created_at.desc(), UsageLogCache.id.desc())
-                        .limit(400)
-                        .all()
-                    )
-                    for row in rows:
-                        mname = (row.model_name or "").strip()
-                        if not mname:
-                            continue
-                        buckets.setdefault(mname, []).append({
-                            "ok": 1,
-                            "use_time": int(row.use_time or 0),
-                            "completion_tokens": int(row.completion_tokens or 0),
-                        })
+                    for mid in missing_models:
+                        rows = (
+                            db.query(UsageLogCache)
+                            .filter(UsageLogCache.model_name == mid)
+                            .order_by(UsageLogCache.created_at.desc(), UsageLogCache.id.desc())
+                            .limit(100)
+                            .all()
+                        )
+                        for row in rows:
+                            buckets.setdefault(mid, []).append({
+                                "ok": 1,
+                                "use_time": int(row.use_time or 0),
+                                "completion_tokens": int(row.completion_tokens or 0),
+                            })
                 finally:
                     db.close()
             except Exception as exc:
@@ -407,11 +438,11 @@ class NewApiClient:
             slot_values = [s["ok"] for s in reversed(recent)]
             health_slots = ([-1] * max(0, 20 - len(slot_values))) + slot_values[-20:]
 
-            latencies = [s["use_time"] / 1000.0 for s in samples if s["ok"] == 1 and s["use_time"] > 0]
+            latencies = [float(s["use_time"]) for s in samples if s["ok"] == 1 and s["use_time"] > 0]
             avg_latency_sec = round(sum(latencies) / len(latencies), 2) if latencies else None
 
             total_tokens = sum(s["completion_tokens"] for s in samples if s["ok"] == 1 and s["completion_tokens"] > 0)
-            total_sec = sum(s["use_time"] / 1000.0 for s in samples if s["ok"] == 1 and s["use_time"] > 0 and s["completion_tokens"] > 0)
+            total_sec = sum(float(s["use_time"]) for s in samples if s["ok"] == 1 and s["use_time"] > 0 and s["completion_tokens"] > 0)
             throughput_tps = round(total_tokens / total_sec, 1) if total_sec > 0 and total_tokens > 0 else None
 
             metrics[mname] = {
@@ -686,7 +717,7 @@ class NewApiClient:
                 "prompt_tokens": prompt_toks,
                 "completion_tokens": comp_toks,
                 "quota": (prompt_toks + comp_toks) * 2,
-                "use_time": random.randint(350, 4200),
+                "use_time": random.randint(2, 30),
                 "is_stream": True,
                 "created_at": log_time,
             })
