@@ -605,6 +605,86 @@ class NewApiClient:
                 raise RuntimeError(f"网关更新 Token 状态返回业务失败: {data.get('message', '未知网关错误')}")
             return True
 
+    async def update_token_quota(
+        self,
+        token_id: Optional[int],
+        name: str,
+        unlimited_quota: bool,
+        remain_quota: Optional[int] = None,
+    ) -> bool:
+        """更新 Token 额度配置：先获取当前 Token 详情保留原有字段，再调用 PUT /api/token/ 更新"""
+        if self.is_mock:
+            if getattr(self, "_mock_fail_quota", False):
+                raise RuntimeError("网关更新 Token 额度失败: mock quota failure")
+            target_entry = None
+            if token_id is not None and token_id in self._mock_tokens:
+                target_entry = self._mock_tokens[token_id]
+            else:
+                for entry in self._mock_tokens.values():
+                    if entry.get("name") == name:
+                        target_entry = entry
+                        break
+            if target_entry is None:
+                tid = token_id or (self._mock_next_token_id + 1)
+                if token_id is None:
+                    self._mock_next_token_id = tid
+                target_entry = {"id": tid, "name": name, "status": 1}
+                self._mock_tokens[tid] = target_entry
+            target_entry["unlimited_quota"] = bool(unlimited_quota)
+            target_entry["remain_quota"] = 0 if unlimited_quota else int(remain_quota or 0)
+            return True
+
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            detail: Optional[Dict[str, Any]] = None
+            if token_id:
+                get_resp = await client.get(f"{self.base_url}/api/token/{token_id}", headers=self._headers())
+                if get_resp.status_code == 200:
+                    body = get_resp.json()
+                    if body.get("success") is not False and isinstance(body.get("data"), dict):
+                        detail = body["data"]
+
+            if detail is None and name:
+                search_resp = await client.get(
+                    f"{self.base_url}/api/token/search",
+                    params={"keyword": name},
+                    headers=self._headers(),
+                )
+                if search_resp.status_code == 200:
+                    s_body = search_resp.json()
+                    items = s_body.get("data")
+                    if isinstance(items, dict) and "items" in items:
+                        items = items.get("items")
+                    if isinstance(items, list):
+                        for item in items:
+                            if isinstance(item, dict) and (
+                                (token_id and item.get("id") == token_id) or item.get("name") == name
+                            ):
+                                detail = item
+                                break
+
+            if detail is None:
+                if not token_id:
+                    raise RuntimeError(f"网关未找到 Token ({name})，无法更新额度")
+                detail = {"id": token_id, "name": name}
+
+            payload = dict(detail)
+            payload["unlimited_quota"] = bool(unlimited_quota)
+            if not unlimited_quota:
+                payload["remain_quota"] = int(remain_quota or 0)
+
+            put_resp = await client.put(
+                f"{self.base_url}/api/token/",
+                json=payload,
+                headers=self._headers(),
+            )
+            if put_resp.status_code != 200:
+                raise RuntimeError(f"网关更新 Token 额度失败: HTTP {put_resp.status_code} {put_resp.text}")
+            content_type = put_resp.headers.get("content-type", "")
+            put_data = put_resp.json() if "application/json" in content_type else {}
+            if not put_data.get("success", True):
+                raise RuntimeError(f"网关更新 Token 额度返回业务失败: {put_data.get('message', '未知网关错误')}")
+            return True
+
     async def delete_token(self, token_id: int) -> bool:
         """删除 Token（严格校验 HTTP 状态与业务 success 字段）"""
         if self.is_mock:

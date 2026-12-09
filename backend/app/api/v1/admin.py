@@ -64,6 +64,9 @@ def get_admin_overview(
     sync_status = db.query(SystemSetting).filter(SystemSetting.key == "last_sync_status").first()
     sync_time = db.query(SystemSetting).filter(SystemSetting.key == "last_sync_time").first()
     sync_msg = db.query(SystemSetting).filter(SystemSetting.key == "last_sync_message").first()
+    raw_sync_time = sync_time.value if sync_time else "-"
+    if raw_sync_time and raw_sync_time != "-" and "T" not in raw_sync_time and "+" not in raw_sync_time and not raw_sync_time.endswith("Z"):
+        raw_sync_time = f"{raw_sync_time.replace(' ', 'T')}+08:00"
 
     return {
         "success": True,
@@ -76,7 +79,7 @@ def get_admin_overview(
             "admin_user": admin.username,
             "department_ranking": dept_ranking,
             "last_sync_status": sync_status.value if sync_status else "never",
-            "last_sync_time": sync_time.value if sync_time else "-",
+            "last_sync_time": raw_sync_time,
             "last_sync_message": sync_msg.value if sync_msg else "尚未执行同步",
         }
     }

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { CheckCircle2, MessageSquarePlus, RotateCcw } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdCard, MdSelect, useToast, type SelectOption } from '@/components/m3'
 import { api, type FeedbackCategory, type FeedbackItem, type FeedbackStatus } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 
 const toast = useToast()
 
@@ -168,7 +169,7 @@ onMounted(() => {
                   {{ row.status === 'resolved' ? '已处理' : '待处理' }}
                 </span>
               </td>
-              <td class="time-cell tabular-nums">{{ row.created_at }}</td>
+              <td class="time-cell tabular-nums">{{ formatBeijingTime(row.created_at) }}</td>
               <td style="text-align: right">
                 <div class="row-actions">
                   <MdButton

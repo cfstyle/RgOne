@@ -372,6 +372,18 @@ export const api = {
       },
       true
     ),
+  updateTokenQuota: (
+    id: number,
+    payload: { unlimited_quota: boolean; token_quota?: number | null }
+  ) =>
+    request(
+      `/admin/tokens/${id}/quota`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+      true
+    ),
   adminResetToken: (id: number) =>
     request(
       `/admin/tokens/${id}/reset`,

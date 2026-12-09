@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, BigInteger, Boolean, String, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from backend.app.core.database import Base
 
@@ -15,6 +15,8 @@ class UserToken(Base):
     api_key_encrypted = Column(String(512), nullable=False, comment="加密存储的 API Key")
     status = Column(String(32), default="active", nullable=False, comment="active 或 disabled")
     reset_count = Column(Integer, default=0, nullable=False, comment="重置密钥次数")
+    unlimited_quota = Column(Boolean, default=True, nullable=False, comment="是否无限额度")
+    token_quota = Column(BigInteger, nullable=True, comment="自定义 Token 限额，unlimited_quota=True 时为 None")
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

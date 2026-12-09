@@ -4,8 +4,9 @@ import {
   Search,
   RotateCcw,
   Power,
+  SlidersHorizontal,
 } from 'lucide-vue-next'
-import { MdSelect, type SelectOption } from '@/components/m3'
+import { AdaptiveModal, MdButton, MdSelect, type SelectOption } from '@/components/m3'
 import { api } from '@/api'
 
 const tokenStatusOptions: SelectOption[] = [
@@ -23,11 +24,66 @@ interface AdminTokenItem {
   masked_key: string
   status: string
   reset_count: number
+  unlimited_quota?: boolean
+  token_quota?: number | null
   token_name?: string
   total_requests?: number
   total_tokens?: number
   created_at?: string
   last_used_at?: string
+}
+
+const quotaPresetsWan = [
+  { label: '500万', value: 500 },
+  { label: '2000万', value: 2000 },
+  { label: '5000万', value: 5000 },
+  { label: '1亿', value: 10000 },
+] as const
+
+const quotaModalVisible = ref(false)
+const quotaTarget = ref<AdminTokenItem | null>(null)
+const quotaUnlimited = ref(true)
+const quotaWanInput = ref<number>(2000)
+const savingQuota = ref(false)
+
+function formatQuotaNumber(val?: number | null): string {
+  if (val === null || val === undefined) return '—'
+  if (val >= 100_000_000) return `${(val / 100_000_000).toFixed(val % 100_000_000 === 0 ? 0 : 2)}亿`
+  if (val >= 10_000) return `${(val / 10_000).toFixed(val % 10_000 === 0 ? 0 : 1)}万`
+  return val.toLocaleString()
+}
+
+function openQuotaModal(t: AdminTokenItem) {
+  quotaTarget.value = t
+  const isUnlimited = t.unlimited_quota !== false
+  quotaUnlimited.value = isUnlimited
+  quotaWanInput.value = !isUnlimited && t.token_quota != null
+    ? Math.max(0, Math.round(t.token_quota / 10_000))
+    : 2000
+  quotaModalVisible.value = true
+}
+
+async function handleSaveQuota() {
+  if (!quotaTarget.value) return
+  if (!quotaUnlimited.value && (!Number.isFinite(quotaWanInput.value) || quotaWanInput.value < 0)) {
+    alert('请输入大于等于 0 的有效额度数值')
+    return
+  }
+  const tokenQuota = quotaUnlimited.value ? null : Math.round(quotaWanInput.value * 10_000)
+  savingQuota.value = true
+  try {
+    await api.updateTokenQuota(quotaTarget.value.id, {
+      unlimited_quota: quotaUnlimited.value,
+      token_quota: tokenQuota,
+    })
+    quotaModalVisible.value = false
+    await loadTokens()
+  } catch (e: unknown) {
+    const err = e as { message?: string }
+    alert(err.message || '更新额度失败')
+  } finally {
+    savingQuota.value = false
+  }
 }
 
 const tokens = ref<AdminTokenItem[]>([])
@@ -137,6 +193,7 @@ onMounted(() => {
             <th>API Key (掩码)</th>
             <th>累计请求</th>
             <th>总消耗 Token</th>
+            <th>额度限制</th>
             <th>重置次数</th>
             <th>状态</th>
             <th style="text-align: right">操作</th>
@@ -144,7 +201,7 @@ onMounted(() => {
         </thead>
         <tbody>
           <tr v-if="tokens.length === 0">
-            <td colspan="10" class="empty-cell">暂无 API Key 记录</td>
+            <td colspan="11" class="empty-cell">暂无 API Key 记录</td>
           </tr>
           <tr v-for="t in tokens" :key="t.id">
             <td class="mono font-bold">{{ t.emp_no }}</td>
@@ -154,6 +211,12 @@ onMounted(() => {
             <td class="mono font-12 highlight-key">{{ t.masked_key }}</td>
             <td>{{ (t.total_requests ?? 0).toLocaleString() }} 次</td>
             <td><strong>{{ (t.total_tokens ?? 0).toLocaleString() }}</strong></td>
+            <td class="tabular-nums">
+              <span v-if="t.unlimited_quota !== false" class="quota-pill unlimited">不限</span>
+              <span v-else class="quota-pill limited">
+                {{ formatQuotaNumber(t.total_tokens ?? 0) }} / {{ formatQuotaNumber(t.token_quota) }}
+              </span>
+            </td>
             <td>{{ t.reset_count }} 次</td>
             <td>
               <span class="status-badge" :class="t.status">
@@ -162,6 +225,14 @@ onMounted(() => {
             </td>
             <td style="text-align: right">
               <div class="row-actions">
+                <button
+                  class="action-pill neutral"
+                  title="配置 Token 额度"
+                  @click="openQuotaModal(t)"
+                >
+                  <SlidersHorizontal :size="13" />
+                  <span>额度</span>
+                </button>
                 <button
                   class="action-pill"
                   :class="{ warn: t.status === 'active', success: t.status === 'disabled' }"
@@ -192,6 +263,71 @@ onMounted(() => {
         <button class="p-btn md-state-layer" :disabled="page >= Math.ceil(total / 15)" @click="page++; loadTokens()">下一页</button>
       </div>
     </div>
+
+    <AdaptiveModal
+      v-model="quotaModalVisible"
+      title="配置员工 Token 额度"
+      max-width="460px"
+    >
+      <div v-if="quotaTarget" class="quota-modal-body">
+        <p class="quota-target-info">
+          员工：<strong>{{ quotaTarget.employee_name }} ({{ quotaTarget.emp_no }})</strong>
+          · 已消耗 {{ (quotaTarget.total_tokens ?? 0).toLocaleString() }} Token
+        </p>
+
+        <div class="quota-mode-switch">
+          <button
+            type="button"
+            :class="['mode-btn', { active: quotaUnlimited }]"
+            @click="quotaUnlimited = true"
+          >
+            无限额度
+          </button>
+          <button
+            type="button"
+            :class="['mode-btn', { active: !quotaUnlimited }]"
+            @click="quotaUnlimited = false"
+          >
+            自定义额度
+          </button>
+        </div>
+
+        <div v-if="!quotaUnlimited" class="quota-custom-box">
+          <label class="quota-label">限额（单位：万 Token，1 Quota = 1 Token）</label>
+          <div class="quota-input-row">
+            <input
+              v-model.number="quotaWanInput"
+              type="number"
+              min="0"
+              step="100"
+              class="quota-input"
+              placeholder="请输入万 Token 数"
+            />
+            <span class="quota-unit">万 Token</span>
+          </div>
+          <div class="quota-presets">
+            <button
+              v-for="preset in quotaPresetsWan"
+              :key="preset.value"
+              type="button"
+              :class="['preset-btn', { active: quotaWanInput === preset.value }]"
+              @click="quotaWanInput = preset.value"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <template #actions>
+        <div class="modal-footer-actions">
+          <MdButton variant="text" :disabled="savingQuota" @click="quotaModalVisible = false">取消</MdButton>
+          <MdButton variant="filled" :disabled="savingQuota" @click="handleSaveQuota">
+            {{ savingQuota ? '保存中...' : '保存配置' }}
+          </MdButton>
+        </div>
+      </template>
+    </AdaptiveModal>
   </div>
 </template>
 
@@ -378,5 +514,126 @@ onMounted(() => {
 .p-info {
   font-size: 12px;
   color: var(--md-sys-color-outline);
+}
+
+.quota-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.quota-pill.unlimited {
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.quota-pill.limited {
+  background-color: #FEF3C7;
+  color: #92400E;
+}
+
+.quota-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.quota-target-info {
+  margin: 0;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.quota-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mode-btn {
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background-color: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mode-btn.active {
+  border-color: var(--md-sys-color-primary);
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.quota-custom-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quota-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.quota-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quota-input {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 14px;
+  outline: none;
+}
+
+.quota-input:focus {
+  border-color: var(--md-sys-color-primary);
+}
+
+.quota-unit {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
+}
+
+.quota-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preset-btn {
+  padding: 4px 12px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background-color: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.preset-btn.active {
+  border-color: var(--md-sys-color-primary);
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.modal-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 </style>

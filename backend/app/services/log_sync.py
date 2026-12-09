@@ -272,7 +272,7 @@ class LogSyncService:
     @classmethod
     def _record_sync_result(cls, db: Session, success: bool, message: str):
         """记录最近一次网关增量同步的结果与时间"""
-        now_iso = datetime.now(SHANGHAI_TIME).strftime("%Y-%m-%d %H:%M:%S")
+        now_iso = datetime.now(SHANGHAI_TIME).isoformat(timespec="seconds")
         records = [
             ("last_sync_status", "success" if success else "failed"),
             ("last_sync_time", now_iso),
@@ -375,7 +375,8 @@ class LogSyncService:
                 Employee.department,
                 total_tokens.label("total_tokens"),
                 func.coalesce(func.count(UsageLogCache.id), 0).label("request_count"),
-                func.coalesce(func.count(func.distinct(Employee.emp_no)), 0).label("active_employees"),
+                func.coalesce(func.count(func.distinct(UsageLogCache.emp_no)), 0).label("active_employees"),
+                func.coalesce(func.count(func.distinct(Employee.emp_no)), 0).label("total_employees"),
             )
             .outerjoin(UsageLogCache, Employee.emp_no == UsageLogCache.emp_no)
             .filter(Employee.is_active.is_(True))
@@ -391,6 +392,7 @@ class LogSyncService:
                 "total_tokens": int(row.total_tokens),
                 "request_count": int(row.request_count),
                 "active_employees": int(row.active_employees),
+                "total_employees": int(row.total_employees),
             })
         return ranking
 

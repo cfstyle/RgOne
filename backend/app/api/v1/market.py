@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import get_current_admin, get_current_employee
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
+from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.models.admin_user import AdminUser
 from backend.app.models.employee import Employee
 from backend.app.models.plugin import Plugin, PluginVersion
@@ -77,8 +78,8 @@ def _serialize_version(pv: PluginVersion) -> Dict[str, Any]:
         "has_lifecycle_scripts": bool(pv.has_lifecycle_scripts),
         "reviewed_by": pv.reviewed_by,
         "review_comment": pv.review_comment,
-        "published_at": pv.published_at.isoformat() if pv.published_at else None,
-        "created_at": pv.created_at.isoformat() if pv.created_at else None,
+        "published_at": to_utc_iso(pv.published_at),
+        "created_at": to_utc_iso(pv.created_at),
     }
 
 
@@ -104,8 +105,8 @@ def _serialize_plugin(
         "latest_version": installable_version if installable_version is not None else plugin.latest_version,
         "downloads": plugin.downloads,
         "sort_weight": plugin.sort_weight,
-        "created_at": plugin.created_at.isoformat() if plugin.created_at else None,
-        "updated_at": plugin.updated_at.isoformat() if plugin.updated_at else None,
+        "created_at": to_utc_iso(plugin.created_at),
+        "updated_at": to_utc_iso(plugin.updated_at),
     }
     if versions is not None:
         item["versions"] = [_serialize_version(v) for v in versions]
@@ -166,7 +167,7 @@ def get_dsh_market_index(request: Request, db: Session = Depends(get_db)) -> Dic
             "author": p.author_name or p.author_emp_no,
             "repoUrl": p.repo_url or "",
             "downloads": p.downloads,
-            "updatedAt": p.updated_at.isoformat() if p.updated_at else None,
+            "updatedAt": to_utc_iso(p.updated_at),
         })
 
     return {

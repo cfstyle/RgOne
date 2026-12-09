@@ -8,6 +8,7 @@ import openpyxl
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
+from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.api.deps import get_current_admin
 from backend.app.models.employee import Employee
 from backend.app.models.admin_user import AdminUser
@@ -75,7 +76,7 @@ def list_employees(
             "has_token": r.token is not None,
             "token_id": r.token.id if r.token else None,
             "token_status": r.token.status if r.token else None,
-            "created_at": r.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "created_at": to_utc_iso(r.created_at),
         })
 
     return {

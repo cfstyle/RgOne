@@ -15,6 +15,7 @@ import {
   Layers,
 } from 'lucide-vue-next'
 import { api } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 import UsageRankingPanel from './UsageRankingPanel.vue'
 import WeeklyUsageTrendPanel from './WeeklyUsageTrendPanel.vue'
 
@@ -23,6 +24,7 @@ export interface DepartmentRankingItem {
   total_tokens: number
   request_count: number
   active_employees: number
+  total_employees?: number
 }
 
 export interface AdminOverviewData {
@@ -239,7 +241,7 @@ onMounted(() => {
       <div class="sync-meta-bar">
         <div class="sync-meta-item">
           <Clock :size="14" />
-          <span>最近同步时间: <strong>{{ overview.last_sync_time || '-' }}</strong></span>
+          <span>最近同步时间: <strong>{{ formatBeijingTime(overview.last_sync_time, '-') }}</strong></span>
         </div>
         <div class="sync-meta-item">
           <span>状态: </span>
@@ -268,7 +270,8 @@ onMounted(() => {
                 <th>部门名称</th>
                 <th>消耗总 Token</th>
                 <th>调用频次</th>
-                <th>活跃员工</th>
+                <th>活跃人数</th>
+                <th>部门人数</th>
               </tr>
             </thead>
             <tbody>
@@ -276,7 +279,13 @@ onMounted(() => {
                 <td><strong>{{ item.department }}</strong></td>
                 <td class="tabular-nums">{{ item.total_tokens.toLocaleString() }}</td>
                 <td class="tabular-nums">{{ item.request_count.toLocaleString() }} 次</td>
-                <td class="tabular-nums">{{ item.active_employees }} 人</td>
+                <td class="tabular-nums">
+                  {{ item.active_employees }} 人
+                  <span v-if="item.total_employees && item.total_employees > 0" class="dept-active-rate">
+                    ({{ Math.round((item.active_employees / item.total_employees) * 100) }}%)
+                  </span>
+                </td>
+                <td class="tabular-nums">{{ item.total_employees ?? '-' }} 人</td>
               </tr>
             </tbody>
           </table>

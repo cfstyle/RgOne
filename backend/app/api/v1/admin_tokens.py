@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
+from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.core.security import mask_key, encrypt_secret, decrypt_secret
 from backend.app.api.deps import get_current_admin
 from backend.app.models.token import UserToken
@@ -20,6 +21,11 @@ router = APIRouter(prefix="/admin/tokens", tags=["管理员 API Key 运维管理
 
 class TokenStatusUpdate(BaseModel):
     status: str  # "active" 或 "disabled"
+
+
+class TokenQuotaUpdate(BaseModel):
+    unlimited_quota: bool
+    token_quota: Optional[int] = None
 
 
 @router.get("", summary="分页获取全行员工 API Key 列表与用量汇总")
@@ -63,9 +69,11 @@ def list_tokens(
             "masked_key": mask_key(raw_key),
             "status": t.status,
             "reset_count": t.reset_count,
+            "unlimited_quota": bool(t.unlimited_quota) if t.unlimited_quota is not None else True,
+            "token_quota": t.token_quota,
             "total_requests": req_count,
             "total_tokens": tok_count,
-            "created_at": t.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "created_at": to_utc_iso(t.created_at),
         })
 
     return {
@@ -108,6 +116,52 @@ async def toggle_token_status(
     db.commit()
 
     return {"success": True, "message": f"API Key 已切换为 {target_status} 状态"}
+
+
+@router.put("/{token_id}/quota", summary="配置员工 Key 的 Token 额度限制")
+async def update_token_quota(
+    token_id: int,
+    data: TokenQuotaUpdate,
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    t = db.query(UserToken).filter(UserToken.id == token_id).first()
+    if not t:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token 记录未找到")
+
+    if not data.unlimited_quota:
+        if data.token_quota is None or data.token_quota < 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="自定义额度模式下 token_quota 必须为大于等于 0 的整数",
+            )
+
+    remain_quota = 0 if data.unlimited_quota else int(data.token_quota or 0)
+    if t.new_api_token_id or t.token_name:
+        try:
+            await new_api_client.update_token_quota(
+                token_id=t.new_api_token_id,
+                name=t.token_name,
+                unlimited_quota=data.unlimited_quota,
+                remain_quota=remain_quota,
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"网关更新 Token 额度失败，已取消本地修改: {str(e)}",
+            )
+
+    t.unlimited_quota = data.unlimited_quota
+    t.token_quota = None if data.unlimited_quota else remain_quota
+    t.updated_at = datetime.utcnow()
+    db.commit()
+
+    return {
+        "success": True,
+        "message": "Token 额度配置已更新",
+        "unlimited_quota": t.unlimited_quota,
+        "token_quota": t.token_quota,
+    }
 
 
 @router.post("/{token_id}/reset", summary="管理员强制重置员工 Key")

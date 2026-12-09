@@ -8,6 +8,7 @@ import {
 } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdSelect, MdSwitch, type SelectOption } from '@/components/m3'
 import { api } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 
 const fileCategoryOptions: SelectOption[] = [
   { label: '客户端安装包 (installer)', value: 'installer' },
@@ -213,7 +214,7 @@ onMounted(() => {
               <span v-if="f.is_recommended" class="rec-pill">主推</span>
               <span v-else class="normal-pill">普通</span>
             </td>
-            <td class="time-cell">{{ f.created_at }}</td>
+            <td class="time-cell">{{ formatBeijingTime(f.created_at) }}</td>
             <td style="text-align: right">
               <div class="row-actions">
                 <a :href="f.download_url" class="row-btn" title="直接下载">

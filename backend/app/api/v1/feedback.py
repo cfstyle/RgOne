@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import get_current_admin, get_current_employee
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
+from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.models.admin_user import AdminUser
 from backend.app.models.employee import Employee
 from backend.app.models.feedback import UserFeedback
@@ -57,8 +58,8 @@ def _serialize_feedback(row: UserFeedback) -> dict:
         "page_context": row.page_context,
         "status": row.status,
         "admin_note": row.admin_note,
-        "created_at": row.created_at.strftime("%Y-%m-%d %H:%M"),
-        "updated_at": row.updated_at.strftime("%Y-%m-%d %H:%M"),
+        "created_at": to_utc_iso(row.created_at),
+        "updated_at": to_utc_iso(row.updated_at),
     }
 
 

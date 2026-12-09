@@ -424,6 +424,14 @@ class AuthService:
             if not new_id or not raw_key or "*" in raw_key:
                 raise ValueError("网关未返回有效的明文 API Key 凭证")
 
+            if user_token.unlimited_quota is False and user_token.token_quota is not None:
+                await new_api_client.update_token_quota(
+                    token_id=new_id,
+                    name=token_name,
+                    unlimited_quota=False,
+                    remain_quota=user_token.token_quota,
+                )
+
             user_token.new_api_token_id = new_id
             user_token.api_key_encrypted = encrypt_secret(raw_key)
             user_token.status = "active"

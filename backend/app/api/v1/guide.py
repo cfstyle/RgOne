@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import get_optional_employee
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
+from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.models.employee import Employee
 from backend.app.models.shared_file import SharedFile
 from backend.app.services.hub_client import CapabilityHubClient
@@ -101,7 +102,7 @@ def get_hero_video(db: Session = Depends(get_db)):
             "description": video.description,
             "stream_url": f"/api/v1/files/stream/{video.id}",
             "file_size": video.file_size,
-            "created_at": video.created_at.strftime("%Y-%m-%d %H:%M:%S") if video.created_at else None,
+            "created_at": to_utc_iso(video.created_at),
         },
     }
 

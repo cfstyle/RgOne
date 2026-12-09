@@ -76,11 +76,11 @@ function renderChart() {
     },
     legend: {
       top: 0,
-      right: 0,
+      left: 'center',
       textStyle: { color: textMuted, fontSize: 12 },
       data: ['总 Token', secondaryLabel],
     },
-    grid: { left: 54, right: 52, top: 36, bottom: 42 },
+    grid: { left: 54, right: 52, top: 48, bottom: 42 },
     xAxis: {
       type: 'category',
       data: xLabels,

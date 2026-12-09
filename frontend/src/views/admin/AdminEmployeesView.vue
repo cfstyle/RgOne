@@ -12,6 +12,7 @@ import {
 } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdSwitch } from '@/components/m3'
 import { api } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 
 interface EmployeeItem {
   id: number
@@ -283,7 +284,7 @@ onMounted(() => {
                 {{ emp.has_token ? '已申领' : '未申领' }}
               </span>
             </td>
-            <td class="time-cell">{{ emp.created_at }}</td>
+            <td class="time-cell">{{ formatBeijingTime(emp.created_at) }}</td>
             <td style="text-align: right">
               <div class="row-actions">
                 <button

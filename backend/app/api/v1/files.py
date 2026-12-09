@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
+from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.api.deps import get_current_admin
 from backend.app.models.shared_file import SharedFile
 from backend.app.models.admin_user import AdminUser
@@ -63,7 +64,7 @@ def list_shared_files(
             "sha256": f.sha256,
             "download_count": f.download_count,
             "is_recommended": f.is_recommended,
-            "created_at": f.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "created_at": to_utc_iso(f.created_at),
             "download_url": f"/api/v1/files/download/{f.id}",
             "stream_url": f"/api/v1/files/stream/{f.id}",
         })

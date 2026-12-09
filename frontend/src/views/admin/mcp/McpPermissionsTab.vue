@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, RefreshCw, X } from 'lucide-vue-next'
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
+import MdPagination from '@/components/m3/MdPagination.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
+import { api } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 import {
   getAdminPermissionRequests,
   getMcpErrorMessage,
@@ -23,6 +26,9 @@ const authStore = useAuthStore()
 const loading = ref(true)
 const requests = ref<PermissionRequest[]>([])
 const statusFilter = ref<'pending' | 'approved' | 'rejected' | 'all'>('pending')
+const page = ref(1)
+const pageSize = ref(20)
+const employeeNameMap = ref<Record<string, string>>({})
 
 const reviewModalVisible = ref(false)
 const reviewingReq = ref<PermissionRequest | null>(null)
@@ -36,6 +42,28 @@ const filteredRequests = computed(() => {
   if (statusFilter.value === 'all') return requests.value
   return requests.value.filter((item) => item.status === statusFilter.value)
 })
+
+const paginatedRequests = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return filteredRequests.value.slice(start, start + pageSize.value)
+})
+
+watch(statusFilter, () => {
+  page.value = 1
+})
+
+function handlePageChange(payload: { page: number; pageSize: number }) {
+  page.value = payload.page
+  pageSize.value = payload.pageSize
+}
+
+function formatRequestUser(req: PermissionRequest): string {
+  const name = employeeNameMap.value[req.user_id] || req.user_name
+  if (name && name !== req.user_id) {
+    return `${name}(${req.user_id})`
+  }
+  return req.user_id || '-'
+}
 
 async function fetchRequests() {
   if (abortController) abortController.abort()
@@ -85,6 +113,9 @@ async function submitReview() {
 }
 
 onMounted(() => {
+  void api.getAdminEmployeeNameMap().then((map) => {
+    employeeNameMap.value = map || {}
+  }).catch(() => ({}))
   void fetchRequests()
 })
 
@@ -135,11 +166,10 @@ onBeforeUnmount(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="req in filteredRequests" :key="req.id">
+            <tr v-for="req in paginatedRequests" :key="req.id">
               <td>
                 <div class="user-cell">
-                  <strong>{{ req.user_name || req.user_id }}</strong>
-                  <span class="mono sub-id">{{ req.user_id }}</span>
+                  <strong>{{ formatRequestUser(req) }}</strong>
                 </div>
               </td>
               <td>{{ req.service_name || req.service_id }}</td>
@@ -163,7 +193,7 @@ onBeforeUnmount(() => {
                 </span>
               </td>
               <td class="mono sub-id">
-                {{ req.created_at ? req.created_at.slice(0, 19).replace('T', ' ') : '-' }}
+                {{ formatBeijingTime(req.created_at) }}
               </td>
               <td>
                 <div v-if="req.status === 'pending'" class="row-actions">
@@ -181,6 +211,15 @@ onBeforeUnmount(() => {
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div v-if="filteredRequests.length > 0" class="pagination-wrap">
+        <MdPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="filteredRequests.length"
+          @change="handlePageChange"
+        />
       </div>
     </MdCard>
 
@@ -373,6 +412,11 @@ onBeforeUnmount(() => {
   text-align: center;
   font-size: 13px;
   color: var(--md-sys-color-on-surface-variant);
+}
+
+.pagination-wrap {
+  padding: 12px 16px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 
 .is-spinning {

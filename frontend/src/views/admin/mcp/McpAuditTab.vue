@@ -9,6 +9,7 @@ import MdPagination from '@/components/m3/MdPagination.vue'
 import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 import { getAuditLogs, getMcpErrorMessage, getServices, isMcpEngineUnavailable } from '@/api/mcp'
 import type { AuditLog, McpService } from '@/types/mcp'
 import { formatDebugResponse, highlightDebugJson } from './responseFormat'
@@ -246,7 +247,7 @@ onBeforeUnmount(() => {
           <tbody>
             <tr v-for="item in logs" :key="item.id">
               <td class="mono sub-text">
-                {{ item.timestamp ? item.timestamp.slice(0, 19).replace('T', ' ') : '-' }}
+                {{ formatBeijingTime(item.timestamp) }}
               </td>
               <td>{{ formatAuditUser(item.user_id) }}</td>
               <td class="mono sub-text">{{ item.client_ip || '-' }}</td>
@@ -297,7 +298,7 @@ onBeforeUnmount(() => {
         <div class="kv-grid">
           <div class="kv-item">
             <span class="kv-label">调用时间</span>
-            <span class="kv-val mono">{{ activeLog.timestamp ? activeLog.timestamp.slice(0, 19).replace('T', ' ') : '-' }}</span>
+            <span class="kv-val mono">{{ formatBeijingTime(activeLog.timestamp) }}</span>
           </div>
           <div class="kv-item">
             <span class="kv-label">调用主体</span>

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
+from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.api.deps import get_current_admin
 from backend.app.models.article import Article
 from backend.app.models.admin_user import AdminUser
@@ -81,7 +82,7 @@ def list_articles(
             "author_name": a.author_name,
             "view_count": a.view_count,
             "is_pinned": a.is_pinned,
-            "created_at": a.created_at.strftime("%Y-%m-%d"),
+            "created_at": to_utc_iso(a.created_at),
         })
 
     return {
@@ -128,7 +129,7 @@ def get_article_detail(article_id: int, db: Session = Depends(get_db)):
             "author_name": a.author_name,
             "view_count": a.view_count,
             "is_pinned": a.is_pinned,
-            "created_at": a.created_at.strftime("%Y-%m-%d %H:%M"),
+            "created_at": to_utc_iso(a.created_at),
         }
     }
 
@@ -203,7 +204,7 @@ def admin_list_articles(
             "is_published": a.is_published,
             "review_status": a.review_status,
             "review_comment": a.review_comment,
-            "created_at": a.created_at.strftime("%Y-%m-%d %H:%M"),
+            "created_at": to_utc_iso(a.created_at),
         })
 
     return {"success": True, "total": total, "pending_count": pending_count, "items": items}
@@ -238,7 +239,7 @@ def admin_get_article_detail(
             "is_published": a.is_published,
             "review_status": a.review_status,
             "review_comment": a.review_comment,
-            "created_at": a.created_at.strftime("%Y-%m-%d %H:%M"),
+            "created_at": to_utc_iso(a.created_at),
         },
     }
 

@@ -11,6 +11,7 @@ import {
 } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdInput, MdSelect, MdSwitch, useToast, type SelectOption } from '@/components/m3'
 import { api } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 
 const toast = useToast()
 
@@ -335,7 +336,7 @@ onMounted(() => {
                 {{ reviewLabel(art).text }}
               </span>
             </td>
-            <td class="time-cell tabular-nums">{{ art.created_at }}</td>
+            <td class="time-cell tabular-nums">{{ formatBeijingTime(art.created_at) }}</td>
             <td style="text-align: right">
               <div class="row-actions">
                 <MdButton

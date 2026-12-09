@@ -432,6 +432,15 @@ def init_database():
             for col_name, ddl in article_migrations:
                 if col_name not in article_cols:
                     conn.exec_driver_sql(ddl)
+        token_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(user_tokens)").fetchall()}
+        if token_cols:
+            token_migrations = (
+                ("unlimited_quota", "ALTER TABLE user_tokens ADD COLUMN unlimited_quota BOOLEAN NOT NULL DEFAULT 1"),
+                ("token_quota", "ALTER TABLE user_tokens ADD COLUMN token_quota BIGINT"),
+            )
+            for col_name, ddl in token_migrations:
+                if col_name not in token_cols:
+                    conn.exec_driver_sql(ddl)
     db: Session = SessionLocal()
     try:
         # 1. 初始化默认管理员
