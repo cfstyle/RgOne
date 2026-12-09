@@ -27,6 +27,7 @@ const style = `
 .rgone-chart-actions button:focus-visible,.rgone-chart-card summary:focus-visible{outline:2px solid var(--dsw-alias-link,Highlight);outline-offset:2px}
 .rgone-chart-canvas{width:100%;min-width:0;min-height:360px;height:clamp(360px,44vh,480px);margin-top:8px}
 .rgone-chart-canvas--tall{min-height:460px;height:clamp(460px,56vh,620px)}
+.rgone-chart-wrap{display:block;width:100%;min-width:0}
 .rgone-chart-backdrop{position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.55)}
 .rgone-chart-card--fullscreen{position:fixed;inset:24px;z-index:9999;width:auto;display:flex;flex-direction:column;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .rgone-chart-card--fullscreen .rgone-chart-canvas,.rgone-chart-card--fullscreen .rgone-chart-canvas--tall{flex:1 1 auto;min-height:360px;height:calc(100vh - 140px)}
@@ -102,8 +103,10 @@ function ChartCard({ artifact }) {
     const raf = typeof requestAnimationFrame === 'function'
       ? requestAnimationFrame(() => runtime.current?.resize())
       : 0
+    const timer = setTimeout(() => runtime.current?.resize(), 120)
     return () => {
       if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
+      clearTimeout(timer)
     }
   }, [fullscreen, viewJson, renderError])
 
@@ -163,9 +166,10 @@ function ChartCard({ artifact }) {
         ? h('pre', null, h('code', null, json))
         : h('div', { className: canvasClass, ref: host, role: 'img', 'aria-label': artifact.title }),
     h(Summary, { summary: artifact.summary }))
-  return fullscreen
-    ? h('div', { className: 'rgone-chart-backdrop', onClick: (e) => { if (e.target === e.currentTarget) setFullscreen(false) } }, card)
-    : card
+  return h('div', {
+    className: fullscreen ? 'rgone-chart-backdrop' : 'rgone-chart-wrap',
+    onClick: fullscreen ? (e) => { if (e.target === e.currentTarget) setFullscreen(false) } : undefined,
+  }, card)
 }
 
 function ToolChart({ phase, block }) {

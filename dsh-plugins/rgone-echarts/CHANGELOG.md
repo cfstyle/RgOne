@@ -1,5 +1,9 @@
 # 变更日志 (@rgone/echarts-renderer)
 
+## v1.2.1 (2026-12-09)
+
+- 修复点击「全屏 / 退出全屏」后图表白屏的问题：始终使用稳定的外层容器 `<div className={fullscreen ? 'rgone-chart-backdrop' : 'rgone-chart-wrap'}>` 包裹卡片，避免切换全屏时 React 卸载重建 `<section>` 与图表 DOM 导致原 canvas 丢失，并补充 `.rgone-chart-wrap` 样式及全屏切换后 `120ms` 延迟 `resize()` 兜底。
+
 ## v1.2.0 (2026-12-07)
 
 - 在 `chart.mjs` 的 `attachChart` 控制对象中新增 `reset()` 与 `resize()` 方法，支持一键重置缩放/拖拽后的视图及外部容器尺寸变化后主动重绘。
