@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     CAPABILITY_HUB_BASE_URL: str = ""
     CAPABILITY_HUB_INTERNAL_SECRET: str = ""
     RGONE_INTERNAL_SECRET: str = ""
+    HUB_ADMIN_API_KEY: str = ""
+    RGONE_NOTIFY_API_KEY: str = ""
+    MCP_PERMISSION_REVIEWERS: str = "06700956,06701005"
 
     # 统一对外入口与离线 Verdaccio 插件市场配置
     RGONE_PUBLIC_URL: str = ""

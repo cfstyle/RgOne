@@ -157,3 +157,108 @@ def test_admin_token_quota_update_and_reset_preserves_quota(client: TestClient, 
         db_session.query(UserToken).filter(UserToken.emp_no == test_emp_no).delete(synchronize_session=False)
         db_session.query(Employee).filter(Employee.emp_no == test_emp_no).delete(synchronize_session=False)
         db_session.commit()
+
+
+def test_internal_mcp_notify_and_reviewers_setting(client: TestClient, db_session, monkeypatch):
+    """验证 /api/v1/internal/mcp-notify 鉴权、审批人配置与小秘书推送"""
+    from backend.app.models.setting import SystemSetting
+    from backend.app.services.xiaomishu_service import XiaomishuService
+
+    test_emp_no = "__T_E401"
+    sent_calls = []
+
+    async def fake_notify_users(db, recipients, lines):
+        sent_calls.append((list(recipients), list(lines)))
+
+    monkeypatch.setattr(XiaomishuService, "notify_users", fake_notify_users)
+
+    try:
+        db_session.query(Employee).filter(Employee.emp_no == test_emp_no).delete(synchronize_session=False)
+        db_session.add(Employee(emp_no=test_emp_no, name="林小明", department="资金交易部", is_active=True))
+        db_session.commit()
+
+        # 1. 未配置密钥返回 503
+        monkeypatch.setattr(settings, "RGONE_NOTIFY_API_KEY", "")
+        monkeypatch.setattr(settings, "HUB_ADMIN_API_KEY", "")
+        r_503 = client.post(
+            "/api/v1/internal/mcp-notify",
+            json={"event": "permission_requested", "user_id": test_emp_no},
+        )
+        assert r_503.status_code == 503
+
+        # 2. 密钥错误返回 403
+        monkeypatch.setattr(settings, "RGONE_NOTIFY_API_KEY", "secret-notify-2026")
+        r_403 = client.post(
+            "/api/v1/internal/mcp-notify",
+            headers={"X-Internal-Api-Key": "wrong-key"},
+            json={"event": "permission_requested", "user_id": test_emp_no},
+        )
+        assert r_403.status_code == 403
+
+        # 3. permission_requested 默认推送给 06700956, 06701005
+        r_req = client.post(
+            "/api/v1/internal/mcp-notify",
+            headers={"X-Internal-Api-Key": "secret-notify-2026"},
+            json={
+                "event": "permission_requested",
+                "user_id": test_emp_no,
+                "service_name": "同业查询服务",
+                "tool_names": ["query_bond"],
+                "reason": "日常投研使用",
+            },
+        )
+        assert r_req.status_code == 200
+        assert r_req.json()["notified"] == ["06700956", "06701005"]
+        assert len(sent_calls) == 1
+        recipients, lines = sent_calls[0]
+        assert recipients == ["06700956", "06701005"]
+        joined = "\n".join(lines)
+        assert "林小明" in joined
+        assert "资金交易部" in joined
+        assert "query_bond" in joined
+
+        # 4. 管理员更新 mcp_permission_reviewers 配置后生效
+        adm_token = create_access_token({"sub": settings.INIT_ADMIN_USERNAME, "role": "admin"})
+        r_set = client.put(
+            "/api/v1/admin/settings",
+            headers={"Authorization": f"Bearer {adm_token}"},
+            json={"mcp_permission_reviewers": "06709999"},
+        )
+        assert r_set.status_code == 200
+
+        r_req2 = client.post(
+            "/api/v1/internal/mcp-notify",
+            headers={"X-Internal-Api-Key": "secret-notify-2026"},
+            json={
+                "event": "permission_requested",
+                "user_id": test_emp_no,
+                "service_id": "svc-1",
+                "tool_names": ["t1"],
+            },
+        )
+        assert r_req2.status_code == 200
+        assert r_req2.json()["notified"] == ["06709999"]
+
+        # 5. permission_reviewed 推送给申请人本人
+        r_rev = client.post(
+            "/api/v1/internal/mcp-notify",
+            headers={"X-Internal-Api-Key": "secret-notify-2026"},
+            json={
+                "event": "permission_reviewed",
+                "user_id": test_emp_no,
+                "service_name": "同业查询服务",
+                "tool_names": ["query_bond"],
+                "status": "approved",
+                "reviewer": "admin",
+                "comment": "同意开通",
+            },
+        )
+        assert r_rev.status_code == 200
+        assert r_rev.json()["notified"] == [test_emp_no]
+        assert "已通过" in "\n".join(sent_calls[-1][1])
+    finally:
+        db_session.query(Employee).filter(Employee.emp_no == test_emp_no).delete(synchronize_session=False)
+        rec = db_session.query(SystemSetting).filter(SystemSetting.key == "mcp_permission_reviewers").first()
+        if rec:
+            rec.value = "06700956,06701005"
+        db_session.commit()

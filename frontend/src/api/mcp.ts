@@ -1,5 +1,9 @@
 import { useAuthStore } from '@/stores/auth'
 import type {
+  AdminGrant,
+  AdminGrantCreate,
+  AdminGrantsParams,
+  AdminGrantsResponse,
   AuditLogsParams,
   AuditLogsResponse,
   ConnectionTestResponse,
@@ -29,6 +33,7 @@ import type {
   SystemStatusResponse,
   ToolExecuteResponse,
   ToolPolicyUpdateRequest,
+  UserMcpPermissionsResponse,
   UserMcpUsageSummary,
   UserClientConfig,
   UserMcpDetail,
@@ -623,6 +628,49 @@ export function reviewAdminPermissionRequest(
       method: 'POST',
       body: data,
     }
+  )
+}
+
+export async function getAdminGrants(
+  params?: AdminGrantsParams,
+  signal?: AbortSignal
+): Promise<AdminGrantsResponse> {
+  const res = await mcpFetch<AdminGrantsResponse | AdminGrant[]>('admin', '/admin/grants', {
+    params: params ? { ...params } : undefined,
+    signal,
+  })
+  if (Array.isArray(res)) {
+    return { items: res, total: res.length }
+  }
+  return {
+    items: Array.isArray(res?.items) ? res.items : [],
+    total: typeof res?.total === 'number' ? res.total : 0,
+  }
+}
+
+export function createAdminGrant(
+  data: AdminGrantCreate
+): Promise<AdminGrant[] | AdminGrant | { success?: boolean }> {
+  return mcpFetch<AdminGrant[] | AdminGrant | { success?: boolean }>('admin', '/admin/grants', {
+    method: 'POST',
+    body: data,
+  })
+}
+
+export function revokeAdminGrant(grantId: string): Promise<void> {
+  return mcpFetch<void>('admin', `/admin/grants/${encodeURIComponent(grantId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export function getUserMcpPermissions(
+  userId: string,
+  signal?: AbortSignal
+): Promise<UserMcpPermissionsResponse> {
+  return mcpFetch<UserMcpPermissionsResponse>(
+    'admin',
+    `/admin/users/${encodeURIComponent(userId)}/permissions`,
+    { signal }
   )
 }
 

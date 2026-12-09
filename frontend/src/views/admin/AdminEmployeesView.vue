@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import {
   Search,
   Plus,
@@ -9,10 +9,18 @@ import {
   Trash2,
   AlertCircle,
   RotateCcw,
+  Shield,
 } from 'lucide-vue-next'
-import { AdaptiveModal, MdButton, MdSwitch } from '@/components/m3'
+import { AdaptiveModal, MdButton, MdDrawer, MdSwitch, useToast } from '@/components/m3'
 import { api } from '@/api'
 import { formatBeijingTime } from '@/utils/datetime'
+import {
+  createAdminGrant,
+  getMcpErrorMessage,
+  getUserMcpPermissions,
+  revokeAdminGrant,
+} from '@/api/mcp'
+import type { UserMcpPermissionsResponse, UserMcpToolPermission } from '@/types/mcp'
 
 interface EmployeeItem {
   id: number
@@ -198,6 +206,81 @@ async function handleStartImport() {
 onMounted(() => {
   loadList()
 })
+
+const toast = useToast()
+const mcpDrawerVisible = ref(false)
+const mcpTargetEmployee = ref<EmployeeItem | null>(null)
+const mcpPermissions = ref<UserMcpPermissionsResponse | null>(null)
+const mcpDrawerLoading = ref(false)
+const mcpActionBusyKey = ref<string | null>(null)
+
+const mcpDrawerTitle = computed(() =>
+  mcpTargetEmployee.value
+    ? `MCP 权限详情 — ${mcpTargetEmployee.value.name} (${mcpTargetEmployee.value.emp_no})`
+    : 'MCP 权限详情'
+)
+
+async function openMcpDrawer(emp: EmployeeItem) {
+  mcpTargetEmployee.value = emp
+  mcpPermissions.value = null
+  mcpDrawerVisible.value = true
+  await refreshMcpPermissions()
+}
+
+async function refreshMcpPermissions() {
+  if (!mcpTargetEmployee.value) return
+  mcpDrawerLoading.value = true
+  try {
+    mcpPermissions.value = await getUserMcpPermissions(mcpTargetEmployee.value.emp_no)
+  } catch (err: unknown) {
+    toast.error(getMcpErrorMessage(err, '获取员工 MCP 权限失败'))
+  } finally {
+    mcpDrawerLoading.value = false
+  }
+}
+
+function getToolStatusMeta(status: string): { label: string; cls: string } {
+  if (status === 'auto') return { label: 'L0 自动开放', cls: 'perm-auto' }
+  if (status === 'granted' || status === 'approved') return { label: '已审批开通', cls: 'perm-granted' }
+  if (status === 'pending') return { label: '待审批', cls: 'perm-pending' }
+  return { label: '未开通', cls: 'perm-none' }
+}
+
+async function handleGrantToolInDrawer(serviceId: string, tool: UserMcpToolPermission) {
+  if (!mcpTargetEmployee.value) return
+  const key = `grant:${tool.tool_id}`
+  mcpActionBusyKey.value = key
+  try {
+    await createAdminGrant({
+      user_id: mcpTargetEmployee.value.emp_no,
+      service_id: serviceId,
+      tool_ids: [tool.tool_id],
+      reason: '管理员在员工列表抽屉直接开通',
+    })
+    toast.success(`已为 ${mcpTargetEmployee.value.name} 开通 ${tool.tool_name}`)
+    await refreshMcpPermissions()
+  } catch (err: unknown) {
+    toast.error(getMcpErrorMessage(err, '开通权限失败'))
+  } finally {
+    mcpActionBusyKey.value = null
+  }
+}
+
+async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
+  if (!mcpTargetEmployee.value || !tool.grant_id) return
+  if (!confirm(`确定要撤销 ${mcpTargetEmployee.value.name} 对工具 ${tool.tool_name} 的权限吗？`)) return
+  const key = `revoke:${tool.tool_id}`
+  mcpActionBusyKey.value = key
+  try {
+    await revokeAdminGrant(tool.grant_id)
+    toast.success(`已撤销 ${tool.tool_name} 权限`)
+    await refreshMcpPermissions()
+  } catch (err: unknown) {
+    toast.error(getMcpErrorMessage(err, '撤销权限失败'))
+  } finally {
+    mcpActionBusyKey.value = null
+  }
+}
 </script>
 
 <template>
@@ -302,6 +385,9 @@ onMounted(() => {
                   @click="handleRetryHubSync(emp)"
                 >
                   <RotateCcw :size="15" />
+                </button>
+                <button class="row-btn" title="MCP 权限" @click="openMcpDrawer(emp)">
+                  <Shield :size="15" />
                 </button>
                 <button class="row-btn" title="编辑" @click="openEditModal(emp)">
                   <Edit2 :size="15" />
@@ -431,6 +517,56 @@ onMounted(() => {
         </div>
       </div>
     </AdaptiveModal>
+
+    <!-- 员工 MCP 权限侧边抽屉 -->
+    <MdDrawer v-model="mcpDrawerVisible" :title="mcpDrawerTitle" width="600px">
+      <div v-if="mcpDrawerLoading" class="mcp-drawer-empty">正在加载员工 MCP 工具权限...</div>
+      <div v-else-if="!mcpPermissions || !mcpPermissions.services?.length" class="mcp-drawer-empty">
+        暂无 MCP 服务或工具权限数据
+      </div>
+      <div v-else class="mcp-drawer-services">
+        <div v-for="svc in mcpPermissions.services" :key="svc.service_id" class="mcp-svc-group">
+          <div class="mcp-svc-header">
+            <strong>{{ svc.service_name || svc.service_id }}</strong>
+            <span class="mono mcp-svc-id">{{ svc.service_id }}</span>
+          </div>
+          <div class="mcp-tool-list">
+            <div v-for="tool in svc.tools" :key="tool.tool_id" class="mcp-tool-row">
+              <div class="mcp-tool-info">
+                <div class="mcp-tool-title-line">
+                  <span class="mono mcp-tool-name">{{ tool.tool_name }}</span>
+                  <span class="mcp-risk-pill">{{ tool.risk_level }}</span>
+                </div>
+                <p v-if="tool.description" class="mcp-tool-desc">{{ tool.description }}</p>
+              </div>
+              <div class="mcp-tool-ops">
+                <span :class="['mcp-perm-badge', getToolStatusMeta(tool.status).cls]">
+                  {{ getToolStatusMeta(tool.status).label }}
+                </span>
+                <button
+                  v-if="tool.status === 'none' || !tool.status"
+                  type="button"
+                  class="mcp-op-btn grant"
+                  :disabled="mcpActionBusyKey === `grant:${tool.tool_id}`"
+                  @click="handleGrantToolInDrawer(svc.service_id, tool)"
+                >
+                  开通
+                </button>
+                <button
+                  v-else-if="(tool.status === 'granted' || tool.status === 'approved') && tool.grant_id"
+                  type="button"
+                  class="mcp-op-btn revoke"
+                  :disabled="mcpActionBusyKey === `revoke:${tool.tool_id}`"
+                  @click="handleRevokeToolInDrawer(tool)"
+                >
+                  撤销
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </MdDrawer>
   </div>
 </template>
 
@@ -778,5 +914,143 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.mcp-drawer-empty {
+  padding: 32px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-drawer-services {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mcp-svc-group {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-medium);
+  overflow: hidden;
+  background-color: var(--md-sys-color-surface-container-lowest);
+}
+
+.mcp-svc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background-color: var(--md-sys-color-surface-container);
+  font-size: 13px;
+}
+
+.mcp-svc-id {
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-tool-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.mcp-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.mcp-tool-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.mcp-tool-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-tool-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mcp-risk-pill {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-tool-desc {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-tool-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mcp-perm-badge {
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.mcp-perm-badge.perm-auto {
+  background-color: #E6F4EA;
+  color: #137333;
+}
+
+.mcp-perm-badge.perm-granted {
+  background-color: #E0F2FE;
+  color: #0369A1;
+}
+
+.mcp-perm-badge.perm-pending {
+  background-color: #FEF3C7;
+  color: #92400E;
+}
+
+.mcp-perm-badge.perm-none {
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-op-btn {
+  padding: 3px 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mcp-op-btn.grant {
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.mcp-op-btn.revoke {
+  background-color: #FEE2E2;
+  color: #B91C1C;
+}
+
+.mcp-op-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 </style>

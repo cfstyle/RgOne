@@ -1,0 +1,109 @@
+from __future__ import annotations
+import hmac
+import logging
+from typing import List, Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from backend.app.core.config import settings
+from backend.app.core.database import get_db
+from backend.app.models.employee import Employee
+from backend.app.models.setting import SystemSetting
+from backend.app.services.xiaomishu_service import XiaomishuService
+
+logger = logging.getLogger("internal_mcp")
+
+router = APIRouter(prefix="/internal", tags=["内部服务回调"])
+
+
+class McpNotifyPayload(BaseModel):
+    event: str
+    request_id: Optional[str] = None
+    user_id: Optional[str] = None
+    user_name: Optional[str] = None
+    service_id: Optional[str] = None
+    service_name: Optional[str] = None
+    tool_names: Optional[List[str]] = None
+    tool_ids: Optional[List[str]] = None
+    reason: Optional[str] = None
+    status: Optional[str] = None
+    reviewer: Optional[str] = None
+    comment: Optional[str] = None
+
+
+def _verify_internal_api_key(x_internal_api_key: Optional[str]) -> None:
+    candidates = [
+        k.strip()
+        for k in (settings.RGONE_NOTIFY_API_KEY, settings.HUB_ADMIN_API_KEY)
+        if k and k.strip()
+    ]
+    if not candidates:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="未配置 RGONE_NOTIFY_API_KEY 或 HUB_ADMIN_API_KEY，内部通知接口未开启",
+        )
+    provided = (x_internal_api_key or "").strip()
+    if not provided or not any(hmac.compare_digest(provided, expected) for expected in candidates):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无效的 X-Internal-Api-Key",
+        )
+
+
+def _get_mcp_permission_reviewers(db: Session) -> List[str]:
+    rec = db.query(SystemSetting).filter(SystemSetting.key == "mcp_permission_reviewers").first()
+    raw = (rec.value if rec and rec.value else settings.MCP_PERMISSION_REVIEWERS) or "06700956,06701005"
+    return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+@router.post("/mcp-notify", summary="接收 ai-capability-hub 权限事件并推送小秘书通知")
+async def handle_mcp_notify(
+    payload: McpNotifyPayload,
+    x_internal_api_key: Optional[str] = Header(None, alias="X-Internal-Api-Key"),
+    db: Session = Depends(get_db),
+):
+    _verify_internal_api_key(x_internal_api_key)
+
+    applicant_no = (payload.user_id or "").strip()
+    emp = db.query(Employee).filter(Employee.emp_no == applicant_no).first() if applicant_no else None
+    applicant_name = (emp.name if emp and emp.name else None) or (payload.user_name or "").strip() or applicant_no or "未知员工"
+    applicant_dept = (emp.department if emp and emp.department else "") or "未知部门"
+
+    service_label = (payload.service_name or payload.service_id or "未知服务").strip()
+    tools_list = [t.strip() for t in (payload.tool_names or payload.tool_ids or []) if t and t.strip()]
+    tools_label = "、".join(tools_list) if tools_list else "未指定工具"
+
+    notified: List[str] = []
+    if payload.event == "permission_requested":
+        reviewers = _get_mcp_permission_reviewers(db)
+        if reviewers:
+            lines = [
+                "【MCP 工具权限待审批提醒】",
+                f"申请人: {applicant_name} ({applicant_no or '-'}) · {applicant_dept}",
+                f"目标服务: {service_label}",
+                f"申请工具: {tools_label}",
+                f"申请理由: {(payload.reason or '').strip() or '无'}",
+            ]
+            await XiaomishuService.notify_users(db, reviewers, lines)
+            notified = reviewers
+    elif payload.event == "permission_reviewed":
+        if applicant_no:
+            status_text = "已通过" if (payload.status or "").lower() == "approved" else "已驳回"
+            lines = [
+                f"【MCP 工具权限审批结果：{status_text}】",
+                f"目标服务: {service_label}",
+                f"申请工具: {tools_label}",
+                f"审批人: {(payload.reviewer or '').strip() or '管理员'}",
+                f"审批意见: {(payload.comment or '').strip() or '无'}",
+            ]
+            await XiaomishuService.notify_users(db, [applicant_no], lines)
+            notified = [applicant_no]
+    else:
+        logger.debug("忽略未处理的 MCP 通知事件: %s", payload.event)
+
+    return {
+        "success": True,
+        "event": payload.event,
+        "notified": notified,
+    }

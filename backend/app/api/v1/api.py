@@ -14,6 +14,7 @@ from backend.app.api.v1.workbench import admin_router as admin_workbench_router
 from backend.app.api.v1.workbench import router as workbench_router
 from backend.app.api.v1.feedback import admin_router as admin_feedback_router
 from backend.app.api.v1.feedback import router as feedback_router
+from backend.app.api.v1.internal_mcp import router as internal_mcp_router
 
 api_router = APIRouter(prefix="/v1")
 api_router.include_router(auth_router)
@@ -31,3 +32,4 @@ api_router.include_router(workbench_router)
 api_router.include_router(admin_workbench_router)
 api_router.include_router(feedback_router)
 api_router.include_router(admin_feedback_router)
+api_router.include_router(internal_mcp_router)

@@ -1,21 +1,28 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Check, RefreshCw, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Check, Plus, RefreshCw, Search, ShieldOff, X } from 'lucide-vue-next'
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
+import MdInput from '@/components/m3/MdInput.vue'
 import MdPagination from '@/components/m3/MdPagination.vue'
+import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/api'
 import { formatBeijingTime } from '@/utils/datetime'
 import {
+  createAdminGrant,
+  getAdminGrants,
   getAdminPermissionRequests,
   getMcpErrorMessage,
+  getServices,
   isMcpEngineUnavailable,
+  listTools,
   reviewAdminPermissionRequest,
+  revokeAdminGrant,
 } from '@/api/mcp'
-import type { PermissionRequest } from '@/types/mcp'
+import type { AdminGrant, McpService, PermissionRequest, RegisteredTool } from '@/types/mcp'
 
 const emit = defineEmits<{
   (e: 'engine-error', message: string): void
@@ -23,12 +30,42 @@ const emit = defineEmits<{
 
 const toast = useToast()
 const authStore = useAuthStore()
+const activeMainTab = ref<'requests' | 'grants'>('requests')
+
 const loading = ref(true)
 const requests = ref<PermissionRequest[]>([])
 const statusFilter = ref<'pending' | 'approved' | 'rejected' | 'all'>('pending')
 const page = ref(1)
 const pageSize = ref(20)
 const employeeNameMap = ref<Record<string, string>>({})
+
+// 已生效权限管控状态
+const grantsLoading = ref(false)
+const grants = ref<AdminGrant[]>([])
+const grantsTotal = ref(0)
+const grantsPage = ref(1)
+const grantsPageSize = ref(20)
+const grantFilters = reactive({
+  user_query: '',
+  service_id: '',
+  tool_name: '',
+})
+const services = ref<McpService[]>([])
+const revokeModalVisible = ref(false)
+const revokingGrant = ref<AdminGrant | null>(null)
+const revokingSubmitting = ref(false)
+
+// 直接授予权限弹窗状态
+const grantModalVisible = ref(false)
+const grantForm = reactive({
+  user_id: '',
+  service_id: '',
+  tool_ids: [] as string[],
+  reason: '管理员后台直接授权',
+})
+const grantServiceTools = ref<RegisteredTool[]>([])
+const loadingGrantTools = ref(false)
+const creatingGrant = ref(false)
 
 const reviewModalVisible = ref(false)
 const reviewingReq = ref<PermissionRequest | null>(null)
@@ -63,6 +100,185 @@ function formatRequestUser(req: PermissionRequest): string {
     return `${name}(${req.user_id})`
   }
   return req.user_id || '-'
+}
+
+function formatGrantUser(grant: AdminGrant): string {
+  const name = employeeNameMap.value[grant.user_id] || grant.user_name
+  if (name && name !== grant.user_id) {
+    return `${name}(${grant.user_id})`
+  }
+  return grant.user_id || '-'
+}
+
+function resolveUserQuery(input: string): string | undefined {
+  const q = input.trim()
+  if (!q) return undefined
+  for (const [empNo, empName] of Object.entries(employeeNameMap.value)) {
+    if (empName === q) return empNo
+  }
+  return q
+}
+
+const serviceOptions = computed<SelectOption[]>(() => [
+  { label: '全部服务', value: '' },
+  ...services.value.map((svc) => ({ label: svc.name, value: svc.id })),
+])
+
+const grantServiceSelectOptions = computed<SelectOption[]>(() =>
+  services.value.map((svc) => ({ label: `${svc.name} (${svc.id})`, value: svc.id }))
+)
+
+const serviceNameMap = computed(() => new Map(services.value.map((svc) => [svc.id, svc.name])))
+
+const employeeOptions = computed(() =>
+  Object.entries(employeeNameMap.value).map(([empNo, name]) => ({
+    empNo,
+    label: `${name} (${empNo})`,
+  }))
+)
+
+async function ensureServicesLoaded() {
+  if (services.value.length > 0) return
+  try {
+    services.value = await getServices()
+  } catch {
+    // 忽略降级
+  }
+}
+
+async function fetchGrants() {
+  grantsLoading.value = true
+  try {
+    await ensureServicesLoaded()
+    const res = await getAdminGrants({
+      user_id: resolveUserQuery(grantFilters.user_query),
+      service_id: grantFilters.service_id || undefined,
+      tool_name: grantFilters.tool_name.trim() || undefined,
+      limit: grantsPageSize.value,
+      offset: (grantsPage.value - 1) * grantsPageSize.value,
+    })
+    grants.value = res.items
+    grantsTotal.value = res.total
+  } catch (err: unknown) {
+    const msg = getMcpErrorMessage(err, '获取已生效权限列表失败')
+    if (isMcpEngineUnavailable(err)) emit('engine-error', msg)
+    else toast.error(msg)
+  } finally {
+    grantsLoading.value = false
+  }
+}
+
+function handleGrantSearch() {
+  grantsPage.value = 1
+  void fetchGrants()
+}
+
+function handleGrantPageChange(payload: { page: number; pageSize: number }) {
+  grantsPage.value = payload.page
+  grantsPageSize.value = payload.pageSize
+  void fetchGrants()
+}
+
+function openRevokeModal(grant: AdminGrant) {
+  revokingGrant.value = grant
+  revokeModalVisible.value = true
+}
+
+async function confirmRevokeGrant() {
+  if (!revokingGrant.value) return
+  revokingSubmitting.value = true
+  try {
+    await revokeAdminGrant(revokingGrant.value.id)
+    toast.success('已撤销该工具权限')
+    revokeModalVisible.value = false
+    await fetchGrants()
+  } catch (err: unknown) {
+    toast.error(getMcpErrorMessage(err, '撤销权限失败'))
+  } finally {
+    revokingSubmitting.value = false
+  }
+}
+
+async function openCreateGrantModal() {
+  await ensureServicesLoaded()
+  grantForm.user_id = ''
+  grantForm.service_id = services.value[0]?.id || ''
+  grantForm.tool_ids = []
+  grantForm.reason = '管理员后台直接授权'
+  grantModalVisible.value = true
+  if (grantForm.service_id) {
+    await loadGrantTools(grantForm.service_id)
+  }
+}
+
+async function loadGrantTools(serviceId: string) {
+  if (!serviceId) {
+    grantServiceTools.value = []
+    return
+  }
+  loadingGrantTools.value = true
+  try {
+    grantServiceTools.value = await listTools(serviceId)
+  } catch {
+    grantServiceTools.value = []
+  } finally {
+    loadingGrantTools.value = false
+  }
+}
+
+watch(
+  () => grantForm.service_id,
+  (newSvc) => {
+    grantForm.tool_ids = []
+    if (grantModalVisible.value && newSvc) {
+      void loadGrantTools(newSvc)
+    }
+  }
+)
+
+function toggleGrantTool(toolId: string) {
+  const idx = grantForm.tool_ids.indexOf(toolId)
+  if (idx >= 0) grantForm.tool_ids.splice(idx, 1)
+  else grantForm.tool_ids.push(toolId)
+}
+
+async function submitCreateGrant() {
+  const uid = resolveUserQuery(grantForm.user_id)
+  if (!uid) {
+    toast.warning('请填写或选择目标员工工号')
+    return
+  }
+  if (!grantForm.service_id) {
+    toast.warning('请选择目标服务')
+    return
+  }
+  if (grantForm.tool_ids.length === 0) {
+    toast.warning('请至少勾选一个需要授予的工具')
+    return
+  }
+  creatingGrant.value = true
+  try {
+    await createAdminGrant({
+      user_id: uid,
+      service_id: grantForm.service_id,
+      tool_ids: grantForm.tool_ids,
+      reason: grantForm.reason.trim() || undefined,
+    })
+    toast.success(`已为 ${uid} 授予 ${grantForm.tool_ids.length} 个工具权限`)
+    grantModalVisible.value = false
+    await fetchGrants()
+  } catch (err: unknown) {
+    toast.error(getMcpErrorMessage(err, '直接授予权限失败'))
+  } finally {
+    creatingGrant.value = false
+  }
+}
+
+function switchMainTab(tab: 'requests' | 'grants') {
+  activeMainTab.value = tab
+  if (tab === 'grants' && grants.value.length === 0) {
+    void fetchGrants()
+  }
 }
 
 async function fetchRequests() {
@@ -126,7 +342,25 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="mcp-permissions-tab">
-    <div class="tab-toolbar">
+    <div class="main-subtabs">
+      <button
+        type="button"
+        :class="['main-subtab', { 'is-active': activeMainTab === 'requests' }]"
+        @click="switchMainTab('requests')"
+      >
+        权限审批单
+      </button>
+      <button
+        type="button"
+        :class="['main-subtab', { 'is-active': activeMainTab === 'grants' }]"
+        @click="switchMainTab('grants')"
+      >
+        已生效权限管控
+      </button>
+    </div>
+
+    <template v-if="activeMainTab === 'requests'">
+      <div class="tab-toolbar">
       <div class="status-pills">
         <button
           v-for="tab in [
@@ -222,6 +456,174 @@ onBeforeUnmount(() => {
         />
       </div>
     </MdCard>
+    </template>
+
+    <!-- 已生效权限管控视图 -->
+    <template v-else>
+      <div class="tab-toolbar">
+        <div class="filter-row">
+          <MdInput
+            v-model="grantFilters.user_query"
+            type="search"
+            size="sm"
+            placeholder="员工工号或姓名..."
+            class="filter-input-sm"
+            @keydown.enter="handleGrantSearch"
+          >
+            <template #prefix><Search :size="15" /></template>
+          </MdInput>
+          <MdSelect
+            v-model="grantFilters.service_id"
+            :options="serviceOptions"
+            size="sm"
+            @change="handleGrantSearch"
+          />
+          <MdInput
+            v-model="grantFilters.tool_name"
+            type="search"
+            size="sm"
+            placeholder="工具名称过滤..."
+            class="filter-input-sm"
+            @keydown.enter="handleGrantSearch"
+          />
+          <MdButton variant="tonal" @click="handleGrantSearch">查询</MdButton>
+        </div>
+
+        <div class="row-actions">
+          <MdButton variant="text" :disabled="grantsLoading" @click="fetchGrants">
+            <RefreshCw :size="15" :class="{ 'is-spinning': grantsLoading }" />
+            <span>刷新</span>
+          </MdButton>
+          <MdButton variant="filled" @click="openCreateGrantModal">
+            <Plus :size="15" />
+            <span>直接授予权限</span>
+          </MdButton>
+        </div>
+      </div>
+
+      <MdCard variant="elevated">
+        <div v-if="grantsLoading && !grants.length" class="empty-box">正在加载已生效权限...</div>
+        <div v-else-if="!grants.length" class="empty-box">当前筛选下暂无已生效权限记录</div>
+        <div v-else class="table-wrap">
+          <table class="m3-native-table">
+            <thead>
+              <tr>
+                <th>员工</th>
+                <th>目标服务</th>
+                <th>工具名称</th>
+                <th>授权说明</th>
+                <th>授权时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="g in grants" :key="g.id">
+                <td><strong>{{ formatGrantUser(g) }}</strong></td>
+                <td>{{ g.service_name || serviceNameMap.get(g.service_id) || g.service_id }}</td>
+                <td><span class="tag-pill mono">{{ g.tool_name || g.tool_id }}</span></td>
+                <td class="reason-cell">{{ g.reason || g.source || '-' }}</td>
+                <td class="mono sub-id">{{ formatBeijingTime(g.created_at) }}</td>
+                <td>
+                  <MdButton variant="text" class="revoke-btn" @click="openRevokeModal(g)">
+                    <ShieldOff :size="14" />
+                    <span>撤销权限</span>
+                  </MdButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="grantsTotal > 0" class="pagination-wrap">
+          <MdPagination
+            :page="grantsPage"
+            :page-size="grantsPageSize"
+            :total="grantsTotal"
+            @change="handleGrantPageChange"
+          />
+        </div>
+      </MdCard>
+    </template>
+
+    <!-- 撤销权限二次确认弹窗 -->
+    <AdaptiveModal v-model="revokeModalVisible" title="撤销工具权限" max-width="440px">
+      <div v-if="revokingGrant" class="review-body">
+        <p class="review-summary">
+          确定要撤销员工 <strong>{{ formatGrantUser(revokingGrant) }}</strong> 对工具
+          <strong class="mono">{{ revokingGrant.tool_name || revokingGrant.tool_id }}</strong>
+          （服务：{{ revokingGrant.service_name || revokingGrant.service_id }}）的访问权限吗？
+          撤销后该员工将立即无法调用此工具。
+        </p>
+      </div>
+      <template #actions>
+        <div class="modal-footer-actions">
+          <MdButton variant="text" :disabled="revokingSubmitting" @click="revokeModalVisible = false">取消</MdButton>
+          <MdButton variant="filled" :disabled="revokingSubmitting" @click="confirmRevokeGrant">
+            {{ revokingSubmitting ? '撤销中...' : '确认撤销' }}
+          </MdButton>
+        </div>
+      </template>
+    </AdaptiveModal>
+
+    <!-- 直接授予权限弹窗 -->
+    <AdaptiveModal v-model="grantModalVisible" title="直接授予员工 MCP 工具权限" max-width="560px">
+      <div class="review-body">
+        <div class="form-item">
+          <label class="form-label">目标员工工号 *</label>
+          <input
+            v-model="grantForm.user_id"
+            list="rgone-grant-emp-list"
+            type="text"
+            placeholder="输入工号或选择员工，如 06700956"
+            class="form-textarea"
+          />
+          <datalist id="rgone-grant-emp-list">
+            <option v-for="opt in employeeOptions" :key="opt.empNo" :value="opt.empNo">
+              {{ opt.label }}
+            </option>
+          </datalist>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">目标服务 *</label>
+          <MdSelect v-model="grantForm.service_id" :options="grantServiceSelectOptions" />
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">选择授权工具 *</label>
+          <div v-if="loadingGrantTools" class="sub-id">正在加载服务工具列表...</div>
+          <div v-else-if="!grantServiceTools.length" class="sub-id">该服务暂无可选工具</div>
+          <div v-else class="grant-tools-grid">
+            <label
+              v-for="t in grantServiceTools"
+              :key="t.id"
+              :class="['grant-tool-chip', { selected: grantForm.tool_ids.includes(t.id) }]"
+            >
+              <input
+                type="checkbox"
+                :checked="grantForm.tool_ids.includes(t.id)"
+                @change="toggleGrantTool(t.id)"
+              />
+              <span class="mono">{{ t.name }}</span>
+              <span class="risk-tag">{{ t.risk_level }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">授权说明</label>
+          <input v-model="grantForm.reason" type="text" class="form-textarea" placeholder="管理员后台直接授权" />
+        </div>
+      </div>
+      <template #actions>
+        <div class="modal-footer-actions">
+          <MdButton variant="text" :disabled="creatingGrant" @click="grantModalVisible = false">取消</MdButton>
+          <MdButton variant="filled" :disabled="creatingGrant" @click="submitCreateGrant">
+            {{ creatingGrant ? '授权中...' : '确认授予' }}
+          </MdButton>
+        </div>
+      </template>
+    </AdaptiveModal>
 
     <AdaptiveModal
       v-model="reviewModalVisible"
@@ -431,5 +833,78 @@ onBeforeUnmount(() => {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.main-subtabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-surface-container);
+}
+
+.main-subtab {
+  padding: 6px 16px;
+  border-radius: var(--md-sys-shape-corner-full);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+}
+
+.main-subtab.is-active {
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-weight: 600;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-input-sm {
+  width: 170px;
+}
+
+.revoke-btn {
+  color: var(--md-sys-color-error);
+}
+
+.grant-tools-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.grant-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.grant-tool-chip.selected {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary-container);
+}
+
+.risk-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
 }
 </style>

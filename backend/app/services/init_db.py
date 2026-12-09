@@ -463,6 +463,7 @@ def init_database():
             ("default_provider_id", settings.DEFAULT_PROVIDER_ID, "客户端 Provider ID 标识"),
             ("default_provider_name", settings.DEFAULT_PROVIDER_NAME, "客户端模型供应商显示名称"),
             ("default_agent_model", settings.DEFAULT_AGENT_MODEL, "客户端默认 Agent 编程/分析模型"),
+            ("mcp_permission_reviewers", settings.MCP_PERMISSION_REVIEWERS, "MCP 权限审批通知工号（逗号分隔）"),
             ("last_log_sync_ts", "0", "最后一次增量日志同步时间戳(秒)"),
         ]
         for key, val, desc in default_settings:

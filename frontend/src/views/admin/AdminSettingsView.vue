@@ -21,6 +21,7 @@ interface SystemSettingsForm {
   xiaomishu_api: string
   xiaomishu_send_user: string
   xiaomishu_source: string
+  mcp_permission_reviewers: string
 }
 
 interface TestGatewayResult {
@@ -39,6 +40,7 @@ const form = ref<SystemSettingsForm>({
   xiaomishu_api: '',
   xiaomishu_send_user: '',
   xiaomishu_source: '金融市场部RPA',
+  mcp_permission_reviewers: '06700956,06701005',
 })
 
 const loading = ref(false)
@@ -61,6 +63,9 @@ async function loadSettings() {
     if (d.xiaomishu_api) form.value.xiaomishu_api = d.xiaomishu_api
     if (d.xiaomishu_send_user) form.value.xiaomishu_send_user = d.xiaomishu_send_user
     if (d.xiaomishu_source) form.value.xiaomishu_source = d.xiaomishu_source
+    if (d.mcp_permission_reviewers !== undefined) {
+      form.value.mcp_permission_reviewers = d.mcp_permission_reviewers || '06700956,06701005'
+    }
   } catch (e) {
     console.error('加载系统设置失败', e)
   } finally {
@@ -280,6 +285,17 @@ onMounted(() => {
               placeholder="生产环境默认自动投递至各员工工号"
             />
             <span class="f-hint">生产规范：默认严格投递给登录员工工号；固定接收人仅在开启测试模式时作为备用演练接收</span>
+          </div>
+
+          <div class="f-item">
+            <label class="f-label">MCP 权限审批通知工号 (mcp_permission_reviewers)</label>
+            <input
+              v-model="form.mcp_permission_reviewers"
+              type="text"
+              class="m3-input"
+              placeholder="例如：06700956,06701005"
+            />
+            <span class="f-hint">多个工号用英文逗号分隔；员工提交 MCP 工具权限申请时将自动推送小秘书待审批提醒</span>
           </div>
         </div>
       </div>

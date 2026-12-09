@@ -28,6 +28,7 @@ class SystemSettingsUpdate(BaseModel):
     xiaomishu_api: Optional[str] = None
     xiaomishu_send_user: Optional[str] = None
     xiaomishu_source: Optional[str] = None
+    mcp_permission_reviewers: Optional[str] = None
 
 
 class TestGatewayRequest(BaseModel):

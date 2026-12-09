@@ -44,8 +44,19 @@ const filters = reactive({
   service_id: props.initialServiceId || '',
   tool_name: '',
   status: props.initialStatus || '',
+  user_query: '',
+  user_question: '',
 })
 const employeeNameMap = ref<Record<string, string>>({})
+
+function resolveUserIdFilter(input: string): string | undefined {
+  const q = input.trim()
+  if (!q) return undefined
+  for (const [empNo, empName] of Object.entries(employeeNameMap.value)) {
+    if (empName === q) return empNo
+  }
+  return q
+}
 
 function formatAuditUser(userId?: string): string {
   if (!userId) return '-'
@@ -76,6 +87,8 @@ async function fetchLogs() {
           service_id: filters.service_id || undefined,
           tool_name: filters.tool_name.trim() || undefined,
           status: filters.status || undefined,
+          user_id: resolveUserIdFilter(filters.user_query),
+          user_question: filters.user_question.trim() || undefined,
           limit: pageSize.value,
           offset: (page.value - 1) * pageSize.value,
         },
@@ -190,6 +203,28 @@ onBeforeUnmount(() => {
           <template #prefix><Search :size="15" /></template>
         </MdInput>
 
+        <MdInput
+          v-model="filters.user_query"
+          type="search"
+          size="sm"
+          autocomplete="off"
+          name="mcp-audit-user-search"
+          placeholder="员工工号或姓名..."
+          class="search-input-sm"
+          @keydown.enter="handleSearch"
+        />
+
+        <MdInput
+          v-model="filters.user_question"
+          type="search"
+          size="sm"
+          autocomplete="off"
+          name="mcp-audit-question-search"
+          placeholder="原话关键字 (user_question)..."
+          class="search-input"
+          @keydown.enter="handleSearch"
+        />
+
         <MdSelect
           v-model="filters.status"
           :options="statusOptions"
@@ -236,6 +271,7 @@ onBeforeUnmount(() => {
             <tr>
               <th>时间</th>
               <th>调用主体</th>
+              <th>用户原话</th>
               <th>来源 IP</th>
               <th>服务 / 工具</th>
               <th>客户端</th>
@@ -250,6 +286,11 @@ onBeforeUnmount(() => {
                 {{ formatBeijingTime(item.timestamp) }}
               </td>
               <td>{{ formatAuditUser(item.user_id) }}</td>
+              <td class="question-cell">
+                <span class="question-clamp" :title="item.user_question || ''">
+                  {{ item.user_question || '-' }}
+                </span>
+              </td>
               <td class="mono sub-text">{{ item.client_ip || '-' }}</td>
               <td>
                 <div class="tool-cell">
@@ -328,6 +369,11 @@ onBeforeUnmount(() => {
             <span class="kv-label">耗时</span>
             <span class="kv-val mono">{{ activeLog.duration_ms }} ms</span>
           </div>
+        </div>
+        <div class="detail-block">
+          <strong>用户原话 (User Question)</strong>
+          <div v-if="!activeLog.user_question" class="empty-inline">无用户原话记录</div>
+          <pre v-else class="detail-pre question-full">{{ activeLog.user_question }}</pre>
         </div>
         <div class="detail-block">
           <strong>脱敏入参 (Params Summary)</strong>
@@ -591,5 +637,30 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-on-primary-container);
   border-color: transparent;
   font-weight: 600;
+}
+
+.search-input-sm {
+  width: 165px;
+}
+
+.question-cell {
+  max-width: 240px;
+}
+
+.question-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--md-sys-color-on-surface);
+  word-break: break-word;
+}
+
+.question-full {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

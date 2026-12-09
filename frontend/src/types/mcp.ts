@@ -107,6 +107,7 @@ export interface McpService {
   applied_env_config_version?: number
   needs_restart?: boolean
   trusted_credential_recipient?: boolean
+  needs_credential_reconfirm?: boolean
   trusted_credential_version?: string | null
   trusted_credential_endpoint_url?: string | null
   trusted_confirmed_by?: string | null
@@ -220,6 +221,7 @@ export interface AuditLog {
   service_id: string
   tool_name: string
   params_summary: Record<string, unknown>
+  user_question?: string | null
   response_summary?: string
   result_status: string
   duration_ms: number
@@ -236,6 +238,8 @@ export interface AuditLogsParams {
   service_id?: string
   tool_name?: string
   status?: string
+  user_id?: string
+  user_question?: string
   limit?: number
   offset?: number
 }
@@ -522,5 +526,61 @@ export interface McpUsageStatsResponse {
   days: number
   by_service: Record<string, McpUsageStat>
   by_tool: Record<string, McpUsageStat>
+}
+
+export interface AdminGrant {
+  id: string
+  user_id: string
+  user_name?: string
+  service_id: string
+  service_name?: string
+  tool_id: string
+  tool_name?: string
+  source?: string
+  granted_by?: string
+  reason?: string
+  created_at?: string
+}
+
+export interface AdminGrantsParams {
+  user_id?: string
+  service_id?: string
+  tool_name?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AdminGrantsResponse {
+  items: AdminGrant[]
+  total: number
+}
+
+export interface AdminGrantCreate {
+  user_id: string
+  service_id: string
+  tool_ids: string[]
+  reason?: string
+}
+
+export interface UserMcpToolPermission {
+  tool_id: string
+  tool_name: string
+  namespace_name?: string
+  description?: string
+  risk_level: RiskLevel | string
+  status: 'auto' | 'granted' | 'pending' | 'none' | string
+  grant_id?: string | null
+}
+
+export interface UserMcpServicePermissions {
+  service_id: string
+  service_name: string
+  tools: UserMcpToolPermission[]
+}
+
+export interface UserMcpPermissionsResponse {
+  user_id: string
+  user_name?: string
+  services: UserMcpServicePermissions[]
 }
 

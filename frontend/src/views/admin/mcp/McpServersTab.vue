@@ -551,6 +551,17 @@ onBeforeUnmount(() => {
                 <div class="name-cell">
                   <strong>{{ svc.name }}</strong>
                   <span class="mono sub-id">{{ svc.id }}</span>
+                  <div v-if="svc.needs_credential_reconfirm" class="reconfirm-alert">
+                    <span class="reconfirm-badge">凭据通道待重新确认（版本或地址已变更）</span>
+                    <button
+                      type="button"
+                      class="reconfirm-btn"
+                      :disabled="busyIds.has(svc.id)"
+                      @click="handleToggleTrustCredentials(svc, true)"
+                    >
+                      重新确认可信
+                    </button>
+                  </div>
                 </div>
               </td>
               <td>
@@ -794,6 +805,17 @@ onBeforeUnmount(() => {
               <p>
                 开启后，网关才会将员工在前台加密托管的个人业务参数（如账号/密码/Token）透传给该服务；若服务版本或地址变更，信任状态会自动重置。
               </p>
+              <div v-if="currentService.needs_credential_reconfirm" class="reconfirm-alert" style="margin-top: 6px;">
+                <span class="reconfirm-badge">凭据通道待重新确认（版本或地址已变更）</span>
+                <button
+                  type="button"
+                  class="reconfirm-btn"
+                  :disabled="busyIds.has(currentService.id)"
+                  @click="handleToggleTrustCredentials(currentService, true)"
+                >
+                  重新确认可信
+                </button>
+              </div>
             </div>
             <MdSwitch
               :model-value="Boolean(currentService.trusted_credential_recipient)"
@@ -1274,5 +1296,41 @@ onBeforeUnmount(() => {
   font-weight: 600;
   cursor: pointer;
   text-decoration: underline;
+}
+
+.reconfirm-alert {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.reconfirm-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: #FFEDD5;
+  color: #C2410C;
+  border: 1px solid #FDBA74;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.reconfirm-btn {
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid #EA580C;
+  background-color: #EA580C;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reconfirm-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 </style>
