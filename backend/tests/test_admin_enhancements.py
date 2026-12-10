@@ -256,6 +256,40 @@ def test_internal_mcp_notify_and_reviewers_setting(client: TestClient, db_sessio
         assert r_rev.status_code == 200
         assert r_rev.json()["notified"] == [test_emp_no]
         assert "已通过" in "\n".join(sent_calls[-1][1])
+
+        # 6. 兼容 hub-core 实际单数/别名字段 (tool_id / tool_name / review_comment)
+        r_hub_req = client.post(
+            "/api/v1/internal/mcp-notify",
+            headers={"X-Internal-Api-Key": "secret-notify-2026"},
+            json={
+                "event": "permission_requested",
+                "user_id": test_emp_no,
+                "service_id": "svc-hub",
+                "tool_name": "query_rate,calc_yield",
+                "reason": "跨仓联调申请",
+            },
+        )
+        assert r_hub_req.status_code == 200
+        assert "query_rate、calc_yield" in "\n".join(sent_calls[-1][1])
+
+        r_hub_rev = client.post(
+            "/api/v1/internal/mcp-notify",
+            headers={"X-Internal-Api-Key": "secret-notify-2026"},
+            json={
+                "event": "permission_reviewed",
+                "user_id": test_emp_no,
+                "service_id": "svc-hub",
+                "tool_id": "tool-101",
+                "status": "rejected",
+                "reviewer": "admin",
+                "review_comment": "权限范围过大",
+            },
+        )
+        assert r_hub_rev.status_code == 200
+        rev_msg = "\n".join(sent_calls[-1][1])
+        assert "已驳回" in rev_msg
+        assert "tool-101" in rev_msg
+        assert "权限范围过大" in rev_msg
     finally:
         db_session.query(Employee).filter(Employee.emp_no == test_emp_no).delete(synchronize_session=False)
         rec = db_session.query(SystemSetting).filter(SystemSetting.key == "mcp_permission_reviewers").first()

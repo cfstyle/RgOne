@@ -26,10 +26,13 @@ class McpNotifyPayload(BaseModel):
     service_name: Optional[str] = None
     tool_names: Optional[List[str]] = None
     tool_ids: Optional[List[str]] = None
+    tool_name: Optional[str] = None
+    tool_id: Optional[str] = None
     reason: Optional[str] = None
     status: Optional[str] = None
     reviewer: Optional[str] = None
     comment: Optional[str] = None
+    review_comment: Optional[str] = None
 
 
 def _verify_internal_api_key(x_internal_api_key: Optional[str]) -> None:
@@ -72,6 +75,9 @@ async def handle_mcp_notify(
 
     service_label = (payload.service_name or payload.service_id or "未知服务").strip()
     tools_list = [t.strip() for t in (payload.tool_names or payload.tool_ids or []) if t and t.strip()]
+    if not tools_list:
+        raw_single = payload.tool_name or payload.tool_id or ""
+        tools_list = [t.strip() for t in raw_single.split(",") if t.strip()]
     tools_label = "、".join(tools_list) if tools_list else "未指定工具"
 
     notified: List[str] = []
@@ -95,7 +101,7 @@ async def handle_mcp_notify(
                 f"目标服务: {service_label}",
                 f"申请工具: {tools_label}",
                 f"审批人: {(payload.reviewer or '').strip() or '管理员'}",
-                f"审批意见: {(payload.comment or '').strip() or '无'}",
+                f"审批意见: {(payload.comment or payload.review_comment or '').strip() or '无'}",
             ]
             await XiaomishuService.notify_users(db, [applicant_no], lines)
             notified = [applicant_no]

@@ -240,7 +240,7 @@ async function refreshMcpPermissions() {
 }
 
 function getToolStatusMeta(status: string): { label: string; cls: string } {
-  if (status === 'auto') return { label: 'L0 自动开放', cls: 'perm-auto' }
+  if (status === 'auto' || status === 'auto_l0') return { label: 'L0 自动开放', cls: 'perm-auto' }
   if (status === 'granted' || status === 'approved') return { label: '已审批开通', cls: 'perm-granted' }
   if (status === 'pending') return { label: '待审批', cls: 'perm-pending' }
   return { label: '未开通', cls: 'perm-none' }
@@ -544,7 +544,7 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
                   {{ getToolStatusMeta(tool.status).label }}
                 </span>
                 <button
-                  v-if="tool.status === 'none' || !tool.status"
+                  v-if="tool.status === 'none' || tool.status === 'not_granted' || !tool.status"
                   type="button"
                   class="mcp-op-btn grant"
                   :disabled="mcpActionBusyKey === `grant:${tool.tool_id}`"

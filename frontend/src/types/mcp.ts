@@ -239,7 +239,7 @@ export interface AuditLogsParams {
   tool_name?: string
   status?: string
   user_id?: string
-  user_question?: string
+  question_keyword?: string
   limit?: number
   offset?: number
 }
@@ -545,7 +545,8 @@ export interface AdminGrant {
 export interface AdminGrantsParams {
   user_id?: string
   service_id?: string
-  tool_name?: string
+  keyword?: string
+  tool_id?: string
   limit?: number
   offset?: number
 }

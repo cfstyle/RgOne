@@ -88,7 +88,7 @@ async function fetchLogs() {
           tool_name: filters.tool_name.trim() || undefined,
           status: filters.status || undefined,
           user_id: resolveUserIdFilter(filters.user_query),
-          user_question: filters.user_question.trim() || undefined,
+          question_keyword: filters.user_question.trim() || undefined,
           limit: pageSize.value,
           offset: (page.value - 1) * pageSize.value,
         },

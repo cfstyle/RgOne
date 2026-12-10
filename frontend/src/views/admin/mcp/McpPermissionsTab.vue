@@ -153,7 +153,7 @@ async function fetchGrants() {
     const res = await getAdminGrants({
       user_id: resolveUserQuery(grantFilters.user_query),
       service_id: grantFilters.service_id || undefined,
-      tool_name: grantFilters.tool_name.trim() || undefined,
+      keyword: grantFilters.tool_name.trim() || undefined,
       limit: grantsPageSize.value,
       offset: (grantsPage.value - 1) * grantsPageSize.value,
     })
