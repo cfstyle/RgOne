@@ -68,6 +68,28 @@ async function portalFromMarket(market, options = {}) {
 }
 
 const WORKBENCH_ACTIVATED_EVENT = 'rgone:workbench:activated'
+const MCP_TOOLS_CHANGED_EVENT = 'RGONE_MCP_TOOLS_CHANGED'
+const MCP_TOOLS_SYNCED_EVENT = 'RGONE_MCP_TOOLS_SYNCED'
+
+function receivedMcpToolsChanged(event, frame, origin) {
+  if (!frame || event.source !== frame || event.origin !== origin) return
+  const message = event.data
+  if (message?.type !== MCP_TOOLS_CHANGED_EVENT) return
+  const serverName = typeof message.serverName === 'string' && message.serverName.trim()
+    ? message.serverName.trim()
+    : 'rgone-hub'
+  return { serverName, serviceId: typeof message.serviceId === 'string' ? message.serviceId : '' }
+}
+
+function notifyMcpToolsSynced(frameWindow, targetOrigin, result) {
+  if (!frameWindow || typeof frameWindow.postMessage !== 'function' || !targetOrigin) return false
+  try {
+    frameWindow.postMessage({ type: MCP_TOOLS_SYNCED_EVENT, ...result }, targetOrigin)
+    return true
+  } catch {
+    return false
+  }
+}
 
 function notifyWorkbenchActivated(frameWindow, targetOrigin, mode = '') {
   if (!frameWindow || typeof frameWindow.postMessage !== 'function' || !targetOrigin) return false
@@ -84,8 +106,12 @@ function notifyWorkbenchActivated(frameWindow, targetOrigin, mode = '') {
 
 module.exports = {
   WORKBENCH_ACTIVATED_EVENT,
+  MCP_TOOLS_CHANGED_EVENT,
+  MCP_TOOLS_SYNCED_EVENT,
   workbenchUrl,
   receivedPrompt,
+  receivedMcpToolsChanged,
+  notifyMcpToolsSynced,
   portalFromMarket,
   notifyWorkbenchActivated,
 }

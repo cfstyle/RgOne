@@ -1,6 +1,6 @@
 {
   "name": "@rgone/workbench",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "在 DeepSeek Harness 中内嵌 RgOne 个人工作台与业务磁贴",
   "license": "UNLICENSED",
   "exports": {
@@ -10,13 +10,24 @@
     "./package.json": "./package.json"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
-      "inject": ["@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-client-ui-conversation"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
-  "files": ["dist/", "src/index.cjs", "cordis.patch.yml", "README.md", "CHANGELOG.md"],
+  "files": [
+    "dist/",
+    "src/index.cjs",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test"

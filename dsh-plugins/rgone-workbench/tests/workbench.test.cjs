@@ -915,3 +915,70 @@ test('locks rightSidebarTabSlot to mode=tiles even when host passes empty or cus
     targetOrigin: 'http://127.0.0.1:5173',
   })
 })
+
+test('accepts RGONE_MCP_TOOLS_CHANGED only from configured iframe and origin', () => {
+  const { receivedMcpToolsChanged, MCP_TOOLS_CHANGED_EVENT } = require('../src/protocol.cjs')
+  const frame = {}
+  assert.deepEqual(
+    receivedMcpToolsChanged(
+      { source: frame, origin: 'https://rgone.internal', data: { type: MCP_TOOLS_CHANGED_EVENT, serverName: 'rgone-hub', serviceId: 'fanwei-oa-mcp' } },
+      frame,
+      'https://rgone.internal',
+    ),
+    { serverName: 'rgone-hub', serviceId: 'fanwei-oa-mcp' },
+  )
+  assert.equal(
+    receivedMcpToolsChanged(
+      { source: frame, origin: 'https://evil.example', data: { type: MCP_TOOLS_CHANGED_EVENT } },
+      frame,
+      'https://rgone.internal',
+    ),
+    undefined,
+  )
+})
+
+test('refreshMcpServer invokes remote.mcpManager.restart and degrades gracefully when absent', async () => {
+  const clientMod = loadClientModule()
+  const restarted = []
+  let injectedMain = null
+  const mockCtx = {
+    get(key) {
+      if (key === 'remote.mcpManager') {
+        return { restart: async name => { restarted.push(name) } }
+      }
+      return undefined
+    },
+    slots: {
+      inject(_slot, fn) { fn() },
+      register(meta) {
+        if (meta.name === 'main' && typeof meta.inject === 'function') {
+          injectedMain = meta.inject()
+        }
+      },
+    },
+  }
+  clientMod.apply(mockCtx, {})
+  assert.equal(typeof injectedMain?.refreshMcpServer, 'function')
+  const okRes = await injectedMain.refreshMcpServer('rgone-hub')
+  assert.equal(okRes.ok, true)
+  assert.equal(okRes.serverName, 'rgone-hub')
+  assert.deepEqual(restarted, ['rgone-hub'])
+
+  // 降级：无 remote.mcpManager 时返回 manager_unavailable
+  let injectedFallback = null
+  const fallbackCtx = {
+    get() { return undefined },
+    slots: {
+      inject(_slot, fn) { fn() },
+      register(meta) {
+        if (meta.name === 'main' && typeof meta.inject === 'function') {
+          injectedFallback = meta.inject()
+        }
+      },
+    },
+  }
+  clientMod.apply(fallbackCtx, {})
+  const failRes = await injectedFallback.refreshMcpServer('rgone-hub')
+  assert.equal(failRes.ok, false)
+  assert.equal(failRes.reason, 'manager_unavailable')
+})

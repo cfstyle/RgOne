@@ -36,11 +36,12 @@ export function buildMarketPatchSnippet(marketIndexUrl: string, npmRegistryUrl: 
 export function buildMcpPatchSnippet(mcpUrl: string, token: string): string {
   return [
     '# --- [4] 行内 MCP 业务能力网关配置（含个人专属凭证，请勿外传） ---',
-    '- insert:',
-    '    - id: mcp-rgone-hub',
-    '      name: "@deepseek-ai/dsh-mcp-client"',
-    '      config:',
-    '        serverName: rgone-hub',
+    '- id: mcp-manager',
+    '  name: "@deepseek-ai/dsh-mcp-manager"',
+    '  config:',
+    '    servers:',
+    '      rgone-hub:',
+    '        enabled: true',
     '        transport: streamable-http',
     `        url: ${mcpUrl}`,
     '        headers:',

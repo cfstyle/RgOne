@@ -1,5 +1,5 @@
 const { createElement: h, useEffect, useRef, useState } = require('react')
-const { notifyWorkbenchActivated, portalFromMarket, receivedPrompt, workbenchUrl } = require('./protocol.cjs')
+const { notifyMcpToolsSynced, notifyWorkbenchActivated, portalFromMarket, receivedMcpToolsChanged, receivedPrompt, workbenchUrl } = require('./protocol.cjs')
 
 const sidebarSlot = 'sidebar.panellist'
 const mainSlot = 'main'
@@ -219,7 +219,7 @@ function TilesTriggerButton({ onOpenTiles }) {
     h('span', null, '磁贴')))
 }
 
-function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' }) {
+function WorkbenchPanel({ appendPrompt, refreshMcpServer, resolvePortal, defaultOrigin, mode = '' }) {
   const mountRef = useRef(null)
   const frameWindowRef = useRef(null)
   const [origin, setOrigin] = useState(() => savedOrigin() || defaultOrigin || '')
@@ -469,6 +469,14 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
   useEffect(() => {
     if (editing || !origin) return
     async function onMessage(event) {
+      const mcpChanged = receivedMcpToolsChanged(event, frameWindowRef.current, origin)
+      if (mcpChanged) {
+        const result = typeof refreshMcpServer === 'function'
+          ? await refreshMcpServer(mcpChanged.serverName)
+          : { ok: false, reason: 'manager_unavailable' }
+        notifyMcpToolsSynced(frameWindowRef.current, origin, result)
+        return
+      }
       const text = receivedPrompt(event, frameWindowRef.current, origin)
       if (!text) return
       let inserted = false
@@ -492,7 +500,7 @@ function WorkbenchPanel({ appendPrompt, resolvePortal, defaultOrigin, mode = '' 
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [editing, origin, appendPrompt])
+  }, [editing, origin, appendPrompt, refreshMcpServer])
 
   function updateAddress(event) {
     event.preventDefault()
@@ -671,6 +679,22 @@ exports.apply = function apply(ctx, config) {
   const defaultOrigin = workbenchUrl(config?.portalUrl ?? '')?.origin ?? workbenchUrl(buildDefaultOrigin)?.origin ?? ''
   const resolvePortal = async () => portalFromMarket(ctx.get?.('remote.pluginMarket'))
   const appendWorkspacePrompt = prompt => insertPromptToWorkspace(ctx, prompt)
+  let pendingRestart = null
+  const refreshMcpServer = async (serverName = 'rgone-hub') => {
+    const mcpManager = ctx.get?.('remote.mcpManager')
+    if (!mcpManager || typeof mcpManager.restart !== 'function') {
+      return { ok: false, reason: 'manager_unavailable' }
+    }
+    if (pendingRestart) {
+      return pendingRestart
+    }
+    pendingRestart = Promise.resolve()
+      .then(() => mcpManager.restart(serverName))
+      .then(() => ({ ok: true, serverName }))
+      .catch(err => ({ ok: false, reason: 'restart_failed', message: err?.message || String(err) }))
+      .finally(() => { pendingRestart = null })
+    return pendingRestart
+  }
 
   ctx.slots.inject(sidebarSlot, () => ctx.slots.register({
     name: sidebarSlot,
@@ -682,7 +706,7 @@ exports.apply = function apply(ctx, config) {
   ctx.slots.inject(mainSlot, () => ctx.slots.register({
     name: mainSlot,
     key: pluginId,
-    inject: () => ({ resolvePortal, appendPrompt: appendWorkspacePrompt, defaultOrigin, mode: '' }),
+    inject: () => ({ resolvePortal, appendPrompt: appendWorkspacePrompt, refreshMcpServer, defaultOrigin, mode: '' }),
   }, MainWorkbenchPanel))
 
   ctx.slots.inject(rightSidebarTabSlot, () => ctx.slots.register({

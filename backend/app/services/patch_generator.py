@@ -134,18 +134,18 @@ class PatchGenerator:
         mcp_items: List[Dict[str, Any]] = []
         if resolved_token:
             mcp_items.append({
-                "insert": [
-                    {
-                        "id": "mcp-rgone-hub",
-                        "name": "@deepseek-ai/dsh-mcp-client",
-                        "config": {
-                            "serverName": "rgone-hub",
+                "id": "mcp-manager",
+                "name": "@deepseek-ai/dsh-mcp-manager",
+                "config": {
+                    "servers": {
+                        "rgone-hub": {
+                            "enabled": True,
                             "transport": "streamable-http",
                             "url": resolved_mcp_url,
                             "headers": {"Authorization": f"Bearer {resolved_token}"},
-                        },
+                        }
                     }
-                ]
+                },
             })
 
         def _dump_section(comment: str, items: List[Dict[str, Any]], empty_note: str = "") -> str:

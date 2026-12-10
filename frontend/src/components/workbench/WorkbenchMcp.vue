@@ -3,7 +3,6 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import { BookOpen, Compass, Plug } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import {
-  getMcpErrorMessage,
   getPortalCapabilities,
   getPortalCapabilityDetail,
   getPortalMyGrants,
@@ -54,7 +53,6 @@ const applyModalVisible = ref(false)
 const applyServiceId = ref('')
 const applyAccessStatus = ref('')
 const applyExistingBinding = ref<UserMcpDetail | null>(null)
-const applyInitialToolIds = ref<string[]>([])
 
 // 快速上手用法弹窗
 const guideModalVisible = ref(false)
@@ -127,14 +125,10 @@ function mergeCapabilitiesAndMyMcps(
       credential_version: my?.credential_version ?? 0,
       approved_tools: my?.approved_tools ?? [],
       pending_tools: my?.pending_tools ?? [],
-      ungranted_tools: my?.ungranted_tools ?? cap.ungranted_tools ?? [],
-      ungranted_tool_ids: my?.ungranted_tool_ids ?? cap.ungranted_tool_ids ?? [],
-      ungranted_tool_count: my?.ungranted_tool_count ?? cap.ungranted_tool_count ?? 0,
-      has_new_tools: my?.has_new_tools ?? cap.has_new_tools ?? false,
       risk_level: cap.risk_level ?? my?.risk_level,
       access_status: cap.access_status ?? my?.access_status,
-      user_enabled: my?.user_enabled ?? cap.user_enabled,
-      effective_enabled: my?.effective_enabled ?? cap.effective_enabled,
+      user_enabled: cap.user_enabled ?? my?.user_enabled,
+      effective_enabled: cap.effective_enabled ?? my?.effective_enabled,
     })
   }
 
@@ -174,7 +168,7 @@ async function load(signal = session.signal) {
   try {
     const userId = auth.empNo || ''
     const [caps, myMcps, grants] = await Promise.all([
-      getPortalCapabilities({}, signal, true),
+      getPortalCapabilities({}, signal),
       getPortalMyMcps(false, signal, true).catch(() => [] as UserMcpDetail[]),
       userId ? getPortalMyGrants(userId, signal).catch(() => null) : Promise.resolve(null),
     ])
@@ -205,7 +199,29 @@ watch(() => auth.empToken, token => {
   if (token) void load()
 }, { immediate: true })
 
-onScopeDispose(() => session.abort())
+function handleHostSyncMessage(event: MessageEvent) {
+  if (!props.embed || event.source !== window.parent) return
+  const msg = event.data
+  if (!msg || msg.type !== 'RGONE_MCP_TOOLS_SYNCED') return
+  if (msg.ok) {
+    toast.success('DSH 工具列表已自动刷新，下一轮对话直接生效')
+  } else if (msg.reason === 'manager_unavailable') {
+    toast.info('当前客户端未启用 mcp-manager 托管，请更新补丁或重启 DSH 生效')
+  } else {
+    toast.info('自动同步 DSH 工具列表失败，请稍后重试或重启客户端')
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('message', handleHostSyncMessage)
+}
+
+onScopeDispose(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('message', handleHostSyncMessage)
+  }
+  session.abort()
+})
 
 defineExpose({
   refresh: () => (auth.empToken ? load(session.signal) : Promise.resolve()),
@@ -239,23 +255,10 @@ function openApply(item: WorkbenchMcpItem) {
   applyServiceId.value = item.service_id
   applyAccessStatus.value = item.access_status || ''
   applyExistingBinding.value = configured(item) ? item : null
-  applyInitialToolIds.value = []
-  applyModalVisible.value = true
-}
-
-function openApplyNewTools(item: WorkbenchMcpItem) {
-  applyServiceId.value = item.service_id
-  applyAccessStatus.value = item.access_status || ''
-  applyExistingBinding.value = configured(item) ? item : null
-  applyInitialToolIds.value = [...(item.ungranted_tool_ids || [])]
   applyModalVisible.value = true
 }
 
 function handleSwitchChange(item: WorkbenchMcpItem, enabled: boolean) {
-  if (enabled === false) {
-    void toggle(item, false)
-    return
-  }
   const action = getCapabilitySwitchAction(item)
   if (action === 'locked_pending') return
   if (action === 'apply') {
@@ -301,29 +304,26 @@ async function toggle(item: WorkbenchMcpItem, enabled: boolean) {
     const result = await togglePortalServiceEnabled(item.service_id, enabled, { signal, isolateUnauthorized: true })
     if (!signal.aborted) {
       if (typeof result?.user_enabled !== 'boolean') throw new Error('MCP 服务状态格式异常')
-      services.value = services.value.map((svc) =>
-        svc.service_id === item.service_id
-          ? {
-              ...svc,
-              user_enabled: result.user_enabled,
-              effective_enabled:
-                typeof result.effective_enabled === 'boolean'
-                  ? result.effective_enabled
-                  : result.user_enabled,
-            }
-          : svc
-      )
-      toast.success(
-        `已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，服务端立即生效；刷新 DSH 对话工具列表请重启客户端`
-      )
-      void load(signal)
+      if (props.embed && typeof window !== 'undefined' && window.parent && window.parent !== window) {
+        window.parent.postMessage(
+          {
+            type: 'RGONE_MCP_TOOLS_CHANGED',
+            serverName: 'rgone-hub',
+            serviceId: item.service_id,
+            enabled: result.user_enabled,
+          },
+          '*'
+        )
+        toast.success(`已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，正在自动同步 DSH 工具列表…`)
+      } else {
+        toast.success(
+          `已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，服务端立即生效；如在 DSH 客户端内操作可自动同步工具列表`
+        )
+      }
+      await load(signal)
     }
-  } catch (err: unknown) {
-    if (!signal.aborted) {
-      const msg = getMcpErrorMessage(err, '更新 MCP 服务状态失败')
-      actionError.value = msg
-      toast.error(msg)
-    }
+  } catch {
+    if (!signal.aborted) actionError.value = '暂时无法更新 MCP 服务状态，请重试'
   } finally {
     if (!signal.aborted) pending.value = false
   }
@@ -465,16 +465,6 @@ async function saveBinding() {
             <span :class="['mcp-card__pill', `mcp-card__pill--${statusPill(service).tone}`]">
               {{ statusPill(service).label }}
             </span>
-            <button
-              v-if="service.has_new_tools && (service.ungranted_tool_count ?? 0) > 0"
-              type="button"
-              class="mcp-card__new-tools-pill"
-              :title="`发现 ${service.ungranted_tool_count} 个新功能可申请`"
-              @click="openApplyNewTools(service)"
-            >
-              <span class="mcp-card__new-dot" aria-hidden="true" />
-              <span>+{{ service.ungranted_tool_count }} 新功能</span>
-            </button>
             <span
               v-if="credentialSummaryText(service)"
               class="mcp-card__summary"
@@ -542,7 +532,6 @@ async function saveBinding() {
     <McpApplyModal
       v-model="applyModalVisible"
       :service-id="applyServiceId"
-      :initial-selected-tool-ids="applyInitialToolIds"
       :granted-tool-ids="grantedToolIds"
       :access-status="applyAccessStatus"
       :existing-binding="applyExistingBinding"
@@ -784,33 +773,6 @@ async function saveBinding() {
 .mcp-card__pill--neutral {
   background-color: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface-variant);
-}
-
-.mcp-card__new-tools-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: var(--md-sys-shape-corner-full);
-  border: 1px solid #F59E0B;
-  background-color: #FEF3C7;
-  color: #B45309;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.mcp-card__new-tools-pill:hover {
-  background-color: #FDE68A;
-}
-
-.mcp-card__new-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background-color: #D97706;
-  flex-shrink: 0;
 }
 
 .mcp-card__summary {
