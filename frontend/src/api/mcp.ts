@@ -203,7 +203,7 @@ async function mcpFetch<T>(
   )
 
   try {
-    const response = await fetch(url, {
+    const fetchOptions: RequestInit = {
       method,
       headers,
       body: options.formData
@@ -212,7 +212,11 @@ async function mcpFetch<T>(
           ? JSON.stringify(options.body)
           : undefined,
       signal,
-    })
+    }
+    if (method === 'GET') {
+      fetchOptions.cache = 'no-store'
+    }
+    const response = await fetch(url, fetchOptions)
 
     if (response.status === 401) {
       if (options.isolateUnauthorized) {
@@ -325,11 +329,13 @@ export function getPortalMyUsage(
 
 export function getPortalCapabilities(
   params?: PortalCapabilitiesQuery,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  isolateUnauthorized?: boolean
 ): Promise<PortalCapabilityCard[]> {
   return mcpFetch<PortalCapabilityCard[]>('portal', '/portal/capabilities', {
     params: params ? { ...params } : undefined,
     signal,
+    isolateUnauthorized,
   })
 }
 

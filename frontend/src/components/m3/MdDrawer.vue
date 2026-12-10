@@ -129,7 +129,7 @@ onUnmounted(() => {
 .m3-drawer-wrapper {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal, 50);
+  z-index: var(--z-drawer, 200);
   display: flex;
   justify-content: flex-end;
 }
@@ -211,6 +211,7 @@ onUnmounted(() => {
   flex: 1;
   overflow-y: auto;
   padding: 24px;
+  background-color: var(--md-sys-color-surface);
 }
 
 /* 底部操作区 */

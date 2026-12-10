@@ -38,13 +38,17 @@ class McpNotifyPayload(BaseModel):
 def _verify_internal_api_key(x_internal_api_key: Optional[str]) -> None:
     candidates = [
         k.strip()
-        for k in (settings.RGONE_NOTIFY_API_KEY, settings.HUB_ADMIN_API_KEY)
+        for k in (
+            settings.RGONE_NOTIFY_API_KEY,
+            settings.HUB_ADMIN_API_KEY,
+            settings.CAPABILITY_HUB_INTERNAL_SECRET,
+        )
         if k and k.strip()
     ]
     if not candidates:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="未配置 RGONE_NOTIFY_API_KEY 或 HUB_ADMIN_API_KEY，内部通知接口未开启",
+            detail="未配置 RGONE_NOTIFY_API_KEY、HUB_ADMIN_API_KEY 或 CAPABILITY_HUB_INTERNAL_SECRET，内部通知接口未开启",
         )
     provided = (x_internal_api_key or "").strip()
     if not provided or not any(hmac.compare_digest(provided, expected) for expected in candidates):

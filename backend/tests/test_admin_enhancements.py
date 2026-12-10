@@ -180,11 +180,27 @@ def test_internal_mcp_notify_and_reviewers_setting(client: TestClient, db_sessio
         # 1. 未配置密钥返回 503
         monkeypatch.setattr(settings, "RGONE_NOTIFY_API_KEY", "")
         monkeypatch.setattr(settings, "HUB_ADMIN_API_KEY", "")
+        monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "")
         r_503 = client.post(
             "/api/v1/internal/mcp-notify",
             json={"event": "permission_requested", "user_id": test_emp_no},
         )
         assert r_503.status_code == 503
+
+        # 1.5 使用 CAPABILITY_HUB_INTERNAL_SECRET 也可通过校验
+        monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "shared-hub-secret-2026")
+        r_shared = client.post(
+            "/api/v1/internal/mcp-notify",
+            headers={"X-Internal-Api-Key": "shared-hub-secret-2026"},
+            json={
+                "event": "permission_requested",
+                "user_id": test_emp_no,
+                "service_name": "共享密钥测试服务",
+                "tool_names": ["ping"],
+            },
+        )
+        assert r_shared.status_code == 200
+        sent_calls.clear()
 
         # 2. 密钥错误返回 403
         monkeypatch.setattr(settings, "RGONE_NOTIFY_API_KEY", "secret-notify-2026")

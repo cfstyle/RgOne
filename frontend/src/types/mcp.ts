@@ -323,6 +323,10 @@ export interface UserMcpDetail {
   credential_version: number
   approved_tools: string[]
   pending_tools: string[]
+  ungranted_tools?: string[]
+  ungranted_tool_ids?: string[]
+  ungranted_tool_count?: number
+  has_new_tools?: boolean
   risk_level?: RiskLevel | string
   access_status?: string
   user_enabled?: boolean
@@ -346,6 +350,10 @@ export interface PortalCapabilityCard {
   access_status?: string
   user_enabled?: boolean
   effective_enabled?: boolean
+  ungranted_tools?: string[]
+  ungranted_tool_ids?: string[]
+  ungranted_tool_count?: number
+  has_new_tools?: boolean
   call_count: number
   recent_calls_7d: number
   last_active_at: string | null

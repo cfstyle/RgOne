@@ -52,9 +52,21 @@ const employeeNameMap = ref<Record<string, string>>({})
 function resolveUserIdFilter(input: string): string | undefined {
   const q = input.trim()
   if (!q) return undefined
-  for (const [empNo, empName] of Object.entries(employeeNameMap.value)) {
-    if (empName === q) return empNo
+  if (Object.prototype.hasOwnProperty.call(employeeNameMap.value, q)) {
+    return q
   }
+  const lower = q.toLowerCase()
+  const exactMatched: string[] = []
+  const fuzzyMatched: string[] = []
+  for (const [empNo, empName] of Object.entries(employeeNameMap.value)) {
+    if (empName === q) {
+      exactMatched.push(empNo)
+    } else if (empName.toLowerCase().includes(lower)) {
+      fuzzyMatched.push(empNo)
+    }
+  }
+  if (exactMatched.length > 0) return exactMatched[0]
+  if (fuzzyMatched.length > 0) return Array.from(new Set(fuzzyMatched)).join(',')
   return q
 }
 

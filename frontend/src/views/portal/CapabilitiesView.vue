@@ -634,6 +634,18 @@ function openApplyModal() {
   applyModalVisible.value = true
 }
 
+function openApplyNewToolsFromMyMcp(item: UserMcpDetail) {
+  if (!isLoggedIn.value) {
+    openEmployeeLogin()
+    return
+  }
+  applyModalServiceId.value = item.service_id
+  applyModalDetail.value = null
+  applyModalInitialToolIds.value = [...(item.ungranted_tool_ids || [])]
+  applyModalAccessStatus.value = item.access_status || ''
+  applyModalVisible.value = true
+}
+
 async function handleApplySubmitted(serviceId: string) {
   const submittedCap = capabilities.value.find((item) => item.id === serviceId)
   if (submittedCap) {
@@ -1099,6 +1111,12 @@ onBeforeUnmount(() => {
                   :class="`tone-${getCapabilityAccessBadge(cap)!.tone}`"
                 >
                   {{ getCapabilityAccessBadge(cap)!.label }}
+                </span>
+                <span
+                  v-if="cap.has_new_tools && (cap.ungranted_tool_count ?? 0) > 0"
+                  class="new-tools-pill"
+                >
+                  +{{ cap.ungranted_tool_count }} 项新功能可申请
                 </span>
                 <span class="auth-pill" :title="cap.auth_label">
                   <Shield :size="12" />
@@ -1607,7 +1625,7 @@ onBeforeUnmount(() => {
         <MdCard
           v-for="item in myMcpsList"
           :key="item.service_id"
-          variant="filled"
+          variant="outlined"
           class="my-mcp-item-card"
         >
           <div class="my-mcp-header">
@@ -1616,6 +1634,12 @@ onBeforeUnmount(() => {
               <span class="req-id-tag mono">{{ item.service_id }}</span>
             </div>
             <div class="my-mcp-header-right">
+              <span
+                v-if="item.has_new_tools && (item.ungranted_tool_count ?? 0) > 0"
+                class="new-tools-pill"
+              >
+                +{{ item.ungranted_tool_count }} 项新功能可申请
+              </span>
               <span class="mcp-status-pill" :class="`tone-${getMyMcpStatusTone(item)}`">
                 {{ getMyMcpStatusLabel(item) }}
               </span>
@@ -1638,6 +1662,24 @@ onBeforeUnmount(() => {
               </span>
             </div>
             <span v-else class="sub-empty">暂无获批工具</span>
+          </div>
+
+          <div v-if="item.ungranted_tools?.length" class="my-mcp-tools">
+            <div class="new-tools-row-head">
+              <span class="sub-label">可申请的新功能:</span>
+              <button
+                type="button"
+                class="apply-new-btn"
+                @click="openApplyNewToolsFromMyMcp(item)"
+              >
+                申请新功能
+              </button>
+            </div>
+            <div class="tool-chip-list">
+              <span v-for="tool in item.ungranted_tools" :key="tool" class="tool-chip ungranted">
+                {{ tool }}
+              </span>
+            </div>
           </div>
 
           <div v-if="item.pending_tools?.length" class="my-mcp-tools">
@@ -3032,6 +3074,51 @@ onBeforeUnmount(() => {
 .tool-chip.pending {
   background-color: var(--sys-status-warning-bg);
   color: var(--sys-status-warning-text);
+}
+
+.new-tools-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: #FEF3C7;
+  color: #B45309;
+  border: 1px solid #F59E0B;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.my-mcp-item-card {
+  background-color: var(--md-sys-color-surface-container-lowest);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.new-tools-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tool-chip.ungranted {
+  background-color: #FFFBEB;
+  color: #B45309;
+  border: 1px dashed #F59E0B;
+}
+
+.apply-new-btn {
+  padding: 2px 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: #FEF3C7;
+  color: #B45309;
+  border: 1px solid #F59E0B;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.apply-new-btn:hover {
+  background-color: #FDE68A;
 }
 
 .risk-l3,
