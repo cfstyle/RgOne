@@ -648,12 +648,24 @@ function openApplyNewToolsFromMyMcp(item: UserMcpDetail) {
 
 async function handleApplySubmitted(serviceId: string) {
   const submittedCap = capabilities.value.find((item) => item.id === serviceId)
-  if (submittedCap) {
+  if (
+    submittedCap &&
+    submittedCap.access_status !== 'granted' &&
+    submittedCap.access_status !== 'auto_granted'
+  ) {
     submittedCap.access_status = 'pending'
     submittedCap.effective_enabled = false
   }
   selectedToolIdsForApply.value = new Set()
-  await Promise.all([loadUserConfigAndGrants(), loadCapabilities(), loadOverview()])
+  const refreshes: Promise<unknown>[] = [
+    loadUserConfigAndGrants(),
+    loadCapabilities(),
+    loadOverview(),
+  ]
+  if (myMcpsDrawerVisible.value) {
+    refreshes.push(loadMyMcps())
+  }
+  await Promise.all(refreshes)
 }
 
 function handleMenuMyMcps() {

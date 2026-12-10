@@ -65,7 +65,7 @@ function resolveUserIdFilter(input: string): string | undefined {
       fuzzyMatched.push(empNo)
     }
   }
-  if (exactMatched.length > 0) return exactMatched[0]
+  if (exactMatched.length > 0) return Array.from(new Set(exactMatched)).join(',')
   if (fuzzyMatched.length > 0) return Array.from(new Set(fuzzyMatched)).join(',')
   return q
 }
