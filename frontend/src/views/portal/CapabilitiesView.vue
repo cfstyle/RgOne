@@ -591,9 +591,17 @@ function resetFilters() {
 
 const detailActiveTab = ref<'quickstart' | 'tools'>('quickstart')
 
-async function openDetailDrawer(id: string) {
+const currentDetailCap = computed(
+  () => capabilities.value.find((item) => item.id === currentDetail.value?.id) || null
+)
+
+const currentDetailNewToolsCount = computed(() =>
+  currentDetailCap.value?.has_new_tools ? (currentDetailCap.value.ungranted_tool_count ?? 0) : 0
+)
+
+async function openDetailDrawer(id: string, initialTab: 'quickstart' | 'tools' = 'quickstart') {
   detailDrawerVisible.value = true
-  detailActiveTab.value = 'quickstart'
+  detailActiveTab.value = initialTab
   loadingDetail.value = true
   expandedTools.value = new Set()
   selectedToolIdsForApply.value = new Set()
@@ -1124,12 +1132,15 @@ onBeforeUnmount(() => {
                 >
                   {{ getCapabilityAccessBadge(cap)!.label }}
                 </span>
-                <span
+                <button
                   v-if="cap.has_new_tools && (cap.ungranted_tool_count ?? 0) > 0"
-                  class="new-tools-pill"
+                  type="button"
+                  class="new-tools-pill new-tools-pill--clickable"
+                  :title="`查看并申请 ${cap.ungranted_tool_count} 项新功能`"
+                  @click.stop="openDetailDrawer(cap.id, 'tools')"
                 >
                   +{{ cap.ungranted_tool_count }} 项新功能可申请
-                </span>
+                </button>
                 <span class="auth-pill" :title="cap.auth_label">
                   <Shield :size="12" />
                   <span>{{ cap.auth_label || 'Hub 统一认证' }}</span>
@@ -1427,7 +1438,15 @@ onBeforeUnmount(() => {
             :class="['detail-tab-btn', { 'is-active': detailActiveTab === 'tools' }]"
             @click="detailActiveTab = 'tools'"
           >
-            工具与技术细节 ({{ currentDetail.tools.length }})
+            <span>工具与技术细节 ({{ currentDetail.tools.length }})</span>
+            <span
+              v-if="currentDetailNewToolsCount > 0"
+              class="detail-tab-new-badge"
+              :title="`发现 ${currentDetailNewToolsCount} 项新功能可申请`"
+            >
+              <span class="detail-tab-new-dot" aria-hidden="true" />
+              <span>+{{ currentDetailNewToolsCount }} 新</span>
+            </span>
           </button>
         </div>
 
@@ -2830,6 +2849,9 @@ onBeforeUnmount(() => {
 }
 
 .detail-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   appearance: none;
   border: none;
   background: transparent;
@@ -2840,6 +2862,28 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.detail-tab-new-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: #FEE2E2;
+  color: #DC2626;
+  border: 1px solid #FCA5A5;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.detail-tab-new-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #EF4444;
+  flex-shrink: 0;
 }
 
 .detail-tab-btn.is-active {
@@ -3098,6 +3142,15 @@ onBeforeUnmount(() => {
   border: 1px solid #F59E0B;
   font-size: 11px;
   font-weight: 600;
+}
+
+.new-tools-pill--clickable {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.new-tools-pill--clickable:hover {
+  background-color: #FDE68A;
 }
 
 .my-mcp-item-card {
