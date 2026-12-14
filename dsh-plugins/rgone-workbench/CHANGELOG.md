@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.16 (2026-12-14)
+
+- 支持与宿主 `@deepseek-ai/dsh-mcp-manager` 联动零重启热重载 MCP 工具列表：个人工作台在切换服务开关后向宿主派发 `RGONE_MCP_TOOLS_CHANGED`，并监听宿主回传的 `RGONE_MCP_TOOLS_SYNCED` 提示自动刷新结果。
+- 同步保留并增强「+N 新功能」未授权工具提示角标、原地预选申请流与明确错误提示。
+
 ## v1.0.15 (2026-12-03)
 
 - 将 `CHANGELOG.md` 纳入插件发布包 `files` 清单，支持插件市场自动提取并展示真实版本变更说明。

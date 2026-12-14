@@ -217,7 +217,29 @@ watch(() => auth.empToken, token => {
   if (token) void load()
 }, { immediate: true })
 
-onScopeDispose(() => session.abort())
+function handleHostSyncMessage(event: MessageEvent) {
+  if (!props.embed || event.source !== window.parent) return
+  const msg = event.data
+  if (!msg || msg.type !== 'RGONE_MCP_TOOLS_SYNCED') return
+  if (msg.ok) {
+    toast.success('DSH 工具列表已自动刷新，下一轮对话直接生效')
+  } else if (msg.reason === 'manager_unavailable') {
+    toast.info('当前客户端未启用 mcp-manager 托管，请更新补丁或重启 DSH 生效')
+  } else {
+    toast.info('自动同步 DSH 工具列表失败，请稍后重试或重启客户端')
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('message', handleHostSyncMessage)
+}
+
+onScopeDispose(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('message', handleHostSyncMessage)
+  }
+  session.abort()
+})
 
 defineExpose({
   refresh: () => (auth.empToken ? load(session.signal) : Promise.resolve()),
@@ -325,9 +347,22 @@ async function toggle(item: WorkbenchMcpItem, enabled: boolean) {
             }
           : svc
       )
-      toast.success(
-        `已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，服务端立即生效；刷新 DSH 对话工具列表请重启客户端`
-      )
+      if (props.embed && typeof window !== 'undefined' && window.parent && window.parent !== window) {
+        window.parent.postMessage(
+          {
+            type: 'RGONE_MCP_TOOLS_CHANGED',
+            serverName: 'rgone-hub',
+            serviceId: item.service_id,
+            enabled: result.user_enabled,
+          },
+          '*'
+        )
+        toast.success(`已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，正在自动同步 DSH 工具列表…`)
+      } else {
+        toast.success(
+          `已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，服务端立即生效；如在 DSH 客户端内操作可自动同步工具列表`
+        )
+      }
       void load(signal)
     }
   } catch (err: unknown) {
