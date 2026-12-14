@@ -1,5 +1,8 @@
 const ARTIFACT_TYPE = 'rgone.echarts.v1'
 const MAX_TEXT_LENGTH = 2_000_000
+const NODE_TOOL_KINDS = new Set(['tool', 'tool_call', 'toolcall', 'tool_result', 'toolresult'])
+const NODE_WRAPPER_KEYS = ['data', 'payload', 'message', 'body']
+const NODE_CHILD_LIST_KEYS = ['blocks', 'parts', 'steps', 'entries', 'items']
 const DROPPED_KEYS = new Set([
   '__proto__', 'constructor', 'prototype', 'image', 'link', 'sublink', 'href', 'dataView',
 ])
@@ -25,6 +28,14 @@ function isRecord(value) {
   if (value === null || typeof value !== 'object') return false
   const proto = Object.getPrototypeOf(value)
   return proto === Object.prototype || proto === null
+}
+
+function isObjectNode(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Map) && !(value instanceof Set)
+}
+
+function isMapLike(value) {
+  return value instanceof Map || (Boolean(value) && typeof value.get === 'function' && typeof value.values === 'function')
 }
 
 function parseJson(text) {
@@ -103,7 +114,7 @@ function parseToolArtifact(block, depth = 0) {
     }
     return undefined
   }
-  if (!isRecord(block)) return undefined
+  if (!isObjectNode(block)) return undefined
 
   const direct = artifactFromObject(block)
   if (direct) return direct
@@ -113,14 +124,14 @@ function parseToolArtifact(block, depth = 0) {
     if (fromText) return fromText
   }
 
-  for (const key of ['structuredContent', 'structured_content', 'result', 'output', 'data', 'payload', 'response']) {
+  for (const key of ['structuredContent', 'structured_content', 'result', 'output', 'data', 'payload', 'response', 'message', 'body']) {
     if (key in block) {
       const nested = parseToolArtifact(block[key], depth + 1)
       if (nested) return nested
     }
   }
 
-  if (typeof block.content === 'string' || Array.isArray(block.content)) {
+  if (typeof block.content === 'string' || Array.isArray(block.content) || isObjectNode(block.content)) {
     const fromContent = parseToolArtifact(block.content, depth + 1)
     if (fromContent) return fromContent
   }
@@ -192,36 +203,69 @@ function extractServiceFromToolName(rawName) {
   }
 }
 
-function extractTextFromNode(node, parts = []) {
+function extractTextFromNode(node, parts = [], seen = new Set()) {
   if (typeof node === 'string') {
     if (node.trim()) parts.push(node)
     return parts
   }
   if (Array.isArray(node)) {
-    for (const item of node) extractTextFromNode(item, parts)
+    for (const item of node) extractTextFromNode(item, parts, seen)
     return parts
   }
-  if (!isRecord(node)) return parts
+  if (isMapLike(node)) {
+    for (const item of node.values()) extractTextFromNode(item, parts, seen)
+    return parts
+  }
+  if (!isObjectNode(node) || seen.has(node)) return parts
+  seen.add(node)
+
+  const nodeKind = String(node.kind ?? node.type ?? node.role ?? '').toLowerCase()
+  if (NODE_TOOL_KINDS.has(nodeKind)) return parts
+
+  let foundDirectText = false
   if (typeof node.markdown === 'string' && node.markdown.trim()) {
     parts.push(node.markdown)
+    foundDirectText = true
   } else if (typeof node.text === 'string' && node.text.trim()) {
     parts.push(node.text)
+    foundDirectText = true
   } else if (typeof node.content === 'string' && node.content.trim()) {
     parts.push(node.content)
+    foundDirectText = true
   } else if (Array.isArray(node.content)) {
     for (const part of node.content) {
-      if (typeof part === 'string' && part.trim()) parts.push(part)
-      else if (isRecord(part) && (!part.type || part.type === 'text' || part.type === 'markdown')) {
-        extractTextFromNode(part, parts)
+      if (typeof part === 'string' && part.trim()) {
+        parts.push(part)
+        foundDirectText = true
+      } else if (isObjectNode(part)) {
+        const partType = String(part.kind ?? part.type ?? '').toLowerCase()
+        if (!partType || partType === 'text' || partType === 'markdown') {
+          const before = parts.length
+          extractTextFromNode(part, parts, seen)
+          if (parts.length > before) foundDirectText = true
+        }
       }
     }
   }
-  for (const key of ['blocks', 'parts']) {
-    if (Array.isArray(node[key])) {
-      for (const blk of node[key]) {
-        if (isRecord(blk) && ['tool', 'tool_call', 'toolCall', 'tool_result'].includes(blk.type)) continue
-        extractTextFromNode(blk, parts)
+
+  if (!foundDirectText) {
+    for (const wrapKey of NODE_WRAPPER_KEYS) {
+      const wrapped = node[wrapKey]
+      if (wrapped === undefined || wrapped === null) continue
+      if (typeof wrapped === 'string') {
+        if (wrapKey !== 'payload' && wrapped.trim()) parts.push(wrapped)
+      } else {
+        extractTextFromNode(wrapped, parts, seen)
       }
+    }
+  }
+
+  for (const key of NODE_CHILD_LIST_KEYS) {
+    const childList = node[key]
+    if (Array.isArray(childList)) {
+      for (const blk of childList) extractTextFromNode(blk, parts, seen)
+    } else if (isMapLike(childList)) {
+      for (const blk of childList.values()) extractTextFromNode(blk, parts, seen)
     }
   }
   return parts
@@ -234,43 +278,129 @@ function collectToolNodes(node, out = [], seen = new Set(), inToolCollection = f
     for (const item of node) collectToolNodes(item, out, seen, inToolCollection)
     return out
   }
+  if (isMapLike(node)) {
+    for (const item of node.values()) collectToolNodes(item, out, seen, inToolCollection)
+    return out
+  }
+
+  const nodeKind = String(node.kind ?? node.type ?? node.role ?? '').toLowerCase()
   const looksLikeToolNode = inToolCollection
-    || ['tool', 'tool_call', 'toolCall', 'tool_result'].includes(node.type)
+    || NODE_TOOL_KINDS.has(nodeKind)
     || node.result !== undefined
     || node.output !== undefined
     || node.structuredContent !== undefined
-  const toolName = node.toolName || node.tool_name || node.function?.name || (looksLikeToolNode ? node.name : '')
+    || node.structured_content !== undefined
+  const nestedToolName = looksLikeToolNode
+    ? (node.name || node.data?.toolName || node.data?.tool_name || node.data?.name || node.payload?.toolName || node.payload?.tool_name || node.payload?.name)
+    : ''
+  const toolName = node.toolName || node.tool_name || node.function?.name || node.tool?.name || nestedToolName
   if (typeof toolName === 'string' && toolName.trim()) {
     out.push({
       name: toolName.trim(),
-      payload: node.result ?? node.output ?? node.response ?? node.content ?? node.structuredContent ?? node,
+      payload: node.result ?? node.output ?? node.response ?? node.structuredContent ?? node.structured_content ?? node.content ?? node.payload ?? node.data ?? node,
     })
   }
   for (const key of ['toolCalls', 'tool_calls', 'subCalls', 'sub_calls', 'calls']) {
     if (node[key]) collectToolNodes(node[key], out, seen, true)
   }
-  for (const key of ['steps', 'blocks', 'parts', 'artifacts']) {
+  for (const key of ['steps', 'blocks', 'parts', 'artifacts', ...NODE_WRAPPER_KEYS, 'entries', 'items']) {
     if (node[key]) collectToolNodes(node[key], out, seen, false)
   }
   return out
 }
 
 function messageIdOf(msg) {
-  return msg?.id ?? msg?.messageId ?? msg?.message_id ?? null
+  const raw = msg?.id ?? msg?.key ?? msg?.messageId ?? msg?.message_id ?? msg?.seq
+    ?? msg?.data?.id ?? msg?.data?.key ?? msg?.message?.id ?? msg?.message?.key
+  return raw === undefined || raw === null ? null : String(raw)
 }
 
 function messageRoleOf(msg) {
-  return String(msg?.role ?? msg?.author?.role ?? msg?.sender ?? '').toLowerCase()
+  return String(
+    msg?.role
+    ?? msg?.kind
+    ?? msg?.type
+    ?? msg?.author?.role
+    ?? msg?.sender
+    ?? msg?.data?.role
+    ?? msg?.data?.kind
+    ?? msg?.data?.type
+    ?? msg?.message?.role
+    ?? msg?.message?.kind
+    ?? ''
+  ).toLowerCase()
+}
+
+function extractNodesList(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null
+  const raw = snapshot.messages ?? snapshot.nodes ?? snapshot.items
+  if (Array.isArray(raw)) {
+    return raw.length > 0 ? raw : null
+  }
+  if (isMapLike(raw)) {
+    if (Array.isArray(snapshot.order) && snapshot.order.length > 0) {
+      const ordered = snapshot.order
+        .map(k => (raw.has?.(k) ? raw.get(k) : raw.get(String(k))))
+        .filter(Boolean)
+      if (ordered.length > 0) return ordered
+    }
+    const all = Array.from(raw.values()).filter(Boolean)
+    return all.length > 0 ? all : null
+  }
+  return null
+}
+
+function normalizeSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null
+  const nodes = extractNodesList(snapshot)
+  if (nodes) {
+    return { ...snapshot, nodes, messages: nodes }
+  }
+  if (Array.isArray(snapshot.turns) && snapshot.turns.length > 0) {
+    return snapshot
+  }
+  return null
+}
+
+function collectSnapshotCandidates(convState, chatState) {
+  const chatView = typeof convState?.views?.get === 'function'
+    ? convState.views.get('chat')
+    : convState?.views?.chat
+  const candidates = [
+    chatState,
+    chatState?.legacy,
+    chatView,
+    chatView?.legacy,
+    convState,
+    convState?.currentTurn ? { turns: [convState.currentTurn] } : null,
+  ]
+  const seen = new Set()
+  const out = []
+  for (const item of candidates) {
+    if (item && typeof item === 'object' && !seen.has(item)) {
+      seen.add(item)
+      out.push(item)
+    }
+  }
+  return out
 }
 
 function findTurnContext(snapshot, messageId) {
   if (!snapshot || typeof snapshot !== 'object') return null
-  const flat = snapshot.messages ?? snapshot.nodes ?? snapshot.items
+  const flat = extractNodesList(snapshot)
   if (Array.isArray(flat) && flat.length > 0) {
-    let idx = messageId ? flat.findIndex(m => messageIdOf(m) === messageId) : -1
+    let idx = messageId !== null ? flat.findIndex(m => messageIdOf(m) === messageId) : -1
     if (idx < 0) {
       for (let i = flat.length - 1; i >= 0; i -= 1) {
         if (messageRoleOf(flat[i]) === 'assistant') {
+          idx = i
+          break
+        }
+      }
+    }
+    if (idx < 0) {
+      for (let i = flat.length - 1; i >= 0; i -= 1) {
+        if (['turn-process', 'model', 'ai'].includes(messageRoleOf(flat[i]))) {
           idx = i
           break
         }
@@ -285,8 +415,8 @@ function findTurnContext(snapshot, messageId) {
   }
   const turns = snapshot.turns
   if (Array.isArray(turns) && turns.length > 0) {
-    const matchedTurn = (messageId && turns.find(t => (
-      t?.id === messageId
+    const matchedTurn = (messageId !== null && turns.find(t => (
+      (t?.id !== undefined && t?.id !== null && String(t.id) === messageId)
       || messageIdOf(t?.assistantMessage) === messageId
       || (Array.isArray(t?.messages) && t.messages.some(m => messageIdOf(m) === messageId))
     ))) || turns[turns.length - 1]
@@ -322,11 +452,21 @@ function buildSuggestedTitle(question, markdown, charts) {
 function collectTurnFromProps(props = {}, snapshots = {}) {
   const convState = snapshots?.convState
   const chatState = snapshots?.chatState
-  const messageId = props.messageId ?? props.message?.id ?? null
+  const rawMessageId = props.messageId ?? props.message?.id ?? props.message?.key ?? props.key ?? props.seq ?? null
+  const messageId = rawMessageId === undefined || rawMessageId === null ? null : String(rawMessageId)
 
-  const turnCtx = findTurnContext(convState, messageId)
-    || findTurnContext(chatState, messageId)
-    || findTurnContext(convState?.currentTurn ? { turns: [convState.currentTurn] } : null, messageId)
+  const candidates = collectSnapshotCandidates(convState, chatState)
+  let turnCtx = null
+  let fallbackSampleNode = null
+  for (const candidate of candidates) {
+    const normalized = normalizeSnapshot(candidate)
+    if (!normalized) continue
+    if (!fallbackSampleNode && Array.isArray(normalized.nodes) && normalized.nodes.length > 0) {
+      fallbackSampleNode = normalized.nodes[normalized.nodes.length - 1]
+    }
+    turnCtx = findTurnContext(normalized, messageId)
+    if (turnCtx) break
+  }
 
   let question = ''
   const assistantNodes = []
@@ -380,6 +520,16 @@ function collectTurnFromProps(props = {}, snapshots = {}) {
   }
   markdown = extracted.cleanedMarkdown
 
+  if (!markdown && charts.length === 0 && typeof console !== 'undefined' && typeof console.warn === 'function') {
+    const sampleNode = assistantNodes[assistantNodes.length - 1] ?? turnCtx?.userMsg ?? fallbackSampleNode ?? null
+    console.warn('[rgone-share] empty draft', {
+      propKeys: props && typeof props === 'object' ? Object.keys(props) : [],
+      convKeys: convState && typeof convState === 'object' ? Object.keys(convState) : [],
+      chatKeys: chatState && typeof chatState === 'object' ? Object.keys(chatState) : [],
+      sampleNodeKeys: sampleNode && typeof sampleNode === 'object' ? Object.keys(sampleNode) : [],
+    })
+  }
+
   return {
     suggested_title: buildSuggestedTitle(question, markdown, charts),
     question,
@@ -391,6 +541,7 @@ function collectTurnFromProps(props = {}, snapshots = {}) {
 
 module.exports = {
   collectTurnFromProps,
+  normalizeSnapshot,
   extractServiceFromToolName,
   extractChartsFromMarkdown,
   extractAndStripChartsFromMarkdown,

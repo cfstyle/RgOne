@@ -92,11 +92,21 @@ function ShareActionButton(props) {
 }
 
 function openMainWorkbench(ctx, pluginId = 'rgone-workbench') {
-  const uiWorkspace = ctx.get?.('uiWorkspace')
-  const mainOpener = uiWorkspace?.openPanel ?? uiWorkspace?.selectPanel ?? ctx.get?.('sidebar')?.select ?? ctx.get?.('layout')?.openMain
-  if (typeof mainOpener === 'function') {
-    mainOpener.call(uiWorkspace ?? ctx.get?.('sidebar') ?? ctx.get?.('layout'), pluginId)
-    return true
+  const layout = ctx?.get?.('layout')
+  const uiWorkspace = ctx?.get?.('uiWorkspace')
+  const sidebar = ctx?.get?.('sidebar')
+  const candidates = [
+    [layout, 'selectPanel'],
+    [uiWorkspace, 'openPanel'],
+    [uiWorkspace, 'selectPanel'],
+    [sidebar, 'select'],
+    [layout, 'openMain'],
+  ]
+  for (const [service, method] of candidates) {
+    if (service && typeof service[method] === 'function') {
+      service[method](pluginId)
+      return true
+    }
   }
   return false
 }

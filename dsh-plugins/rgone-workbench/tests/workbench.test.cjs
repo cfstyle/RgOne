@@ -201,6 +201,7 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
   assert.ok(rightTab)
   assert.ok(inputLeft)
   assert.ok(assistantActions)
+  assert.equal(assistantActions.entry.metadata.label, '分享成果')
 
   assert.deepEqual(structuredClone(sidebar.entry.metadata), {
     name: 'sidebar.panellist',
@@ -1221,4 +1222,144 @@ test('RGONE_SHARE_DRAFT protocol and assistant-actions slot bridge work across c
   assert.equal(sendShareDraft(null, 'https://rgone.internal', sampleDraft), false)
   const btnEl = ShareActionButton({ messageId: 'm1', text: '结论', onShareDraft: () => {} })
   assert.ok(btnEl)
+})
+
+test('shareCollector supports DSH Map+order ChatSnapshot, kind/key/seq, wrapper layers, and empty diagnostic warn', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+
+  const nodes = new Map([
+    ['u1', { key: 'u1', seq: 1, kind: 'user', data: { text: '请分析零售存款变化并出图' } }],
+    ['t1', {
+      key: 't1',
+      seq: 2,
+      kind: 'tool',
+      data: {
+        toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+        result: {
+          structuredContent: {
+            artifact_type: 'rgone.echarts.v1',
+            title: '零售存款季度趋势',
+            echarts_option: {
+              xAxis: { type: 'category', data: ['Q1', 'Q2'] },
+              series: [{ type: 'bar', data: [120, 180] }],
+            },
+          },
+        },
+      },
+    }],
+    ['a1', {
+      key: 'a1',
+      seq: 3,
+      kind: 'assistant',
+      message: {
+        blocks: [{ type: 'markdown', text: '### 零售存款分析\n二季度环比增长 50%。' }],
+      },
+    }],
+  ])
+  const chatState = { order: ['u1', 't1', 'a1'], nodes }
+
+  const draft = collectTurnFromProps({ messageId: 'a1' }, { chatState })
+  assert.equal(draft.question, '请分析零售存款变化并出图')
+  assert.equal(draft.suggested_title, '零售存款分析')
+  assert.match(draft.markdown, /二季度环比增长 50%/)
+  assert.equal(draft.charts.length, 1)
+  assert.equal(draft.charts[0].title, '零售存款季度趋势')
+  assert.deepEqual(draft.used_services.map(s => s.id), ['echarts-viz'])
+
+  // number/string seq match & convState.views.get('chat').legacy fallback
+  const convStateWithViews = {
+    views: new Map([['chat', {
+      legacy: {
+        order: ['u1', 't1', 'a1'],
+        nodes,
+      },
+    }]]),
+  }
+  const bySeqDraft = collectTurnFromProps({ messageId: '3' }, { convState: convStateWithViews, chatState: { nodes: new Map() } })
+  assert.equal(bySeqDraft.question, '请分析零售存款变化并出图')
+  assert.equal(bySeqDraft.charts.length, 1)
+
+  // turn-process + entries/steps wrapper + empty diagnostic warning (keys only, no content)
+  const processNodes = new Map([
+    ['u9', { key: 'u9', kind: 'user', body: '汇总指标' }],
+    ['p9', {
+      key: 'p9',
+      kind: 'turn-process',
+      steps: [
+        {
+          type: 'tool_call',
+          toolName: 'mcp__rgone-hub__db-query_run',
+          payload: { rows: 5 },
+        },
+      ],
+      entries: [{ type: 'markdown', text: '共查询 5 条记录。' }],
+    }],
+  ])
+  const procDraft = collectTurnFromProps({}, { chatState: { order: ['u9', 'p9'], nodes: processNodes } })
+  assert.equal(procDraft.question, '汇总指标')
+  assert.equal(procDraft.markdown, '共查询 5 条记录。')
+  assert.deepEqual(procDraft.used_services.map(s => s.id), ['db-query'])
+
+  const warned = []
+  const origWarn = console.warn
+  console.warn = (...args) => warned.push(args)
+  try {
+    const emptyDraft = collectTurnFromProps(
+      { messageId: 'missing', secretText: 'do-not-log' },
+      { convState: { convSecret: 'do-not-log' }, chatState: { nodes: new Map([['n1', { key: 'n1', kind: 'user', text: 'secret-question' }]]) } },
+    )
+    assert.equal(emptyDraft.markdown, '')
+    assert.equal(emptyDraft.charts.length, 0)
+  } finally {
+    console.warn = origWarn
+  }
+  assert.equal(warned.length, 1)
+  assert.equal(warned[0][0], '[rgone-share] empty draft')
+  assert.deepEqual(warned[0][1], {
+    propKeys: ['messageId', 'secretText'],
+    convKeys: ['convSecret'],
+    chatKeys: ['nodes'],
+    sampleNodeKeys: ['key', 'kind', 'text'],
+  })
+  assert.equal(JSON.stringify(warned).includes('do-not-log'), false)
+  assert.equal(JSON.stringify(warned).includes('secret-question'), false)
+})
+
+test('openMainWorkbench prefers layout.selectPanel and preserves service this-binding across fallbacks', () => {
+  const { openMainWorkbench, createShareBridge } = loadShareTriggerModule()
+
+  const selected = []
+  const layoutService = {
+    selectPanel(id) {
+      assert.equal(this, layoutService)
+      selected.push(id)
+    },
+  }
+  const bridge = createShareBridge({
+    get(key) {
+      if (key === 'layout') return layoutService
+      if (key === 'uiWorkspace') return { openPanel() { throw new Error('uiWorkspace should not run before layout.selectPanel') } }
+      return undefined
+    },
+  })
+  bridge.queueDraft({ question: 'Q', markdown: 'A', charts: [], used_services: [] })
+  assert.deepEqual(selected, ['rgone-workbench'])
+
+  // When uiWorkspace exists without openPanel/selectPanel, sidebar.select must receive sidebar as `this`
+  const sidebarSelected = []
+  const sidebarService = {
+    select(id) {
+      assert.equal(this, sidebarService)
+      sidebarSelected.push(id)
+    },
+  }
+  const ok = openMainWorkbench({
+    get(key) {
+      if (key === 'uiWorkspace') return {}
+      if (key === 'sidebar') return sidebarService
+      return undefined
+    },
+  })
+  assert.equal(ok, true)
+  assert.deepEqual(sidebarSelected, ['rgone-workbench'])
 })

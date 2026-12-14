@@ -762,6 +762,7 @@ exports.apply = function apply(ctx, config) {
     name: assistantActionsSlot,
     id: 'rgone-share-result',
     order: 90,
+    label: '分享成果',
     inject: () => ({
       onShareDraft: draft => shareBridge.queueDraft(draft),
     }),

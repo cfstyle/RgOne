@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.18 (2026-12-14)
+
+- 修复 `shareCollector.cjs` 在 DSH 真实 `ChatSnapshot` 结构下采集为空的问题：新增多路径 snapshot 规范化（`chatState` / `legacy` / `convState.views.get('chat')`）、`Map` + `order` 节点顺序读取、`kind`/`type`/`key`/`seq` 识别、`ChatNode` 常见嵌套包装层兼容，并在结果为空时仅输出字段名诊断日志。
+- 修复 `shareTrigger.cjs` 点击「分享成果」无法切换主面板的问题：优先调用 `layout.selectPanel(pluginId)` 并修正回退链的 `this` 绑定；在 `client.cjs` 为 `conversation.chat.assistant-actions` 注册项补齐 `label: '分享成果'`。
+
 ## v1.0.17 (2026-12-14)
 
 - 在对话回复操作栏（`conversation.chat.assistant-actions`）注册「分享成果」快捷按钮，通过 `shareCollector.cjs` 自动采集当前轮次的提问、Markdown 正文、ECharts 图表（兼容 `echarts-viz` 工具结果与 Markdown 代码块）及所用 MCP 服务清单。
