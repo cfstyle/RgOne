@@ -22,7 +22,7 @@
 | 组件 | 默认镜像引用 | 用途说明 |
 | --- | --- | --- |
 | 共享 Python 底座 | `mcp-runner:latest` | 预装 FastMCP / 数据分析等公共依赖 |
-| Hub Core 网关 | `ai-capability-hub-hub-core:latest` | MCP 聚合网关、治理中间件、权限审批与 5 大内置 MCP |
+| Hub Core 网关 | `ai-capability-hub-hub-core:latest` | MCP 聚合网关、治理中间件、权限审批与 9 大内置 MCP |
 
 ### 2. 导出离线部署包
 
@@ -166,7 +166,7 @@ sh /home/projects/rgone/install.sh app /home/projects/rgone-app-amd64.tar.gz
 ## 四、上线后 10 项端到端验收清单
 
 1. **90 天免登**：使用员工工号 + 小秘书验证码登录门户，解析签发 JWT 确认 `iss=rgone` 且 `exp - iat = 90 天`（管理员仍为 24 小时）。
-2. **四合一 `cordis.patch.yml` 无 `127.0.0.1`**：在门户下载客户端补丁 `cordis.patch.yml`，确认插件市场 `index.json`、`/npm` 与 `- insert:` 下 `mcp-rgone-hub`（`serverName: rgone-hub`、`transport: streamable-http`）的 `url` 均为对外可达地址，无 `127.0.0.1`。
+2. **四合一 `cordis.patch.yml` 无 `127.0.0.1`**：在门户下载客户端补丁 `cordis.patch.yml`，确认插件市场 `index.json`、`/npm` 与 `mcp-manager`（`@deepseek-ai/dsh-mcp-manager`）下 `config.servers.rgone-hub`（`transport: streamable-http`）的 `url` 均为对外可达地址，无 `127.0.0.1`。
 3. **4 大内置插件落库与离线安装**：先用下方 `curl` 确认 4 个内置插件已发布到市场索引与 Verdaccio，再在 DSH 客户端纯离线安装启用：
    ```bash
    RGONE_URL="http://10.20.30.40:8000"
@@ -179,7 +179,7 @@ sh /home/projects/rgone/install.sh app /home/projects/rgone-app-amd64.tar.gz
    ```
 4. **`One工作台` 0ms 真保活与右侧边栏全屏**：打开 `One工作台` 插件，切换会话或面板无白屏重载延迟，右侧边栏与全屏切换交互正常。
 5. **20 条磁贴与用户反馈闭环**：工作台 20 条快捷磁贴展示完整，员工提交问题反馈后管理员后台可见并可完成状态流转闭环。
-6. **5 个内置 MCP 就绪**：管理端与 Capability Hub 确认 `xiaomishu`、`echarts-viz`、`db-query`、`daas-query`、`rgone-portal` 全部自动注册且可编辑运行配置。
+6. **9 个内置 MCP 就绪**：管理端与 Capability Hub 确认 `xiaomishu`、`echarts-viz`、`db-query`、`daas-query`、`daas-hr`、`rgone-portal`、`ruyicha`、`ticm-query`、`policy-query` 全部自动注册且可编辑运行配置。
 7. **查数画图联动**：在 DSH 对话中调用 `db-query`（或 `daas-query`）取数，并联动 `echarts-viz` / `@rgone/echarts-renderer` 正常渲染交互式图表。
 8. **对话投稿案例广场审核**：员工从对话一键投稿案例，使用 `PLUGIN_REVIEWER_EMP_NOS` 中配置的审核员账号在后台过审后，案例广场正常展示该案例。
 9. **停用员工 401 即时吊销**：在 RgOne 后台停用测试员工账号，其持有的门户会话及 DSH 内 `rgone-hub` MCP 调用立即返回 `401 Unauthorized`。

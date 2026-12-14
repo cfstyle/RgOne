@@ -45,12 +45,12 @@ RgOne/
 
 ## 快速开始
 
-隔离内网首次部署时，联网构建机运行 `bash deploy/export-images.sh all`，得到包含三个镜像的 `build/rgone-offline-amd64.tar.gz`。将包传入内网后运行 `tar --no-same-owner -xzf rgone-offline-amd64.tar.gz && bash rgone/install.sh`。日常代码更新只打 `app` 包。详见[离线部署手册](docs/DEPLOYMENT.md#docker-隔离内网部署)。
+隔离内网首次部署时，联网构建机运行 `bash deploy/export-images.sh all`，得到包含四个镜像的 `build/rgone-offline-amd64.tar.gz`。将包传入内网后运行 `tar --no-same-owner -xzf rgone-offline-amd64.tar.gz && bash rgone/install.sh`。日常代码更新只打 `app` 包。详见[离线部署手册](docs/DEPLOYMENT.md)。
 
 ### 1. 激活环境并启动后端
 ```powershell
-# 激活本机的 dev 环境 (Python 3.9.7)
-conda activate dev
+# 激活本机的 py311 环境 (Python 3.11)
+conda activate py311
 
 # 运行 Phase 1 自动化测试 (包含加解密、防暴破锁定、工号双向核验、网关适配测试)
 python -m pytest backend/tests/test_phase1.py -v
@@ -69,6 +69,7 @@ python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 ---
 
 ## 详细文档链接
-* [架构与数据模型规范文档](file:///docs/ARCHITECTURE.md)
-* [生产与离线部署手册](file:///docs/DEPLOYMENT.md)
-* [员工与管理员使用指南](file:///docs/USER_GUIDE.md)
+* [架构与数据模型规范文档](docs/ARCHITECTURE.md)
+* [生产与离线部署手册](docs/DEPLOYMENT.md)
+* [双仓增量升级手册](docs/UPGRADE_GUIDE.md)
+* [员工与管理员使用指南](docs/USER_GUIDE.md)

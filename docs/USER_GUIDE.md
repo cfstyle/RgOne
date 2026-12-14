@@ -24,7 +24,7 @@
    - 默认以掩码方式展示（如 `sk-rgon...7673`），可点击眼睛图标切换显隐，或直接点击复制按钮（内置内网非 HTTPS 环境下的安全剪贴板降级机制）。
 3. **配置 DeepSeek Harness 客户端**：
    - **手工配置模型**。在 DSH `0.2.2-rc.3` 中进入「更多 → 设置 → 模型 → 添加模型提供商 → 自定义模型 API」。从已登录的门户复制 Provider ID、显示名称、API 地址和模型 API Key，协议选择 `OpenAI Chat Completions`。点击「获取可用模型」，勾选模型并点击「添加所选」，然后点击「创建提供商」。若需验证模型生成，可发一条短消息，这会消耗模型额度。
-   - **配置文件补丁**。在「快速上手 → 配置文件补丁」下载 `cordis.patch.yml`。备份当前补丁后按条目 `id` 合并。旧版将 `rgone-hub` 放在 `config.servers` 中，应替换对应旧条目并只保留一个 `rgone-hub` 实例。重启 DSH 后，在「设置 → 模型」为行内提供商填入自己的模型 API Key。补丁关闭 DeepSeek 会话日志上传，并在可取得模型目录时配置模型列表及已标注的图片输入能力。
+   - **配置文件补丁**。在「快速上手 → 配置文件补丁」下载 `cordis.patch.yml`。备份当前补丁后按条目 `id` 合并：新版统一通过 `id: mcp-manager`（`@deepseek-ai/dsh-mcp-manager`）下的 `config.servers.rgone-hub` 接入，若旧补丁中存在 `- insert:` 下的 `mcp-rgone-hub` 或旧版 `mcp-client` 条目，应予以替换并只保留一个 `rgone-hub` 实例。重启 DSH 后，在「设置 → 模型」为行内提供商填入自己的模型 API Key。补丁关闭 DeepSeek 会话日志上传，并在可取得模型目录时配置模型列表及已标注的图片输入能力。
 
 ### 使用 MCP 和插件市场
 

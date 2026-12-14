@@ -8,7 +8,7 @@
 ## 一、打包机操作（联网/构建机）
 
 - **AI Capability Hub 模式选择**：
-  - **日常只改 Python 代码 / 内置 MCP 服务 / 文档（推荐）**：使用 `code` 纯代码模式（`< 300KB`，无需 Docker 构建与镜像导出，秒级完成）；
+  - **日常只改 Python 代码 / 内置 MCP 服务 / 文档（推荐）**：使用 `code` 纯代码模式（`< 300KB`，无需 Docker 构建与镜像导出，秒级完成）；若同时调整了服务 Python 依赖（`requirements.txt`），使用 `code --with-packages` 或单独导出 `packages` 增量包；
   - **仅当新增 Python 依赖或修改 `Dockerfile` 时**：使用 `app` 模式（构建并导出 `hub-core` 镜像）。
 
 ```bash
@@ -16,6 +16,10 @@
 cd /path/to/ai-capability-hub
 bash scripts/export-offline.sh code
 # 产物: build/ach-code.tar.gz (+ .sha256)
+
+# 若变更了内置服务依赖（requirements.txt），附加离线 wheel 包或单独打包 packages：
+# bash scripts/export-offline.sh code --with-packages linux/amd64
+# bash scripts/export-offline.sh packages linux/amd64
 
 # 1B. 仅在新增依赖或修改 Dockerfile 时，打包 ACH 镜像增量包
 bash scripts/export-offline.sh app linux/amd64
@@ -44,6 +48,9 @@ bash /home/projects/ai-capability-hub/install.sh code /home/projects/ach-code.ta
 
 # 若本次使用了镜像增量包（新增依赖/改 Dockerfile），则执行：
 # bash /home/projects/ai-capability-hub/install.sh app /home/projects/ach-app-amd64.tar.gz
+
+# 若仅补充了离线 Python 依赖包（packages 模式），则执行：
+# bash /home/projects/ai-capability-hub/install.sh packages /home/projects/ach-packages-amd64.tar.gz
 ```
 
 *(仅当首次从尚不支持自更新的极老版本升级时，先用带 `-C` 的绝对路径命令预解压覆盖新版 `install.sh`：)*
@@ -56,7 +63,7 @@ tar -xzf /home/projects/ach-code.tar.gz -C /home/projects/ai-capability-hub --st
 - 若 `.env` 未显式设置 `HUB_PORT` 但旧 `docker-compose.yml` 映射了自定义端口（如 `8002:8080`），自动提取并写入 `HUB_PORT=8002`，绝不回退为 `8080`；
 - 自动备份旧 `docker-compose.yml` / `docker-compose.prod.yml` 为 `.bak.<timestamp>` 后更新（确保 `rgone-shared-net` 生效）；
 - 增量同步官方内置 `./services/`（保留后台上传的自定义插件目录）；
-- 停止 `hub-core` 后自动备份 `./data/hub.db` 为 `./data/hub.db.bak.<timestamp>`，再拉起新镜像完成表结构平滑迁移并探测 `/healthz`。
+- 停止 `hub-core` 后自动备份 `./data/hub.db` 为 `./data/hub.db.bak.<timestamp>`（保留份数由 `HUB_DB_BACKUP_KEEP` 控制，默认 `10`），再拉起新镜像完成表结构平滑迁移并探测 `/healthz`；同时核对 `.env` 中的 `HUB_IDE_TOKEN_EXPIRE_DAYS`（默认 `0` 表示长效永久）与 `RGONE_NOTIFY_WEBHOOK_URL`（同机默认 `http://backend:8000/api/v1/internal/mcp-notify`）。
 
 ### Step 2：无损升级 RgOne
 
@@ -73,7 +80,7 @@ tar -xzf /home/projects/rgone-app-amd64.tar.gz -C /home/projects/rgone --strip-c
 - 保留现有 `.env`、`RGONE_PORT`（如 `8001`）、`./data/` 与 `verdaccio/config.yaml`；
 - 停止 `backend` 后自动调用 `backup-sqlite.sh` 备份 `./data/app.db` 至 `./data/backups/rgone-app-<timestamp>.db`（无 Python 时退化为 `./data/app.db.bak.<timestamp>`）；宿主机每日凌晨 3:00 另通过 `crontab` 调用 `/home/projects/rgone/backup-sqlite.sh` 统一热备 `app.db` 与 `hub.db` 至 `/home/projects/backups/sqlite`；
 - 若检测到旧版 `compose.yaml` 缺少 `rgone-shared-net` 或 `nginx.conf.template` 缺失/过旧，自动备份为 `.bak.<timestamp>` 并按 `.env` 中的 `CAPABILITY_HUB_UPSTREAM` 重新渲染 `nginx.conf`；
-- 重建 `app-release` 与 `backend`（`nginx.conf` 有更新时同步重建 `nginx`），自动发布并同步最新内置 DSH 插件（`@rgone/workbench@1.0.15`、`@rgone/echarts-renderer@1.0.5`）及真实 `CHANGELOG.md`。
+- 重建 `app-release` 与 `backend`（`nginx.conf` 有更新时同步重建 `nginx`），自动发布并同步最新内置 DSH 插件（如 `@rgone/workbench@1.0.16`、`@rgone/echarts-renderer@1.2.1`）及真实 `CHANGELOG.md`。
 
 ---
 
@@ -85,7 +92,7 @@ tar -xzf /home/projects/rgone-app-amd64.tar.gz -C /home/projects/rgone --strip-c
    ```
 2. **RgOne 页面与插件市场 CHANGELOG**：
    - 浏览器打开 RgOne 门户（如 `http://<内网IP>:8001`），确认页面正常加载且已有用户/任务数据完整；
-   - 进入「插件市场」，核验 `@rgone/workbench`（`1.0.15`）与 `@rgone/echarts-renderer`（`1.0.5`）已同步，且「更新日志 / CHANGELOG」展示真实版本变更内容。
+   - 进入「插件市场」，核验 `@rgone/workbench`（`1.0.16`）与 `@rgone/echarts-renderer`（`1.2.1`）已同步，且「更新日志 / CHANGELOG」展示真实版本变更内容。
 3. **工作台 MCP 状态对齐**：
    - 打开工作台 / DSH 会话面板，确认 MCP 工具列表与 AI Capability Hub 实际启用状态一致。
 4. **审计日志响应摘要**：
