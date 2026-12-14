@@ -1,6 +1,9 @@
 const ARTIFACT_TYPE = 'rgone.echarts.v1'
 const MAX_TEXT_LENGTH = 2_000_000
-const NODE_TOOL_KINDS = new Set(['tool', 'tool_call', 'toolcall', 'tool_result', 'toolresult'])
+const NODE_TOOL_KINDS = new Set([
+  'tool', 'tool_call', 'tool-call', 'toolcall',
+  'tool_result', 'tool-result', 'toolresult',
+])
 const NODE_WRAPPER_KEYS = ['data', 'payload', 'message', 'body']
 const NODE_CHILD_LIST_KEYS = ['blocks', 'parts', 'steps', 'entries', 'items']
 const DROPPED_KEYS = new Set([
@@ -124,7 +127,7 @@ function parseToolArtifact(block, depth = 0) {
     if (fromText) return fromText
   }
 
-  for (const key of ['structuredContent', 'structured_content', 'result', 'output', 'data', 'payload', 'response', 'message', 'body']) {
+  for (const key of ['structuredContent', 'structured_content', 'result', 'output', 'data', 'payload', 'response', 'message', 'body', 'artifacts']) {
     if (key in block) {
       const nested = parseToolArtifact(block[key], depth + 1)
       if (nested) return nested
@@ -310,9 +313,32 @@ function collectToolNodes(node, out = [], seen = new Set(), inToolCollection = f
 }
 
 function messageIdOf(msg) {
-  const raw = msg?.id ?? msg?.key ?? msg?.messageId ?? msg?.message_id ?? msg?.seq
-    ?? msg?.data?.id ?? msg?.data?.key ?? msg?.message?.id ?? msg?.message?.key
+  const raw = msg?.messageId ?? msg?.message_id ?? msg?.data?.messageId ?? msg?.data?.message_id
+    ?? msg?.message?.id ?? msg?.message?.messageId
+    ?? msg?.id ?? msg?.key ?? msg?.seq ?? msg?.anchorSeq
+    ?? msg?.data?.id ?? msg?.data?.key ?? msg?.message?.key
   return raw === undefined || raw === null ? null : String(raw)
+}
+
+function matchesMessageId(msg, targetId) {
+  if (!msg || typeof msg !== 'object' || targetId === null || targetId === undefined) return false
+  const target = String(targetId)
+  const candidates = [
+    msg.messageId,
+    msg.message_id,
+    msg.data?.messageId,
+    msg.data?.message_id,
+    msg.message?.id,
+    msg.message?.messageId,
+    msg.id,
+    msg.key,
+    msg.seq,
+    msg.anchorSeq,
+    msg.data?.id,
+    msg.data?.key,
+    msg.message?.key,
+  ]
+  return candidates.some(v => v !== undefined && v !== null && String(v) === target)
 }
 
 function messageRoleOf(msg) {
@@ -329,6 +355,19 @@ function messageRoleOf(msg) {
     ?? msg?.message?.kind
     ?? ''
   ).toLowerCase()
+}
+
+function isAssistantRole(msg) {
+  const role = messageRoleOf(msg)
+  return role === 'assistant' || role === 'assistant-step' || role.startsWith('assistant')
+}
+
+function isUserRole(msg) {
+  return messageRoleOf(msg) === 'user'
+}
+
+function isHiddenNode(msg) {
+  return String(msg?.visibility ?? msg?.data?.visibility ?? '').toLowerCase() === 'hidden'
 }
 
 function extractNodesList(snapshot) {
@@ -389,10 +428,10 @@ function findTurnContext(snapshot, messageId) {
   if (!snapshot || typeof snapshot !== 'object') return null
   const flat = extractNodesList(snapshot)
   if (Array.isArray(flat) && flat.length > 0) {
-    let idx = messageId !== null ? flat.findIndex(m => messageIdOf(m) === messageId) : -1
-    if (idx < 0) {
+    let idx = -1
+    if (messageId !== null) {
       for (let i = flat.length - 1; i >= 0; i -= 1) {
-        if (messageRoleOf(flat[i]) === 'assistant') {
+        if (matchesMessageId(flat[i], messageId)) {
           idx = i
           break
         }
@@ -400,16 +439,34 @@ function findTurnContext(snapshot, messageId) {
     }
     if (idx < 0) {
       for (let i = flat.length - 1; i >= 0; i -= 1) {
-        if (['turn-process', 'model', 'ai'].includes(messageRoleOf(flat[i]))) {
+        if (!isHiddenNode(flat[i]) && isAssistantRole(flat[i])) {
+          idx = i
+          break
+        }
+      }
+    }
+    if (idx < 0) {
+      for (let i = flat.length - 1; i >= 0; i -= 1) {
+        if (!isHiddenNode(flat[i]) && ['turn-process', 'model', 'ai'].includes(messageRoleOf(flat[i]))) {
           idx = i
           break
         }
       }
     }
     if (idx >= 0) {
+      const targetTurn = flat[idx]?.location?.turn
+      if (targetTurn !== undefined && targetTurn !== null) {
+        const turnNodes = flat.filter(n => n?.location?.turn === targetTurn)
+        const userMsgs = turnNodes.filter(n => isUserRole(n))
+        const assistantNodes = turnNodes.filter(n => !isUserRole(n))
+        return {
+          userMsg: userMsgs.length > 0 ? (userMsgs.length === 1 ? userMsgs[0] : userMsgs) : null,
+          assistantNodes,
+        }
+      }
       let start = idx
-      while (start > 0 && messageRoleOf(flat[start - 1]) !== 'user') start -= 1
-      const userMsg = start > 0 && messageRoleOf(flat[start - 1]) === 'user' ? flat[start - 1] : null
+      while (start > 0 && !isUserRole(flat[start - 1])) start -= 1
+      const userMsg = start > 0 && isUserRole(flat[start - 1]) ? flat[start - 1] : null
       return { userMsg, assistantNodes: flat.slice(start, idx + 1) }
     }
   }
@@ -417,19 +474,19 @@ function findTurnContext(snapshot, messageId) {
   if (Array.isArray(turns) && turns.length > 0) {
     const matchedTurn = (messageId !== null && turns.find(t => (
       (t?.id !== undefined && t?.id !== null && String(t.id) === messageId)
-      || messageIdOf(t?.assistantMessage) === messageId
-      || (Array.isArray(t?.messages) && t.messages.some(m => messageIdOf(m) === messageId))
+      || matchesMessageId(t?.assistantMessage, messageId)
+      || (Array.isArray(t?.messages) && t.messages.some(m => matchesMessageId(m, messageId)))
     ))) || turns[turns.length - 1]
     if (matchedTurn) {
       const assistantNodes = []
       if (matchedTurn.assistantMessage) assistantNodes.push(matchedTurn.assistantMessage)
       if (Array.isArray(matchedTurn.messages)) {
-        assistantNodes.push(...matchedTurn.messages.filter(m => messageRoleOf(m) !== 'user'))
+        assistantNodes.push(...matchedTurn.messages.filter(m => !isUserRole(m)))
       }
       if (Array.isArray(matchedTurn.blocks)) assistantNodes.push({ blocks: matchedTurn.blocks })
       if (Array.isArray(matchedTurn.toolCalls)) assistantNodes.push({ toolCalls: matchedTurn.toolCalls })
       const userFromMessages = Array.isArray(matchedTurn.messages)
-        ? matchedTurn.messages.find(m => messageRoleOf(m) === 'user')
+        ? matchedTurn.messages.find(m => isUserRole(m))
         : null
       return {
         userMsg: matchedTurn.userMessage ?? matchedTurn.request ?? userFromMessages ?? null,
@@ -452,7 +509,7 @@ function buildSuggestedTitle(question, markdown, charts) {
 function collectTurnFromProps(props = {}, snapshots = {}) {
   const convState = snapshots?.convState
   const chatState = snapshots?.chatState
-  const rawMessageId = props.messageId ?? props.message?.id ?? props.message?.key ?? props.key ?? props.seq ?? null
+  const rawMessageId = props.messageId ?? props.message?.messageId ?? props.message?.id ?? props.message?.key ?? props.key ?? props.seq ?? null
   const messageId = rawMessageId === undefined || rawMessageId === null ? null : String(rawMessageId)
 
   const candidates = collectSnapshotCandidates(convState, chatState)

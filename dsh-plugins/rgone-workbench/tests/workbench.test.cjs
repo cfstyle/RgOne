@@ -524,6 +524,8 @@ test('keeps iframe mounted in fixed body overlay without moving DOM nodes across
   assert.equal(frameWrapper.children.length, 1)
   const iframe = frameWrapper.children[0]
   assert.equal(iframe.tagName, 'IFRAME')
+  assert.ok(iframe.sandbox.includes('allow-downloads'))
+  assert.equal(iframe.allow, 'clipboard-write; clipboard-read')
   // 1 append for iframe->wrapper, 1 append for wrapper->overlayRoot
   assert.equal(appendCount, 2)
   // Before load completes, wrapper remains hidden so loading indicator shows
@@ -1362,4 +1364,88 @@ test('openMainWorkbench prefers layout.selectPanel and preserves service this-bi
   })
   assert.equal(ok, true)
   assert.deepEqual(sidebarSelected, ['rgone-workbench'])
+})
+
+test('shareCollector handles real DSH assistant-step, tool-call, data.messageId, location.turn, and skips hidden placeholders', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+
+  const nodes = new Map([
+    ['node-u1', {
+      key: 'node-u1',
+      id: 'node-u1',
+      kind: 'user',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: { messageId: 'msg-u1', text: '请查询对公存款并生成趋势图' },
+    }],
+    ['node-tc1', {
+      key: 'node-tc1',
+      id: 'node-tc1',
+      kind: 'tool-call',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: {
+        toolName: 'mcp__rgone-hub__db-query_execute',
+        result: { rows: 12 },
+      },
+    }],
+    ['node-a1', {
+      key: 'node-a1',
+      id: 'node-a1',
+      kind: 'assistant-step',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: {
+        messageId: 'msg-a1',
+        blocks: [
+          {
+            type: 'tool-call',
+            toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+            result: {
+              structuredContent: {
+                artifact_type: 'rgone.echarts.v1',
+                title: '对公存款趋势',
+                echarts_option: {
+                  xAxis: { type: 'category', data: ['1月', '2月'] },
+                  series: [{ type: 'line', data: [500, 620] }],
+                },
+              },
+            },
+          },
+          {
+            type: 'text',
+            text: '### 对公存款月度分析\n2月余额较1月增长 24%。',
+          },
+        ],
+      },
+    }],
+    ['node-hidden', {
+      key: 'node-hidden',
+      id: 'node-hidden',
+      kind: 'assistant-step',
+      location: { turn: 2 },
+      visibility: 'hidden',
+      data: { messageId: 'msg-hidden', text: '隐藏占位' },
+    }],
+  ])
+
+  const draft = collectTurnFromProps(
+    { messageId: 'msg-a1' },
+    { chatState: { order: ['node-u1', 'node-tc1', 'node-a1', 'node-hidden'], nodes } },
+  )
+  assert.equal(draft.question, '请查询对公存款并生成趋势图')
+  assert.equal(draft.suggested_title, '对公存款月度分析')
+  assert.match(draft.markdown, /2月余额较1月增长 24%/)
+  assert.equal(draft.charts.length, 1)
+  assert.equal(draft.charts[0].title, '对公存款趋势')
+  assert.deepEqual(draft.used_services.map(s => s.id), ['db-query', 'echarts-viz'])
+
+  // Without messageId, fallback skips visibility === 'hidden' placeholder and selects node-a1 (turn 1)
+  const fallbackDraft = collectTurnFromProps(
+    {},
+    { chatState: { order: ['node-u1', 'node-tc1', 'node-a1', 'node-hidden'], nodes } },
+  )
+  assert.equal(fallbackDraft.question, '请查询对公存款并生成趋势图')
+  assert.equal(fallbackDraft.charts.length, 1)
+  assert.ok(!fallbackDraft.markdown.includes('隐藏占位'))
 })

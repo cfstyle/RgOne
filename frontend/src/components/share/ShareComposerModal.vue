@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronDown, ChevronUp, ImageDown, Link2, Sparkles } from 'lucide-vue-next'
+import { ImageDown, Link2, Sparkles } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdInput, MdSelect, useToast, type SelectOption } from '@/components/m3'
 import {
   buildShareCopyText,
@@ -33,7 +33,6 @@ const title = ref('')
 const description = ref('')
 const accessScope = ref<ShareAccessScope>('intranet')
 const expiryPreset = ref<'never' | '7d' | '30d'>('never')
-const showAdvanced = ref(false)
 const submitting = ref(false)
 const exporting = ref(false)
 const previewRef = ref<HTMLElement | null>(null)
@@ -67,7 +66,6 @@ watch(
       description.value = ''
       accessScope.value = 'intranet'
       expiryPreset.value = 'never'
-      showAdvanced.value = false
     }
   },
   { immediate: true }
@@ -158,21 +156,13 @@ async function handleExportLongPng() {
           />
         </label>
 
-        <button type="button" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
-          <span>高级权限与有效期（默认行内免登 + 永久有效）</span>
-          <ChevronUp v-if="showAdvanced" :size="15" />
-          <ChevronDown v-else :size="15" />
-        </button>
-
-        <div v-if="showAdvanced" class="advanced-box">
-          <div class="field-block">
-            <span class="field-label">访问权限</span>
-            <MdSelect v-model="accessScope" :options="scopeOptions" />
-          </div>
-          <div class="field-block">
-            <span class="field-label">链接有效期</span>
-            <MdSelect v-model="expiryPreset" :options="expiryOptions" />
-          </div>
+        <div class="field-block">
+          <span class="field-label">访问权限</span>
+          <MdSelect v-model="accessScope" :options="scopeOptions" />
+        </div>
+        <div class="field-block">
+          <span class="field-label">链接有效期</span>
+          <MdSelect v-model="expiryPreset" :options="expiryOptions" />
         </div>
 
         <div v-if="draft.used_services?.length" class="services-strip">
@@ -212,7 +202,7 @@ async function handleExportLongPng() {
           </div>
 
           <footer class="share-doc-footer preview-footer">
-            <span>由行内大模型平台 One工作台 生成</span>
+            <span>由行内 One工作台 生成</span>
             <span>行内数据合规共享</span>
           </footer>
         </div>
@@ -275,27 +265,6 @@ async function handleExportLongPng() {
   font: inherit;
   font-size: 13px;
   resize: vertical;
-}
-
-.advanced-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 7px 10px;
-  border-radius: 10px;
-  border: 1px dashed var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-low);
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.advanced-box {
-  display: grid;
-  gap: 10px;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--md-sys-color-surface-container-low);
 }
 
 .services-tags {

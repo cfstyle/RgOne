@@ -131,7 +131,8 @@ function getOrCreateFrame(origin, dark, mode = '') {
     const el = document.createElement('iframe')
     el.src = url.href
     el.title = mode === 'tiles' ? 'RgOne 业务磁贴' : title
-    el.sandbox = 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'
+    el.sandbox = 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads'
+    el.allow = 'clipboard-write; clipboard-read'
     el.className = 'rgone-wb-frame'
     el.style.display = 'block'
     el.style.width = '100%'

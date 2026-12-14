@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.19 (2026-12-14)
+
+- 修复 `shareCollector.cjs` 对 DSH 实机节点结构（`kind: 'assistant-step'`、`blocks[].type: 'tool-call'`、`data.messageId`、`location.turn`、`visibility: 'hidden'` 占位节点）的识别与同轮采集逻辑，解决实机采集仍为空草稿的问题。
+- 在 `client.cjs` 为内嵌工作台 iframe 追加 `sandbox="... allow-downloads"` 与 `allow="clipboard-write; clipboard-read"`，解除长图下载与剪贴板复制拦截。
+
 ## v1.0.18 (2026-12-14)
 
 - 修复 `shareCollector.cjs` 在 DSH 真实 `ChatSnapshot` 结构下采集为空的问题：新增多路径 snapshot 规范化（`chatState` / `legacy` / `convState.views.get('chat')`）、`Map` + `order` 节点顺序读取、`kind`/`type`/`key`/`seq` 识别、`ChatNode` 常见嵌套包装层兼容，并在结果为空时仅输出字段名诊断日志。

@@ -217,7 +217,7 @@ onMounted(() => {
           </section>
 
           <footer class="share-doc-footer snapshot-brand-foot">
-            <span>由行内大模型平台 One工作台 生成</span>
+            <span>由行内 One工作台 生成</span>
             <span>{{ detail.short_code }}</span>
           </footer>
         </article>
