@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, sta
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from backend.app.api.deps import get_current_admin, get_current_employee, security_scheme
 from backend.app.core.database import get_db
@@ -106,7 +106,8 @@ async def list_my_shares(
 
     total = query.count()
     rows = (
-        query.order_by(SharedSnapshot.created_at.desc(), SharedSnapshot.id.desc())
+        query.options(defer(SharedSnapshot.payload_json))
+        .order_by(SharedSnapshot.created_at.desc(), SharedSnapshot.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
@@ -115,7 +116,7 @@ async def list_my_shares(
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": [serialize_summary(r, request) for r in rows],
+        "items": [serialize_summary(r, request, include_services=False) for r in rows],
     }
 
 
@@ -171,16 +172,18 @@ async def submit_share_case(
 async def get_public_share(
     code: str,
     request: Request,
+    track_view: bool = Query(True),
     auth: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     row = load_accessible_public_share(code, auth, db)
-    db.query(SharedSnapshot).filter(SharedSnapshot.id == row.id).update(
-        {SharedSnapshot.view_count: SharedSnapshot.view_count + 1},
-        synchronize_session=False,
-    )
-    db.commit()
-    db.refresh(row)
+    if track_view:
+        db.query(SharedSnapshot).filter(SharedSnapshot.id == row.id).update(
+            {SharedSnapshot.view_count: SharedSnapshot.view_count + 1},
+            synchronize_session=False,
+        )
+        db.commit()
+        db.refresh(row)
 
     result = serialize_summary(row, request, include_owner=True)
     result["payload"] = json.loads(row.payload_json)
@@ -257,7 +260,8 @@ async def admin_list_shares(
 
     total = query.count()
     rows = (
-        query.order_by(SharedSnapshot.created_at.desc(), SharedSnapshot.id.desc())
+        query.options(defer(SharedSnapshot.payload_json))
+        .order_by(SharedSnapshot.created_at.desc(), SharedSnapshot.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
@@ -273,5 +277,5 @@ async def admin_list_shares(
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": [serialize_summary(r, request, include_owner=True) for r in rows],
+        "items": [serialize_summary(r, request, include_owner=True, include_services=False) for r in rows],
     }

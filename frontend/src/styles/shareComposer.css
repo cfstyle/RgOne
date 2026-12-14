@@ -1,0 +1,134 @@
+.composer-grid {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .composer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.composer-form {
+  display: grid;
+  gap: 12px;
+}
+
+.field-block {
+  display: grid;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.polish-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.desc-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.services-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.svc-tag {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.composer-preview-wrap {
+  max-height: 62vh;
+  overflow-y: auto;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 14px;
+  background: #f8fafc;
+}
+
+.preview-canvas {
+  padding: 20px;
+  gap: 14px;
+}
+
+.preview-watermark {
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+}
+
+.preview-badge {
+  font-size: 11.5px;
+}
+
+.preview-title {
+  margin: 6px 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.preview-author {
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569;
+}
+
+.preview-time {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.preview-desc {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 13px;
+  color: #334155;
+}
+
+.preview-question {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.preview-md {
+  font-size: 13.5px;
+}
+
+.preview-footer {
+  font-size: 11.5px;
+}

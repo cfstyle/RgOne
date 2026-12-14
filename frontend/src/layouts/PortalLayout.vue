@@ -455,4 +455,90 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
+
+@media (max-width: 720px) {
+  .portal-header {
+    height: auto;
+  }
+
+  .header-inner {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 10px 14px 8px;
+    gap: 8px;
+  }
+
+  .brand-box {
+    order: 1;
+    gap: 8px;
+  }
+
+  .brand-logo {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
+  .brand-title {
+    font-size: 16px;
+  }
+
+  .header-actions {
+    order: 2;
+    margin-left: auto;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .icon-action-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .verify-btn,
+  .admin-entry-btn {
+    padding: 6px 12px;
+    font-size: 12.5px;
+  }
+
+  .emp-badge {
+    padding: 5px 10px;
+    font-size: 12px;
+    max-width: 168px;
+  }
+
+  .emp-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .nav-links {
+    order: 3;
+    flex-basis: 100%;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-top: 6px;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+    gap: 6px;
+  }
+
+  .nav-links::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-tab {
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  .nav-tab span {
+    display: inline;
+  }
+
+  .portal-main {
+    padding: 14px 12px;
+  }
+}
 </style>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 import httpx
@@ -338,15 +339,16 @@ def test_polish_share_draft_requires_key_and_restores_missing_chart_placeholders
             captured["url"] = str(url)
             captured["headers"] = dict(kwargs.get("headers") or {})
             captured["json"] = kwargs.get("json") or {}
-            # 故意漏掉 chart-2，验证后端自动补回
+            # 同轮包含 <think> 思考标签以及代码围栏，且故意漏掉 chart-2，验证思考标签剥离与自动补回
             llm_json = {
                 "title": "对公存款结构复盘",
                 "description": "二季度对公存款余额稳步提升，核心客户贡献率超六成。",
                 "markdown": "## 核心结论\n\n[[RGONE_CHART:chart-1]]\n\n- **存款余额**：同比增长 18%。",
             }
+            content_with_think = f"<think>先提取核心数据并保留图表占位符 {{\"skip\": 1}}</think>\n```json\n{json.dumps(llm_json, ensure_ascii=False)}\n```"
             return httpx.Response(
                 status_code=200,
-                json={"choices": [{"message": {"content": f"```json\n{llm_json!r}\n```".replace("'", '"')}}]},
+                json={"choices": [{"message": {"content": content_with_think}}]},
             )
         return await orig_post(self, url, *args, **kwargs)
 
@@ -372,3 +374,25 @@ def test_polish_share_draft_requires_key_and_restores_missing_chart_placeholders
     assert "对公存款余额稳步提升" in data["description"]
     assert "[[RGONE_CHART:chart-1]]" in data["markdown"]
     assert "[[RGONE_CHART:chart-2]]" in data["markdown"]
+
+
+def test_public_share_track_view_false_skips_increment(client, emp_headers):
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "不计浏览量测试", "payload": _sample_payload()},
+    )
+    assert res.status_code == 201
+    code = res.json()["short_code"]
+
+    r_no_track = client.get(f"/api/v1/shares/public/{code}?track_view=false")
+    assert r_no_track.status_code == 200
+    assert r_no_track.json()["view_count"] == 0
+
+    r_track = client.get(f"/api/v1/shares/public/{code}")
+    assert r_track.status_code == 200
+    assert r_track.json()["view_count"] == 1
+
+    r_no_track_again = client.get(f"/api/v1/shares/public/{code}?track_view=false")
+    assert r_no_track_again.status_code == 200
+    assert r_no_track_again.json()["view_count"] == 1

@@ -1,4 +1,5 @@
 import { request } from '@/api'
+import { formatBeijingTime } from '@/utils/datetime'
 
 export interface ShareChartItem {
   id: string
@@ -66,6 +67,18 @@ export class SharePublicError extends Error {
     this.name = 'SharePublicError'
     this.status = status
   }
+}
+
+export function formatPrimaryDepartment(department?: string | null): string {
+  const raw = (department || '').trim()
+  if (!raw) return ''
+  return raw.split(/\s*[·/\->／]+\s*/)[0]?.trim() || raw
+}
+
+export function formatShareTimestamp(input?: string | number | Date | null): string {
+  const formatted = formatBeijingTime(input, '')
+  if (!formatted) return ''
+  return formatted.replace(/^(\d{4})-(\d{2})-(\d{2})/, '$1/$2/$3')
 }
 
 export function buildShareCopyText(title: string, shareUrl: string): string {
@@ -160,11 +173,15 @@ function getViewerToken(): string {
   return localStorage.getItem('rgone_emp_token') || localStorage.getItem('rgone_admin_token') || ''
 }
 
-export async function getPublicShare(code: string): Promise<PublicShareDetail> {
+export async function getPublicShare(
+  code: string,
+  options?: { trackView?: boolean }
+): Promise<PublicShareDetail> {
   const headers = new Headers()
   const token = getViewerToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const res = await fetch(`/api/v1/shares/public/${encodeURIComponent(code)}`, { headers })
+  const query = options?.trackView === false ? '?track_view=false' : ''
+  const res = await fetch(`/api/v1/shares/public/${encodeURIComponent(code)}${query}`, { headers })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     throw new SharePublicError(res.status, data.detail || data.message || `加载失败 (${res.status})`)

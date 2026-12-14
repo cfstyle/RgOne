@@ -70,7 +70,13 @@ def extract_used_services(payload_json: str) -> List[Dict[str, str]]:
     return result
 
 
-def serialize_summary(row: SharedSnapshot, request: Request, *, include_owner: bool = False) -> Dict[str, Any]:
+def serialize_summary(
+    row: SharedSnapshot,
+    request: Request,
+    *,
+    include_owner: bool = False,
+    include_services: bool = True,
+) -> Dict[str, Any]:
     data: Dict[str, Any] = {
         "short_code": row.short_code,
         "share_url": share_url(request, row.short_code),
@@ -84,7 +90,7 @@ def serialize_summary(row: SharedSnapshot, request: Request, *, include_owner: b
         "expires_at": to_utc_iso(row.expires_at),
         "created_at": to_utc_iso(row.created_at),
         "updated_at": to_utc_iso(row.updated_at),
-        "used_services": extract_used_services(row.payload_json),
+        "used_services": extract_used_services(row.payload_json) if include_services else [],
     }
     if include_owner:
         data.update({

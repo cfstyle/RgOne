@@ -15,6 +15,8 @@ import OneLogo from '@/components/OneLogo.vue'
 import { MdButton, useToast } from '@/components/m3'
 import ShareRichContent from '@/components/share/ShareRichContent.vue'
 import {
+  formatPrimaryDepartment,
+  formatShareTimestamp,
   getPublicShare,
   likePublicShare,
   SharePublicError,
@@ -123,10 +125,8 @@ function goUseSame() {
   router.push(hasServices ? '/capabilities' : '/quickstart')
 }
 
-const formattedCreatedAt = computed(() => {
-  if (!detail.value?.created_at) return ''
-  return new Date(detail.value.created_at).toLocaleString('zh-CN', { hour12: false })
-})
+const primaryDepartment = computed(() => formatPrimaryDepartment(detail.value?.department))
+const formattedCreatedAt = computed(() => formatShareTimestamp(detail.value?.created_at))
 const watermarkText = computed(() => {
   if (!detail.value) return ''
   const who = detail.value.emp_name || detail.value.emp_no || '行内员工'
@@ -157,7 +157,7 @@ onMounted(() => {
           <div class="brand-icon"><OneLogo :size="20" /></div>
         </router-link>
         <div class="topbar-right">
-          <MdButton variant="text" size="sm" @click="router.push('/quickstart')">了解 One工作台</MdButton>
+          <MdButton variant="text" size="sm" @click="router.push('/')">了解 One工作台</MdButton>
         </div>
       </div>
     </header>
@@ -191,14 +191,13 @@ onMounted(() => {
           <header class="snapshot-head">
             <div class="share-doc-badge head-badge">
               <Sparkles :size="13" />
-              <span>AI 分析成果快照</span>
+              <span>One工作台 · AI 分析成果</span>
             </div>
             <h1 class="snapshot-title">{{ detail.title }}</h1>
             <div class="snapshot-author-row">
               <p class="snapshot-author">
                 由 <strong>{{ detail.emp_name || detail.emp_no }}</strong>
-                <span v-if="detail.department">（{{ detail.department }}）</span>
-                使用 One工作台 生成 · <span class="tabular-nums">{{ formattedCreatedAt }}</span>
+                <span v-if="primaryDepartment">（{{ primaryDepartment }}）</span>
               </p>
               <div class="snapshot-head-metrics" data-export-hide>
                 <span class="head-metric-chip tabular-nums" title="浏览次数">
@@ -217,11 +216,12 @@ onMounted(() => {
                 </button>
               </div>
             </div>
+            <p v-if="formattedCreatedAt" class="snapshot-time tabular-nums">{{ formattedCreatedAt }}</p>
             <div v-if="detail.description" class="snapshot-desc">{{ detail.description }}</div>
           </header>
 
           <div v-if="detail.payload?.question" class="share-doc-question snapshot-question">
-            <span class="share-doc-q-pill">原始提问</span>
+            <span class="share-doc-q-pill">提问</span>
             <span>{{ detail.payload.question }}</span>
           </div>
 

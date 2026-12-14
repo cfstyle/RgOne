@@ -5,6 +5,7 @@ import { AdaptiveModal, MdButton, MdInput, MdSelect, MdSwitch, useToast, type Se
 import {
   buildShareCopyText,
   createShare,
+  formatShareTimestamp,
   polishShareDraft,
   submitShareToCase,
   type ShareAccessScope,
@@ -41,6 +42,8 @@ const polishedMarkdown = ref('')
 const descriptionEdited = ref(false)
 const prePolishTitle = ref('')
 const prePolishDescription = ref('')
+const previewTimestamp = ref('')
+const lastCreatedSnapshot = ref<{ key: string; summary: ShareSummary } | null>(null)
 const submitting = ref(false)
 const submittingCase = ref(false)
 const exporting = ref(false)
@@ -82,12 +85,14 @@ watch(
       descriptionEdited.value = false
       prePolishTitle.value = ''
       prePolishDescription.value = ''
+      previewTimestamp.value = formatShareTimestamp(new Date())
+      lastCreatedSnapshot.value = null
     }
   },
   { immediate: true }
 )
 
-const todayLabel = computed(() => new Date().toISOString().slice(0, 10))
+const watermarkDate = computed(() => previewTimestamp.value.slice(0, 10).replace(/\//g, '-'))
 
 function computeExpiresAt(): string | null {
   if (expiryPreset.value === 'never') return null
@@ -97,10 +102,23 @@ function computeExpiresAt(): string | null {
 
 const effectiveMarkdown = computed(() => (polished.value ? polishedMarkdown.value : (props.draft?.markdown || '')))
 const busy = computed(() => submitting.value || submittingCase.value || exporting.value || polishing.value)
+const currentSnapshotKey = computed(() => JSON.stringify({
+  title: title.value.trim(),
+  description: description.value.trim(),
+  question: showQuestion.value ? (props.draft?.question || '') : '',
+  markdown: effectiveMarkdown.value,
+  access_scope: accessScope.value,
+  expiry: expiryPreset.value,
+  charts: (props.draft?.charts || []).map(c => c.id),
+  used_services: (props.draft?.used_services || []).map(s => s.id),
+}))
 
-async function createCurrentSnapshot(cleanTitle: string): Promise<ShareSummary> {
+async function ensureSnapshot(cleanTitle: string): Promise<ShareSummary> {
   if (!props.draft) throw new Error('分享内容为空')
-  return createShare({
+  if (lastCreatedSnapshot.value && lastCreatedSnapshot.value.key === currentSnapshotKey.value) {
+    return lastCreatedSnapshot.value.summary
+  }
+  const summary = await createShare({
     title: cleanTitle,
     description: description.value.trim(),
     payload: {
@@ -112,6 +130,8 @@ async function createCurrentSnapshot(cleanTitle: string): Promise<ShareSummary> 
     access_scope: accessScope.value,
     expires_at: computeExpiresAt(),
   })
+  lastCreatedSnapshot.value = { key: currentSnapshotKey.value, summary }
+  return summary
 }
 
 async function handlePolish() {
@@ -171,7 +191,7 @@ async function handleCreateAndCopy() {
   }
   submitting.value = true
   try {
-    const created = await createCurrentSnapshot(cleanTitle)
+    const created = await ensureSnapshot(cleanTitle)
     await copyToClipboard(buildShareCopyText(created.title, created.share_url))
     toast.success(`短链已生成并复制：${created.share_url}`)
     emit('created', created)
@@ -192,7 +212,7 @@ async function handleSubmitToCase() {
   }
   submittingCase.value = true
   try {
-    const created = await createCurrentSnapshot(cleanTitle)
+    const created = await ensureSnapshot(cleanTitle)
     await submitShareToCase(created.short_code)
     toast.success('已投稿至案例中心，待管理员审核后发布')
     emit('created', created)
@@ -296,7 +316,7 @@ async function handleExportLongPng() {
       <div class="composer-preview-wrap">
         <div ref="previewRef" class="share-doc-card preview-canvas">
           <div class="share-doc-watermark preview-watermark" aria-hidden="true">
-            {{ auth.empName || auth.empNo || '行内员工' }} · {{ todayLabel }}
+            {{ auth.empName || auth.empNo || '行内员工' }} · {{ watermarkDate }}
           </div>
           <header class="preview-header">
             <div class="share-doc-badge preview-badge">
@@ -304,9 +324,8 @@ async function handleExportLongPng() {
               <span>One工作台 · AI 分析成果</span>
             </div>
             <h3 class="preview-title">{{ title || '未命名分享' }}</h3>
-            <p class="preview-meta">
-              由 {{ auth.empName || auth.empNo || '同事' }} 使用 One工作台 生成 · {{ todayLabel }}
-            </p>
+            <p class="preview-author">由 <strong>{{ auth.empName || auth.empNo || '同事' }}</strong></p>
+            <p class="preview-time tabular-nums">{{ previewTimestamp }}</p>
             <p v-if="description.trim()" class="preview-desc">{{ description }}</p>
           </header>
 
@@ -350,132 +369,4 @@ async function handleExportLongPng() {
   </AdaptiveModal>
 </template>
 
-<style scoped>
-.composer-grid {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  gap: 16px;
-  align-items: start;
-}
-
-@media (max-width: 780px) {
-  .composer-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.composer-form {
-  display: grid;
-  gap: 12px;
-}
-
-.field-block {
-  display: grid;
-  gap: 6px;
-}
-
-.field-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.polish-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.desc-textarea {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--md-sys-color-outline);
-  background: var(--md-sys-color-surface);
-  color: var(--md-sys-color-on-surface);
-  font: inherit;
-  font-size: 13px;
-  resize: vertical;
-}
-
-.services-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.svc-tag {
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
-}
-
-.composer-preview-wrap {
-  max-height: 62vh;
-  overflow-y: auto;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: 14px;
-  background: #f8fafc;
-}
-
-.preview-canvas {
-  padding: 20px;
-  gap: 14px;
-}
-
-.preview-watermark {
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 22px;
-}
-
-.preview-badge {
-  font-size: 11.5px;
-}
-
-.preview-title {
-  margin: 6px 0 4px;
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.preview-meta {
-  margin: 0;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.preview-desc {
-  margin: 8px 0 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #f8fafc;
-  font-size: 13px;
-  color: #334155;
-}
-
-.preview-question {
-  padding: 8px 12px;
-  font-size: 13px;
-}
-
-.preview-md {
-  font-size: 13.5px;
-}
-
-.preview-footer {
-  font-size: 11.5px;
-}
-</style>
+<style scoped src="@/styles/shareComposer.css"></style>

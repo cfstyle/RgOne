@@ -694,11 +694,13 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 36px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .models-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 18px;
 }
 
@@ -707,6 +709,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .model-card-header {
@@ -893,6 +897,8 @@ onMounted(() => {
   display: flex;
   gap: 20px;
   padding: 24px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .step-badge-col {
@@ -937,6 +943,12 @@ onMounted(() => {
 .step-card-content {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
+}
+
+.tab-pane {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .step-card-header {
@@ -1122,6 +1134,7 @@ onMounted(() => {
 /* Step 3 Tabs & Items */
 .config-tabs-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 20px;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
@@ -1209,7 +1222,10 @@ onMounted(() => {
 .f-value-box {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .field-code {
@@ -1219,6 +1235,9 @@ onMounted(() => {
   background-color: var(--md-sys-color-surface-container-lowest);
   border-radius: 6px;
   color: var(--md-sys-color-on-surface);
+  max-width: 100%;
+  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .f-copy-btn {
@@ -1303,6 +1322,9 @@ onMounted(() => {
   font-size: 13px;
   color: var(--md-sys-color-on-surface);
   line-height: 1.5;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .patch-dl-btn {
@@ -1546,5 +1568,74 @@ onMounted(() => {
 
 .compact-two-lines {
   gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .home-guide-view {
+    gap: 24px;
+  }
+
+  .step-card {
+    padding: 16px 14px;
+    gap: 12px;
+  }
+
+  .step-badge-col {
+    width: 28px;
+  }
+
+  .step-num-badge {
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
+  }
+
+  .installer-strip,
+  .logged-key-strip,
+  .verify-trigger-strip,
+  .compact-key-bar,
+  .gui-field-row,
+  .p-step-row {
+    padding: 12px;
+    gap: 10px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .inst-meta,
+  .login-gate-info,
+  .f-info,
+  .compact-key-left {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .key-strip-bottom,
+  .compact-key-actions,
+  .patch-preview-head-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .chunk-copy-group {
+    padding-left: 0;
+    border-left: 0;
+    width: 100%;
+  }
+
+  .step-card button,
+  .step-card a {
+    max-width: 100%;
+    white-space: normal;
+    word-break: break-word;
+    text-align: left;
+  }
+
+  .guide-link {
+    min-height: 36px;
+    padding: 6px 10px;
+    line-height: 1.4;
+  }
 }
 </style>

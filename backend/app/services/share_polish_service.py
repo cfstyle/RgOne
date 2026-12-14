@@ -49,18 +49,21 @@ def _load_gateway_and_key(employee: Employee, db: Session) -> tuple[str, str, st
 
 
 def _parse_polish_json(raw_text: str) -> Dict[str, Any]:
-    cleaned = (raw_text or "").strip()
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw_text or "", flags=re.IGNORECASE).strip()
     fence = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", cleaned, re.IGNORECASE)
     if fence:
         cleaned = fence.group(1).strip()
-    for candidate in (cleaned, (re.search(r"\{[\s\S]*\}", cleaned) or [None])[0]):
-        if candidate:
-            try:
-                obj = json.loads(candidate)
-                if isinstance(obj, dict):
-                    return obj
-            except Exception:
-                pass
+    m = re.search(r"\{[\s\S]*\}", cleaned)
+    candidates = [cleaned] + ([m.group(0)] if m else [])
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
     raise HTTPException(status_code=502, detail="AI 返回格式异常，请重试")
 
 

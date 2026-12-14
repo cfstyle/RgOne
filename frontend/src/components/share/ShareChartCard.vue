@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
-import { Download, Maximize2, Minimize2 } from 'lucide-vue-next'
+import { Download, Maximize2, Minimize2, X } from 'lucide-vue-next'
+import { useToast } from '@/components/m3'
 import type { ShareChartItem } from '@/api/shares'
 import { sanitizeShareChartOption } from '@/utils/sanitizeChartOption'
 
@@ -17,6 +18,8 @@ const hostRef = ref<HTMLElement | null>(null)
 const fullscreen = ref(false)
 const isNarrow = ref(false)
 const renderError = ref('')
+const mobilePreviewUrl = ref('')
+const toast = useToast()
 let instance: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
 
@@ -151,13 +154,43 @@ function handleResize() {
   instance?.resize()
 }
 
+function dataUrlToBlob(dataUrl: string): Blob {
+  const parts = dataUrl.split(',')
+  const header = parts[0] || ''
+  const base64 = parts[1] || ''
+  const mimeMatch = header.match(/data:([^;]+)/)
+  const mime = mimeMatch?.[1] || 'image/png'
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return new Blob([bytes], { type: mime })
+}
+
 function saveSinglePng() {
   if (!instance) return
   const url = instance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' })
-  const link = document.createElement('a')
-  link.download = `${(props.chart.title || 'chart').replace(/[<>:"/\\|?*]/g, '_').slice(0, 64)}.png`
-  link.href = url
-  link.click()
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    mobilePreviewUrl.value = url
+    return
+  }
+  try {
+    const blob = dataUrlToBlob(url)
+    const blobUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.download = `${(props.chart.title || 'chart').replace(/[<>:"/\\|?*]/g, '_').slice(0, 64)}.png`
+    link.href = blobUrl
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+    toast.success('已保存图表 PNG')
+  } catch {
+    mobilePreviewUrl.value = url
+    toast.info('请长按或右键图片保存')
+  }
 }
 
 async function toggleFullscreen() {
@@ -168,6 +201,10 @@ async function toggleFullscreen() {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && mobilePreviewUrl.value) {
+    mobilePreviewUrl.value = ''
+    return
+  }
   if (e.key === 'Escape' && fullscreen.value) {
     fullscreen.value = false
     void nextTick().then(() => {
@@ -236,6 +273,27 @@ onBeforeUnmount(() => {
         </span>
       </div>
     </section>
+
+    <div
+      v-if="mobilePreviewUrl"
+      class="mobile-png-overlay"
+      @click.self="mobilePreviewUrl = ''"
+    >
+      <div class="mobile-png-sheet">
+        <div class="mobile-png-head">
+          <span>长按图片保存或转发</span>
+          <button
+            type="button"
+            class="mobile-png-close"
+            aria-label="关闭图片预览"
+            @click="mobilePreviewUrl = ''"
+          >
+            <X :size="16" />
+          </button>
+        </div>
+        <img :src="mobilePreviewUrl" :alt="chart.title || '图表高清图片'" class="mobile-png-img" />
+      </div>
+    </div>
   </div>
 </template>
 
@@ -360,5 +418,60 @@ onBeforeUnmount(() => {
   .share-chart-card {
     padding: 10px 6px;
   }
+}
+
+.mobile-png-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  background: rgba(15, 23, 42, 0.72);
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-png-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 88vh;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #0f172a;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.mobile-png-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.mobile-png-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mobile-png-img {
+  width: 100%;
+  max-height: 76vh;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #ffffff;
+  -webkit-touch-callout: default;
 }
 </style>

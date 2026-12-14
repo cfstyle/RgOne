@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   Copy,
   ExternalLink,
@@ -25,13 +25,20 @@ import ShareEditModal from './ShareEditModal.vue'
 
 defineProps<{ embed?: boolean }>()
 
+const PAGE_SIZE = 20
+
 const toast = useToast()
 const loading = ref(false)
+const loadingMore = ref(false)
 const items = ref<ShareSummary[]>([])
+const page = ref(1)
+const total = ref(0)
 const keyword = ref('')
 const statusFilter = ref<'all' | 'active' | 'revoked'>('all')
 const editingItem = ref<ShareSummary | null>(null)
 const submittingCode = ref<string | null>(null)
+
+const hasMore = computed(() => items.value.length < total.value)
 
 const statusOptions: SelectOption[] = [
   { label: '全部状态', value: 'all' },
@@ -39,21 +46,44 @@ const statusOptions: SelectOption[] = [
   { label: '已撤销', value: 'revoked' },
 ]
 
-async function refresh() {
-  loading.value = true
+async function fetchPage(targetPage: number, append: boolean) {
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loading.value = true
+  }
   try {
     const res = await listMyShares({
       q: keyword.value,
       status: statusFilter.value,
-      page: 1,
-      page_size: 50,
+      page: targetPage,
+      page_size: PAGE_SIZE,
     })
-    items.value = res.items
+    total.value = res.total
+    page.value = res.page
+    if (append) {
+      const seen = new Set(items.value.map(item => item.short_code))
+      const incoming = res.items.filter(item => !seen.has(item.short_code))
+      items.value = [...items.value, ...incoming]
+    } else {
+      items.value = res.items
+    }
   } catch (err: unknown) {
     toast.error(err instanceof Error ? err.message : '加载我的分享失败')
   } finally {
     loading.value = false
+    loadingMore.value = false
   }
+}
+
+async function refresh() {
+  page.value = 1
+  await fetchPage(1, false)
+}
+
+async function loadMore() {
+  if (loading.value || loadingMore.value || !hasMore.value) return
+  await fetchPage(page.value + 1, true)
 }
 
 async function handleCopy(item: ShareSummary) {
@@ -191,6 +221,21 @@ onMounted(() => {
           </div>
         </div>
       </MdCard>
+    </div>
+
+    <div v-if="total > 0" class="load-more-bar">
+      <MdButton
+        v-if="hasMore"
+        variant="tonal"
+        size="sm"
+        :disabled="loading || loadingMore"
+        @click="loadMore"
+      >
+        <span class="tabular-nums">
+          {{ loadingMore ? '加载中…' : `加载更多（已显示 ${items.length} / 共 ${total} 条）` }}
+        </span>
+      </MdButton>
+      <span v-else class="all-loaded-tip tabular-nums">已显示全部 {{ total }} 条</span>
     </div>
 
     <ShareEditModal :item="editingItem" @close="editingItem = null" @saved="refresh" />
@@ -362,6 +407,17 @@ onMounted(() => {
 
 .spin-icon {
   animation: wb-spin 1s linear infinite;
+}
+
+.load-more-bar {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.all-loaded-tip {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 @keyframes wb-spin {

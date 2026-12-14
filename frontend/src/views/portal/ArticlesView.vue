@@ -65,7 +65,7 @@ async function viewArticle(id: number) {
     const match = md.match(/\/s\/([A-Za-z0-9_-]{6,16})/)
     if (match?.[1] && md.includes('[[RGONE_CHART:')) {
       try {
-        const snap = await getPublicShare(match[1])
+        const snap = await getPublicShare(match[1], { trackView: false })
         if (currentArticle.value?.id === id) {
           articleCharts.value = snap.payload?.charts || []
         }
@@ -79,6 +79,14 @@ async function viewArticle(id: number) {
   } finally {
     loadingDetail.value = false
   }
+}
+
+function sanitizeFallbackMarkdown(md: string): string {
+  if (!md || !md.includes('[[RGONE_CHART:')) return md
+  return md.replace(
+    /\n*\[\[RGONE_CHART:[^\]]+\]\]\n*/g,
+    '\n\n> 📊 **交互图表**：当前暂不可加载，可点击文末分析快照链接查看完整交互图表。\n\n'
+  )
 }
 
 function handleBack() {
@@ -129,7 +137,7 @@ onMounted(() => {
           :charts="articleCharts"
           markdown-class="sheet-body"
         />
-        <div v-else class="sheet-body" v-html="renderSafeMarkdown(currentArticle.content_md)" />
+        <div v-else class="sheet-body" v-html="renderSafeMarkdown(sanitizeFallbackMarkdown(currentArticle.content_md))" />
       </article>
     </div>
 
