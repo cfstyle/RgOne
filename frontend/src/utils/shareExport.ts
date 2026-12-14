@@ -1,7 +1,96 @@
 import * as echarts from 'echarts'
 import { toBlob } from 'html-to-image'
 
-export type LongImageExportOutcome = 'copied' | 'downloaded'
+export type LongImageExportOutcome = 'copied' | 'downloaded' | 'downloaded-compressed'
+
+export const MAX_WECOM_IMAGE_BYTES = Math.floor(1.85 * 1024 * 1024)
+const JPEG_QUALITIES = [0.9, 0.84, 0.78] as const
+const FALLBACK_PIXEL_RATIOS = [1.5, 1.25, 1.0] as const
+
+function toJpegFilename(filename: string): string {
+  return /\.png$/i.test(filename) ? filename.replace(/\.png$/i, '.jpg') : `${filename}.jpg`
+}
+
+async function renderContainerPng(container: HTMLElement, pixelRatio: number): Promise<Blob> {
+  let blob: Blob | null = null
+  try {
+    blob = await toBlob(container, {
+      pixelRatio,
+      backgroundColor: '#ffffff',
+    })
+  } catch {
+    blob = await toBlob(container, {
+      pixelRatio,
+      backgroundColor: '#ffffff',
+      skipFonts: true,
+    })
+  }
+  if (!blob) {
+    throw new Error('长图生成失败，请重试')
+  }
+  return blob
+}
+
+async function drawBlobToWhiteCanvas(blob: Blob): Promise<HTMLCanvasElement> {
+  const canvas = document.createElement('canvas')
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(blob)
+    try {
+      canvas.width = bitmap.width
+      canvas.height = bitmap.height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('Canvas 2D 上下文不可用')
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(bitmap, 0, 0)
+      return canvas
+    } finally {
+      bitmap.close()
+    }
+  }
+
+  const objUrl = URL.createObjectURL(blob)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error('图片解码失败'))
+      el.src = objUrl
+    })
+    canvas.width = img.naturalWidth || img.width
+    canvas.height = img.naturalHeight || img.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas 2D 上下文不可用')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0)
+    return canvas
+  } finally {
+    URL.revokeObjectURL(objUrl)
+  }
+}
+
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  return new Promise(resolve => {
+    canvas.toBlob(resolve, 'image/jpeg', quality)
+  })
+}
+
+async function compressPngToJpeg(pngBlob: Blob): Promise<{ blob: Blob | null; fitted: boolean }> {
+  const canvas = await drawBlobToWhiteCanvas(pngBlob)
+  let smallest: Blob | null = null
+  for (const quality of JPEG_QUALITIES) {
+    const jpg = await canvasToJpegBlob(canvas, quality)
+    if (!jpg) continue
+    if (!smallest || jpg.size < smallest.size) {
+      smallest = jpg
+    }
+    if (jpg.size <= MAX_WECOM_IMAGE_BYTES) {
+      return { blob: jpg, fitted: true }
+    }
+  }
+  return { blob: smallest, fitted: false }
+}
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
@@ -107,31 +196,44 @@ export async function exportElementToLongPng(
     })
 
     await waitForImagesAndFrame(createdImgs)
-    const pixelRatio = resolvePixelRatio(container)
+    const baseRatio = resolvePixelRatio(container)
+    const pngBlob = await renderContainerPng(container, baseRatio)
 
-    let blob: Blob | null = null
-    try {
-      blob = await toBlob(container, {
-        pixelRatio,
-        backgroundColor: '#ffffff',
-      })
-    } catch {
-      blob = await toBlob(container, {
-        pixelRatio,
-        backgroundColor: '#ffffff',
-        skipFonts: true,
-      })
-    }
-    if (!blob) {
-      throw new Error('长图生成失败，请重试')
+    if (pngBlob.size <= MAX_WECOM_IMAGE_BYTES) {
+      if (options.copyToClipboardFirst) {
+        const copied = await tryCopyBlobToClipboard(pngBlob)
+        if (copied) return 'copied'
+      }
+      downloadBlob(pngBlob, filename)
+      return 'downloaded'
     }
 
-    if (options.copyToClipboardFirst) {
-      const copied = await tryCopyBlobToClipboard(blob)
-      if (copied) return 'copied'
+    let bestBlob: Blob = pngBlob
+    const firstPass = await compressPngToJpeg(pngBlob)
+    if (firstPass.blob && firstPass.blob.size < bestBlob.size) {
+      bestBlob = firstPass.blob
     }
-    downloadBlob(blob, filename)
-    return 'downloaded'
+    if (firstPass.fitted && firstPass.blob) {
+      downloadBlob(firstPass.blob, toJpegFilename(filename))
+      return 'downloaded-compressed'
+    }
+
+    for (const ratio of FALLBACK_PIXEL_RATIOS) {
+      if (ratio >= baseRatio) continue
+      const scaledPng = await renderContainerPng(container, ratio)
+      const pass = await compressPngToJpeg(scaledPng)
+      if (pass.blob && pass.blob.size < bestBlob.size) {
+        bestBlob = pass.blob
+      }
+      if (pass.fitted && pass.blob) {
+        downloadBlob(pass.blob, toJpegFilename(filename))
+        return 'downloaded-compressed'
+      }
+    }
+
+    const isJpeg = bestBlob.type === 'image/jpeg'
+    downloadBlob(bestBlob, isJpeg ? toJpegFilename(filename) : filename)
+    return isJpeg ? 'downloaded-compressed' : 'downloaded'
   } finally {
     for (let i = restorations.length - 1; i >= 0; i -= 1) {
       restorations[i]?.()

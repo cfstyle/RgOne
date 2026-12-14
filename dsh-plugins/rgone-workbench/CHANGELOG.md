@@ -1,5 +1,9 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.23 (2026-12-14)
+
+- 重构 `shareCollector.cjs` 的 `createChartRegistry()`，在精确指纹外新增归一化标题指纹与系列数据签名两层语义去重，彻底消除 `tool-call` 产出的 ECharts 与正文 ```` ```echarts ```` 代码块因字段精简/顺序差异导致的重复图表，并保留先注册工具图表的完整 `option` 与 `summary` 指标胶囊。
+
 ## v1.0.22 (2026-12-14)
 
 - 修复多轮会话点击历史轮次「分享成果」串到最后一轮及单轮多步骤截断问题：`shareTrigger.cjs` 采集页面按钮序号 `buttonIndex` / `buttonCount`；`shareCollector.cjs` 新增 `buildOrderedTurns` 按 `location.turn` 或 `isUserRole` 完整切分轮次并按「ID/Turn 匹配 → 文本锚点 → DOM 按钮序号对齐 → 末轮兜底」4 级定位。

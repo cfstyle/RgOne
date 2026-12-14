@@ -112,7 +112,13 @@ async function handleExportLongImage() {
       filename: `${safeName}.png`,
       copyToClipboardFirst: true,
     })
-    toast.success(outcome === 'copied' ? '高清长图已复制到剪贴板' : '已自动下载高清长图 PNG')
+    toast.success(
+      outcome === 'copied'
+        ? '高清长图已复制到剪贴板'
+        : outcome === 'downloaded-compressed'
+          ? '已保存适配企微的高清长图'
+          : '已自动下载高清长图 PNG'
+    )
   } catch (err: unknown) {
     toast.error(err instanceof Error ? err.message : '导出长图失败')
   } finally {

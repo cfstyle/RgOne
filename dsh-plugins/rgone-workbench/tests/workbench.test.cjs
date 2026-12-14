@@ -1725,3 +1725,66 @@ test('single-turn without location.turn collects all trailing assistant-steps an
   assert.equal(draft.charts.length, 1)
   assert.equal(draft.charts[0].title, '完整步骤图表')
 })
+
+test('chart dedupe: tool-call chart with summary & extra fields deduplicates with inline echarts block by title/series signature', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+  const toolOption = {
+    title: { text: '对公存款月度趋势（TOP3）' },
+    tooltip: { trigger: 'axis' },
+    grid: { left: 40, right: 20 },
+    xAxis: { type: 'category', data: ['1月', '2月', '3月'] },
+    yAxis: { type: 'value' },
+    series: [{ type: 'bar', name: '余额', data: [{ value: 120 }, { value: 150 }, { value: 180 }] }],
+  }
+  const inlineOption = {
+    xAxis: { type: 'category', data: ['1月', '2月', '3月'] },
+    series: [{ data: [120, 150, 180], type: 'bar' }],
+    yAxis: { type: 'value' },
+    title: { text: '对公存款月度趋势 TOP3' },
+  }
+  const nodes = new Map([
+    ['u1', { key: 'u1', kind: 'user', location: { turn: 1 }, data: { text: '查询对公存款月度趋势' } }],
+    ['t1', {
+      key: 't1',
+      kind: 'tool-call',
+      location: { turn: 1 },
+      data: {
+        toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+        result: {
+          structuredContent: {
+            artifact_type: 'rgone.echarts.v1',
+            title: '对公存款月度趋势（TOP3）',
+            echarts_option: toolOption,
+            summary: { peak: '180亿', mom: '+20%' },
+          },
+        },
+      },
+    }],
+    ['a1', {
+      key: 'a1',
+      kind: 'assistant-step',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: {
+        messageId: 'msg-dedupe',
+        blocks: [{
+          type: 'markdown',
+          text: [
+            '## 对公存款分析',
+            '```echarts',
+            JSON.stringify(inlineOption),
+            '```',
+            '以上为详细趋势。',
+          ].join('\n'),
+        }],
+      },
+    }],
+  ])
+
+  const draft = collectTurnFromProps({ messageId: 'msg-dedupe' }, { chatState: { order: ['u1', 't1', 'a1'], nodes } })
+  assert.equal(draft.charts.length, 1)
+  assert.equal(draft.charts[0].id, 'chart-1')
+  assert.deepEqual(draft.charts[0].summary, { peak: '180亿', mom: '+20%' })
+  assert.equal(draft.charts[0].option.tooltip.trigger, 'axis')
+  assert.equal(draft.markdown, '## 对公存款分析\n\n[[RGONE_CHART:chart-1]]\n\n以上为详细趋势。')
+})

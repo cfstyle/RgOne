@@ -162,6 +162,7 @@ export function polishShareDraft(body: {
   markdown: string
   title: string
   chart_ids: string[]
+  charts?: Array<{ id: string; title: string }>
 }): Promise<SharePolishResponse> {
   return request<SharePolishResponse>('/shares/polish', {
     method: 'POST',

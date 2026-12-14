@@ -164,15 +164,62 @@ function parseMarkdownFenceChart(lang, code) {
   return undefined
 }
 
+function normalizeChartTitle(title) {
+  if (typeof title !== 'string') return ''
+  const cleaned = title
+    .toLowerCase()
+    .replace(/[\s()（）[\]【】:：\-—·.,，。!！?？]/g, '')
+  if (!cleaned || cleaned === '交互式图表') return ''
+  return cleaned
+}
+
+function buildSeriesDataSignature(option) {
+  if (!isRecord(option) || !Array.isArray(option.series) || option.series.length === 0) return ''
+  const parts = []
+  for (const s of option.series) {
+    if (!isRecord(s)) continue
+    const type = typeof s.type === 'string' ? s.type.trim().toLowerCase() : ''
+    const rawData = Array.isArray(s.data) ? s.data : []
+    const vals = rawData.map((item) => {
+      if (isRecord(item) && 'value' in item) return item.value ?? null
+      return item ?? null
+    })
+    parts.push(`${type}:${JSON.stringify(vals)}`)
+  }
+  return parts.length > 0 ? parts.join('|') : ''
+}
+
 function createChartRegistry() {
   const charts = []
   const fpToId = new Map()
+  const titleToId = new Map()
+  const seriesToId = new Map()
+
   const register = (chart) => {
     if (!chart || !chart.option) return null
     const fp = JSON.stringify(chart.option)
-    if (fpToId.has(fp)) return fpToId.get(fp)
+    const titleKey = normalizeChartTitle(chart.title)
+    const seriesKey = buildSeriesDataSignature(chart.option)
+
+    const existingId = fpToId.get(fp)
+      || (titleKey ? titleToId.get(titleKey) : null)
+      || (seriesKey ? seriesToId.get(seriesKey) : null)
+
+    if (existingId) {
+      const existingChart = charts.find(c => c.id === existingId)
+      if (existingChart && !existingChart.summary && chart.summary) {
+        existingChart.summary = chart.summary
+      }
+      if (!fpToId.has(fp)) fpToId.set(fp, existingId)
+      if (titleKey && !titleToId.has(titleKey)) titleToId.set(titleKey, existingId)
+      if (seriesKey && !seriesToId.has(seriesKey)) seriesToId.set(seriesKey, existingId)
+      return existingId
+    }
+
     const id = `chart-${charts.length + 1}`
     fpToId.set(fp, id)
+    if (titleKey) titleToId.set(titleKey, id)
+    if (seriesKey) seriesToId.set(seriesKey, id)
     charts.push({
       id,
       title: chart.title || '交互式图表',

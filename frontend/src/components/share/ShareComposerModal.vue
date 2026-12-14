@@ -152,6 +152,7 @@ async function handlePolish() {
       markdown: rawMd,
       title: title.value.trim(),
       chart_ids: (props.draft.charts || []).map(c => c.id),
+      charts: (props.draft.charts || []).map(c => ({ id: c.id, title: c.title })),
     })
     polishedMarkdown.value = res.markdown
     polished.value = true
@@ -233,7 +234,13 @@ async function handleExportLongPng() {
       filename: `${safeName}.png`,
       copyToClipboardFirst: true,
     })
-    toast.success(outcome === 'copied' ? '高清长图已复制到剪贴板' : '已自动下载高清长图 PNG')
+    toast.success(
+      outcome === 'copied'
+        ? '高清长图已复制到剪贴板'
+        : outcome === 'downloaded-compressed'
+          ? '已保存适配企微的高清长图'
+          : '已自动下载高清长图 PNG'
+    )
   } catch (err: unknown) {
     toast.error(err instanceof Error ? err.message : '长图导出失败')
   } finally {

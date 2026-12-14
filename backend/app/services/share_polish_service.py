@@ -22,7 +22,7 @@ _SYSTEM_PROMPT = (
     "必须严格遵守：\n"
     "1. 严禁编造、删改或重新计算任何数字、金额、百分比、日期、指标名称与业务事实；\n"
     "2. 剔除对话客套话与过程性废话，将冗长无分段的文字拆分为结构清晰的 Markdown（核心结论摘要 + 分级标题 + 简洁要点/表格 + 关键数据加粗）；\n"
-    "3. 若原文包含 [[RGONE_CHART:xxx]] 占位符，必须原样保留在对应章节位置，不得改名或丢失；\n"
+    "3. 根据每个图表的标题语义，将对应的 [[RGONE_CHART:xxx]] 独占一行穿插编排到最匹配的章节正文下方（即使原文未写占位符也要按语义插入）；严禁改名、遗漏或全部堆在文末；\n"
     "4. 同时给出精炼的 title（<=40字）与 1~2 句核心导读 description（<=160字）。\n"
     "只输出严格 JSON 对象，不要附加任何解释或 Markdown 代码块包裹："
     '{"title":"...","description":"...","markdown":"..."}'
@@ -75,13 +75,39 @@ def _ensure_chart_placeholders(markdown: str, chart_ids: List[str]) -> str:
     return result.strip()
 
 
+def _merge_chart_refs(body: SharePolishRequest) -> tuple[List[str], List[str]]:
+    merged_ids: List[str] = []
+    title_by_id: Dict[str, str] = {}
+    for ref in body.charts or []:
+        cid = (ref.id or "").strip()
+        if not cid:
+            continue
+        if cid not in title_by_id:
+            merged_ids.append(cid)
+            title_by_id[cid] = (ref.title or "").strip()
+    for raw_id in body.chart_ids or []:
+        cid = (raw_id or "").strip()
+        if not cid:
+            continue
+        if cid not in title_by_id:
+            merged_ids.append(cid)
+            title_by_id[cid] = ""
+    lines = [
+        f"- [[RGONE_CHART:{cid}]]：{title_by_id[cid] or '交互式图表'}"
+        for cid in merged_ids
+    ]
+    return merged_ids, lines
+
+
 async def polish_share_draft(body: SharePolishRequest, employee: Employee, db: Session) -> Dict[str, str]:
     if len(body.markdown.encode("utf-8")) > _MAX_POLISH_BYTES:
         raise HTTPException(status_code=413, detail="待排版正文超过 100KB 上限")
     endpoint, model, api_key = _load_gateway_and_key(employee, db)
+    merged_ids, chart_lines = _merge_chart_refs(body)
+    charts_block = "\n".join(chart_lines) if chart_lines else "（无）"
     user_prompt = (
         f"当前标题：{body.title or '（待拟定）'}\n原始提问：{body.question or '（无）'}\n"
-        f"需保留的图表占位符 ID：{', '.join(body.chart_ids) if body.chart_ids else '（无）'}\n\n分析原文：\n{body.markdown}"
+        f"需穿插编排的图表清单：\n{charts_block}\n\n分析原文：\n{body.markdown}"
     )
     payload = {
         "model": model,
@@ -105,5 +131,5 @@ async def polish_share_draft(body: SharePolishRequest, employee: Employee, db: S
     return {
         "title": str(parsed.get("title") or body.title or "AI 分析成果").strip()[:40],
         "description": str(parsed.get("description") or "").strip()[:160],
-        "markdown": _ensure_chart_placeholders(str(parsed.get("markdown") or body.markdown), body.chart_ids),
+        "markdown": _ensure_chart_placeholders(str(parsed.get("markdown") or body.markdown), merged_ids),
     }

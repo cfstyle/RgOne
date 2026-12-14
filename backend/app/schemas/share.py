@@ -48,11 +48,17 @@ class ShareSubmitCaseRequest(BaseModel):
     tags: Optional[List[str]] = None
 
 
+class SharePolishChartRef(BaseModel):
+    id: str = Field(..., min_length=1, max_length=128)
+    title: str = Field(default="", max_length=256)
+
+
 class SharePolishRequest(BaseModel):
     question: str = Field(default="", max_length=8000)
     markdown: str = Field(..., min_length=1)
     title: str = Field(default="", max_length=128)
     chart_ids: List[str] = Field(default_factory=list)
+    charts: List[SharePolishChartRef] = Field(default_factory=list)
 
 
 class InternalShareCreateRequest(BaseModel):

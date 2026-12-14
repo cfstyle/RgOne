@@ -363,6 +363,7 @@ def test_polish_share_draft_requires_key_and_restores_missing_chart_placeholders
             "markdown": "好的，我来帮你分析……[[RGONE_CHART:chart-1]]……[[RGONE_CHART:chart-2]]",
             "title": "分析对公存款趋势",
             "chart_ids": ["chart-1", "chart-2"],
+            "charts": [{"id": "chart-1", "title": "对公存款趋势"}],
         },
     )
     assert res.status_code == 200, res.text
@@ -371,6 +372,9 @@ def test_polish_share_draft_requires_key_and_restores_missing_chart_placeholders
     assert captured["headers"]["Authorization"] == "Bearer sk-polish-test-key"
     assert captured["json"]["model"] == "DeepSeek-Test"
     assert captured["json"]["temperature"] == 0.2
+    user_prompt = captured["json"]["messages"][1]["content"]
+    assert "[[RGONE_CHART:chart-1]]：对公存款趋势" in user_prompt
+    assert "[[RGONE_CHART:chart-2]]" in user_prompt
     assert data["title"] == "对公存款结构复盘"
     assert "对公存款余额稳步提升" in data["description"]
     assert "[[RGONE_CHART:chart-1]]" in data["markdown"]
