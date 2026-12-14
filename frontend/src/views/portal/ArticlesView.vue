@@ -9,7 +9,10 @@ import {
   ArrowLeft,
 } from 'lucide-vue-next'
 import { api } from '@/api'
+import { getPublicShare, type ShareChartItem } from '@/api/shares'
+import ShareRichContent from '@/components/share/ShareRichContent.vue'
 import { renderSafeMarkdown } from '@/utils/safeMarkdown'
+import '@/styles/shareCard.css'
 
 export interface ArticleItem {
   id: number
@@ -32,9 +35,10 @@ const loading = ref(false)
 
 // 当前正在查看的文章详情
 const currentArticle = ref<ArticleItem | null>(null)
+const articleCharts = ref<ShareChartItem[]>([])
 const loadingDetail = ref(false)
 
-const categories = ['全部', '入门指南', '提效秘籍', '代码实践', '风控合规']
+const categories = ['全部', '实战案例', '入门指南', '提效秘籍', '代码实践', '风控合规']
 
 async function loadArticles() {
   loading.value = true
@@ -51,10 +55,24 @@ async function loadArticles() {
 
 async function viewArticle(id: number) {
   loadingDetail.value = true
+  articleCharts.value = []
   try {
     const res = await api.getArticleDetail(id) as { data?: ArticleItem }
     currentArticle.value = res.data || null
     window.scrollTo({ top: 0, behavior: 'smooth' })
+
+    const md = currentArticle.value?.content_md || ''
+    const match = md.match(/\/s\/([A-Za-z0-9_-]{6,16})/)
+    if (match?.[1] && md.includes('[[RGONE_CHART:')) {
+      try {
+        const snap = await getPublicShare(match[1])
+        if (currentArticle.value?.id === id) {
+          articleCharts.value = snap.payload?.charts || []
+        }
+      } catch {
+        articleCharts.value = []
+      }
+    }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : '加载详情失败'
     alert(msg)
@@ -65,6 +83,7 @@ async function viewArticle(id: number) {
 
 function handleBack() {
   currentArticle.value = null
+  articleCharts.value = []
   loadArticles()
 }
 
@@ -104,7 +123,13 @@ onMounted(() => {
           <strong>摘要：</strong>{{ currentArticle.summary }}
         </div>
 
-        <div class="sheet-body" v-html="renderSafeMarkdown(currentArticle.content_md)" />
+        <ShareRichContent
+          v-if="articleCharts.length && currentArticle.content_md.includes('[[RGONE_CHART:')"
+          :markdown="currentArticle.content_md"
+          :charts="articleCharts"
+          markdown-class="sheet-body"
+        />
+        <div v-else class="sheet-body" v-html="renderSafeMarkdown(currentArticle.content_md)" />
       </article>
     </div>
 
@@ -440,6 +465,17 @@ onMounted(() => {
   color: var(--md-sys-color-on-surface);
 }
 
+:deep(.sheet-body.share-doc-markdown) {
+  color: var(--md-sys-color-on-surface);
+}
+
+:deep(.sheet-body.share-doc-markdown .md-h1),
+:deep(.sheet-body.share-doc-markdown .md-h2),
+:deep(.sheet-body.share-doc-markdown .md-h3),
+:deep(.sheet-body.share-doc-markdown .md-h4) {
+  color: var(--md-sys-color-on-surface);
+}
+
 :deep(.md-h1) {
   font-size: 24px;
   font-weight: 800;
@@ -528,5 +564,38 @@ onMounted(() => {
   font-size: 12px;
   color: var(--md-sys-color-outline);
   margin-top: 6px;
+}
+
+:deep(.md-hr) {
+  border: 0;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  margin: 18px 0;
+}
+
+:deep(.md-table-wrap) {
+  width: 100%;
+  overflow-x: auto;
+  margin: 18px 0;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 10px;
+}
+
+:deep(.md-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+:deep(.md-table th),
+:deep(.md-table td) {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  text-align: left;
+}
+
+:deep(.md-table th) {
+  background-color: var(--md-sys-color-surface-container);
+  font-weight: 600;
 }
 </style>

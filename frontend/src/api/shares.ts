@@ -122,6 +122,22 @@ export function deleteShare(code: string): Promise<{ deleted: boolean; short_cod
   })
 }
 
+export interface SubmitShareToCaseResult {
+  article_id: number
+  title: string
+  review_status: string
+}
+
+export function submitShareToCase(
+  code: string,
+  body?: { category?: string; tags?: string[] }
+): Promise<SubmitShareToCaseResult> {
+  return request<SubmitShareToCaseResult>(`/shares/${encodeURIComponent(code)}/submit-case`, {
+    method: 'POST',
+    body: JSON.stringify(body || {}),
+  })
+}
+
 function getViewerToken(): string {
   return localStorage.getItem('rgone_emp_token') || localStorage.getItem('rgone_admin_token') || ''
 }

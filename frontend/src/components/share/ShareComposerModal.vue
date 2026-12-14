@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ImageDown, Link2, Sparkles } from 'lucide-vue-next'
-import { AdaptiveModal, MdButton, MdInput, MdSelect, useToast, type SelectOption } from '@/components/m3'
+import { ImageDown, Link2, Send, Sparkles } from 'lucide-vue-next'
+import { AdaptiveModal, MdButton, MdInput, MdSelect, MdSwitch, useToast, type SelectOption } from '@/components/m3'
 import {
   buildShareCopyText,
   createShare,
+  submitShareToCase,
   type ShareAccessScope,
   type ShareDraft,
   type ShareSummary,
@@ -32,7 +33,9 @@ const title = ref('')
 const description = ref('')
 const accessScope = ref<ShareAccessScope>('intranet')
 const expiryPreset = ref<'never' | '7d' | '30d'>('never')
+const hideQuestion = ref(false)
 const submitting = ref(false)
+const submittingCase = ref(false)
 const exporting = ref(false)
 const previewRef = ref<HTMLElement | null>(null)
 
@@ -65,6 +68,7 @@ watch(
       description.value = ''
       accessScope.value = 'intranet'
       expiryPreset.value = 'never'
+      hideQuestion.value = false
     }
   },
   { immediate: true }
@@ -78,8 +82,26 @@ function computeExpiresAt(): string | null {
   return new Date(Date.now() + days * 86_400_000).toISOString()
 }
 
+const busy = computed(() => submitting.value || submittingCase.value || exporting.value)
+
+async function createCurrentSnapshot(cleanTitle: string): Promise<ShareSummary> {
+  if (!props.draft) throw new Error('分享内容为空')
+  return createShare({
+    title: cleanTitle,
+    description: description.value.trim(),
+    payload: {
+      question: hideQuestion.value ? '' : (props.draft.question || ''),
+      markdown: props.draft.markdown || '',
+      charts: props.draft.charts || [],
+      used_services: props.draft.used_services || [],
+    },
+    access_scope: accessScope.value,
+    expires_at: computeExpiresAt(),
+  })
+}
+
 async function handleCreateAndCopy() {
-  if (!props.draft) return
+  if (!props.draft || busy.value) return
   const cleanTitle = title.value.trim()
   if (!cleanTitle) {
     toast.warning('请填写分享标题')
@@ -87,18 +109,7 @@ async function handleCreateAndCopy() {
   }
   submitting.value = true
   try {
-    const created = await createShare({
-      title: cleanTitle,
-      description: description.value.trim(),
-      payload: {
-        question: props.draft.question || '',
-        markdown: props.draft.markdown || '',
-        charts: props.draft.charts || [],
-        used_services: props.draft.used_services || [],
-      },
-      access_scope: accessScope.value,
-      expires_at: computeExpiresAt(),
-    })
+    const created = await createCurrentSnapshot(cleanTitle)
     await copyToClipboard(buildShareCopyText(created.title, created.share_url))
     toast.success(`短链已生成并复制：${created.share_url}`)
     emit('created', created)
@@ -107,6 +118,27 @@ async function handleCreateAndCopy() {
     toast.error(err instanceof Error ? err.message : '创建分享失败')
   } finally {
     submitting.value = false
+  }
+}
+
+async function handleSubmitToCase() {
+  if (!props.draft || busy.value) return
+  const cleanTitle = title.value.trim()
+  if (!cleanTitle) {
+    toast.warning('请填写分享标题')
+    return
+  }
+  submittingCase.value = true
+  try {
+    const created = await createCurrentSnapshot(cleanTitle)
+    await submitShareToCase(created.short_code)
+    toast.success('已投稿至案例中心，待管理员审核后发布')
+    emit('created', created)
+    emit('update:modelValue', false)
+  } catch (err: unknown) {
+    toast.error(err instanceof Error ? err.message : '投稿失败')
+  } finally {
+    submittingCase.value = false
   }
 }
 
@@ -134,7 +166,7 @@ async function handleExportLongPng() {
     title="分享 AI 分析成果"
     description="一键生成行内可交互短链或 2 倍高清长图，让同事直达分析结论"
     max-width="1080px"
-    @update:model-value="val => !submitting && !exporting && emit('update:modelValue', val)"
+    @update:model-value="val => !busy && emit('update:modelValue', val)"
   >
     <div v-if="draft" class="composer-grid">
       <div class="composer-form">
@@ -163,6 +195,11 @@ async function handleExportLongPng() {
           <MdSelect v-model="expiryPreset" :options="expiryOptions" />
         </div>
 
+        <div v-if="draft.question" class="switch-row">
+          <span class="field-label">隐藏原始提问栏</span>
+          <MdSwitch v-model="hideQuestion" />
+        </div>
+
         <div v-if="draft.used_services?.length" class="services-strip">
           <span class="field-label">本轮使用的 MCP 能力</span>
           <div class="services-tags">
@@ -188,7 +225,7 @@ async function handleExportLongPng() {
             <p v-if="description.trim()" class="preview-desc">{{ description }}</p>
           </header>
 
-          <div v-if="draft.question" class="share-doc-question preview-question">
+          <div v-if="!hideQuestion && draft.question" class="share-doc-question preview-question">
             <span class="share-doc-q-pill">提问</span>
             <span>{{ draft.question }}</span>
           </div>
@@ -209,14 +246,18 @@ async function handleExportLongPng() {
     </div>
 
     <template #actions>
-      <MdButton variant="text" :disabled="submitting || exporting" @click="emit('update:modelValue', false)">
+      <MdButton variant="text" :disabled="busy" @click="emit('update:modelValue', false)">
         取消
       </MdButton>
-      <MdButton variant="tonal" :disabled="submitting || exporting || !draft" @click="handleExportLongPng">
+      <MdButton variant="tonal" :disabled="busy || !draft" @click="handleExportLongPng">
         <ImageDown :size="15" />
         <span>{{ exporting ? '生成长图中…' : '导出高清长图' }}</span>
       </MdButton>
-      <MdButton :disabled="submitting || exporting || !draft" @click="handleCreateAndCopy">
+      <MdButton variant="outlined" :disabled="busy || !draft" @click="handleSubmitToCase">
+        <Send :size="15" />
+        <span>{{ submittingCase ? '投稿中…' : '投稿到案例' }}</span>
+      </MdButton>
+      <MdButton :disabled="busy || !draft" @click="handleCreateAndCopy">
         <Link2 :size="15" />
         <span>{{ submitting ? '生成中…' : '生成并复制短链' }}</span>
       </MdButton>
@@ -252,6 +293,13 @@ async function handleExportLongPng() {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .desc-textarea {

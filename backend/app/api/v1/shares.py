@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Dict, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -14,12 +14,13 @@ from backend.app.api.deps import get_current_admin, get_current_employee, securi
 from backend.app.core.database import get_db
 from backend.app.models.employee import Employee
 from backend.app.models.shared_snapshot import SharedSnapshot
-from backend.app.schemas.share import ShareCreateRequest, ShareUpdateRequest
+from backend.app.schemas.share import ShareCreateRequest, ShareSubmitCaseRequest, ShareUpdateRequest
 from backend.app.services.share_service import (
     generate_unique_short_code,
     load_accessible_public_share,
     require_owner_or_admin,
     serialize_summary,
+    submit_share_to_case,
     to_naive_utc,
     validate_and_dump_payload,
 )
@@ -139,6 +140,16 @@ async def delete_share(
     db.delete(row)
     db.commit()
     return {"deleted": True, "short_code": code}
+
+
+@router.post("/{code}/submit-case", status_code=status.HTTP_201_CREATED, summary="将分享快照一键投稿至案例中心")
+async def submit_share_case(
+    code: str,
+    body: Optional[ShareSubmitCaseRequest] = Body(default=None),
+    employee: Employee = Depends(get_current_employee),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return submit_share_to_case(code, employee, body or ShareSubmitCaseRequest(), db)
 
 
 @router.get("/public/{code}", summary="公开/受控读取分享快照")

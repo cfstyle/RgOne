@@ -7,6 +7,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   ShieldOff,
   Trash2,
 } from 'lucide-vue-next'
@@ -15,6 +16,7 @@ import {
   buildShareCopyText,
   deleteShare,
   listMyShares,
+  submitShareToCase,
   updateShare,
   type ShareSummary,
 } from '@/api/shares'
@@ -29,6 +31,7 @@ const items = ref<ShareSummary[]>([])
 const keyword = ref('')
 const statusFilter = ref<'all' | 'active' | 'revoked'>('all')
 const editingItem = ref<ShareSummary | null>(null)
+const submittingCode = ref<string | null>(null)
 
 const statusOptions: SelectOption[] = [
   { label: '全部状态', value: 'all' },
@@ -78,6 +81,19 @@ async function handleDelete(item: ShareSummary) {
     await refresh()
   } catch (err: unknown) {
     toast.error(err instanceof Error ? err.message : '删除失败')
+  }
+}
+
+async function handleSubmitCase(item: ShareSummary) {
+  if (submittingCode.value) return
+  submittingCode.value = item.short_code
+  try {
+    await submitShareToCase(item.short_code)
+    toast.success('已投稿至案例中心，待管理员审核后发布')
+  } catch (err: unknown) {
+    toast.error(err instanceof Error ? err.message : '投稿失败')
+  } finally {
+    submittingCode.value = null
   }
 }
 
@@ -150,6 +166,15 @@ onMounted(() => {
               <ExternalLink :size="13" />
               <span>打开</span>
             </a>
+            <button
+              type="button"
+              class="act-btn"
+              :disabled="item.is_revoked || Boolean(item.is_expired) || submittingCode === item.short_code"
+              @click="handleSubmitCase(item)"
+            >
+              <Send :size="13" />
+              <span>{{ submittingCode === item.short_code ? '投稿中…' : '投稿' }}</span>
+            </button>
             <button type="button" class="act-btn" @click="editingItem = item">
               <Pencil :size="13" />
               <span>编辑</span>
@@ -328,6 +353,11 @@ onMounted(() => {
 
 .act-btn.danger {
   color: var(--md-sys-color-error);
+}
+
+.act-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .spin-icon {

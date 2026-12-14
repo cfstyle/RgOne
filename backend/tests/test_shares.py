@@ -6,6 +6,7 @@ import pytest
 
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
+from backend.app.models.article import Article
 from backend.app.models.shared_snapshot import SharedSnapshot
 
 
@@ -239,3 +240,66 @@ def test_payload_exceeding_2mb_is_rejected(client, emp_headers):
         json={"title": "超大载荷", "payload": _sample_payload(markdown=oversized_md)},
     )
     assert resp.status_code == 413
+
+
+def test_submit_share_to_case_success_and_duplicate_guard(client, db_session, emp_headers, colleague_headers, admin_headers):
+    payload = _sample_payload(
+        markdown="## 核心结论\n\n[[RGONE_CHART:chart-1]]\n\n投放结构显著优化。",
+    )
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "对公贷款实战复盘", "description": "", "payload": payload},
+    )
+    assert res.status_code == 201
+    code = res.json()["short_code"]
+
+    # 他人无权投稿
+    forbidden = client.post(f"/api/v1/shares/{code}/submit-case", headers=colleague_headers, json={})
+    assert forbidden.status_code == 403
+
+    # 本人投稿成功，进入 pending 队列
+    submit = client.post(f"/api/v1/shares/{code}/submit-case", headers=emp_headers)
+    assert submit.status_code == 201, submit.text
+    data = submit.json()
+    assert data["title"] == "对公贷款实战复盘"
+    assert data["review_status"] == "pending"
+    article_id = data["article_id"]
+
+    art = db_session.query(Article).filter(Article.id == article_id).first()
+    assert art is not None
+    assert art.category == "实战案例"
+    assert art.is_published is False
+    assert art.review_status == "pending"
+    assert "核心结论" in art.summary
+    assert "[[RGONE_CHART:chart-1]]" in art.content_md
+    assert f"[查看交互式分析快照](/s/{code})" in art.content_md
+    assert "多源数据库查询" in art.tags
+
+    # 同一员工对同一短链重复投稿被拦截返回 409
+    dup = client.post(f"/api/v1/shares/{code}/submit-case", headers=emp_headers, json={})
+    assert dup.status_code == 409
+    assert "无需重复提交" in dup.json()["detail"]
+
+    # 管理员审核通过后可公开访问且仍禁止重复投稿
+    approve = client.post(
+        f"/api/v1/admin/articles/{article_id}/review",
+        headers=admin_headers,
+        json={"action": "approve", "comment": "优质实战案例"},
+    )
+    assert approve.status_code == 200
+    assert approve.json()["is_published"] is True
+
+    dup_after_publish = client.post(f"/api/v1/shares/{code}/submit-case", headers=emp_headers, json={})
+    assert dup_after_publish.status_code == 409
+
+    # 撤销后禁止投稿
+    res2 = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "已撤销不可投稿", "payload": _sample_payload()},
+    )
+    code2 = res2.json()["short_code"]
+    client.patch(f"/api/v1/shares/{code2}", headers=emp_headers, json={"is_revoked": True})
+    revoked_submit = client.post(f"/api/v1/shares/{code2}/submit-case", headers=emp_headers, json={})
+    assert revoked_submit.status_code == 410

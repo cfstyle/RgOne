@@ -41,3 +41,8 @@ class ShareUpdateRequest(BaseModel):
     access_scope: Optional[AccessScope] = None
     expires_at: Optional[datetime] = None
     is_revoked: Optional[bool] = None
+
+
+class ShareSubmitCaseRequest(BaseModel):
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = "实战案例"
+    tags: Optional[List[str]] = None

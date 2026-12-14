@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,9 +14,10 @@ from backend.app.core.config import settings
 from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.core.security import decode_access_token
 from backend.app.models.admin_user import AdminUser
+from backend.app.models.article import Article
 from backend.app.models.employee import Employee
 from backend.app.models.shared_snapshot import SharedSnapshot
-from backend.app.schemas.share import SharePayloadModel
+from backend.app.schemas.share import SharePayloadModel, ShareSubmitCaseRequest
 
 # 避开易混淆字符 0/O/1/l/I
 _SHORT_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -175,3 +177,110 @@ def load_accessible_public_share(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return row
+
+
+def _extract_plain_summary(markdown: str, limit: int = 120) -> str:
+    text = re.sub(r"```[\s\S]*?```", " ", markdown or "")
+    text = re.sub(r"\[\[RGONE_CHART:[A-Za-z0-9_-]+\]\]", " ", text)
+    text = re.sub(r"!\[[^\]]*\]\([^)]+\)", " ", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"[#>*`~|_]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
+
+
+def _merge_case_tags(
+    requested_tags: Optional[List[str]],
+    used_services: List[Dict[str, str]],
+    max_items: int = 6,
+) -> str:
+    merged: List[str] = []
+    seen: set[str] = set()
+    for raw in [*(requested_tags or []), *(svc.get("name", "") for svc in used_services)]:
+        clean = str(raw or "").strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            merged.append(clean)
+        if len(merged) >= max_items:
+            break
+    # Ensure serialized JSON stays within Article.tags String(256)
+    while merged and len(json.dumps(merged, ensure_ascii=False)) > 256:
+        merged.pop()
+    return json.dumps(merged, ensure_ascii=False)
+
+
+def submit_share_to_case(
+    code: str,
+    employee: Employee,
+    body: ShareSubmitCaseRequest,
+    db: Session,
+) -> Dict[str, Any]:
+    row = db.query(SharedSnapshot).filter(SharedSnapshot.short_code == code).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="分享不存在")
+    if row.emp_no != employee.emp_no:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权投稿他人的分享")
+    if row.is_revoked or is_expired(row):
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="该分享已撤销或已过期，无法投稿")
+
+    snapshot_link = f"/s/{row.short_code}"
+    snapshot_marker = f"({snapshot_link})"
+    duplicate = (
+        db.query(Article.id)
+        .filter(
+            Article.author_emp_no == employee.emp_no,
+            Article.review_status.in_(["pending", "published"]),
+            Article.content_md.contains(snapshot_marker),
+        )
+        .first()
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该分享已投稿至案例中心，无需重复提交",
+        )
+
+    try:
+        payload = json.loads(row.payload_json or "{}")
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+
+    markdown = str(payload.get("markdown") or "").strip()
+    question = str(payload.get("question") or "").strip()
+    used_services = extract_used_services(row.payload_json)
+
+    parts: List[str] = []
+    if question:
+        quoted = "\n".join(f"> {line}" if idx > 0 else f"> **提问**：{line}" for idx, line in enumerate(question.splitlines()))
+        parts.append(quoted)
+    if markdown:
+        parts.append(markdown)
+    parts.append(f"[查看交互式分析快照]({snapshot_link})")
+    content_md = "\n\n".join(parts)
+
+    summary = (row.description or "").strip()[:512] or _extract_plain_summary(markdown, 120)
+    category = (body.category or "实战案例").strip()[:64] or "实战案例"
+    author_name = (employee.name or "").strip()[:64] or employee.emp_no
+
+    art = Article(
+        title=(row.title or "AI 分析成果")[:256],
+        summary=summary or None,
+        category=category,
+        tags=_merge_case_tags(body.tags, used_services, max_items=6),
+        content_md=content_md,
+        author_emp_no=employee.emp_no,
+        author_name=author_name,
+        is_pinned=False,
+        is_published=False,
+        review_status="pending",
+    )
+    db.add(art)
+    db.commit()
+    db.refresh(art)
+    return {
+        "article_id": art.id,
+        "title": art.title,
+        "review_status": art.review_status,
+    }
