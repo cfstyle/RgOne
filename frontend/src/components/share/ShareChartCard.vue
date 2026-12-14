@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { Download, Maximize2, Minimize2 } from 'lucide-vue-next'
 import type { ShareChartItem } from '@/api/shares'
+import { sanitizeShareChartOption } from '@/utils/sanitizeChartOption'
 
 const props = withDefaults(
   defineProps<{
@@ -52,9 +53,10 @@ function initChart() {
   instance = null
   try {
     instance = echarts.init(hostRef.value)
+    const safeOption = sanitizeShareChartOption(props.chart.option)
     instance.setOption({
       backgroundColor: '#ffffff',
-      ...props.chart.option,
+      ...safeOption,
     }, true)
   } catch (err: unknown) {
     renderError.value = err instanceof Error ? err.message : '图表渲染失败'

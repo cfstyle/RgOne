@@ -179,6 +179,15 @@ def test_revoke_expiry_and_not_found_responses(client, db_session, emp_headers):
     assert pub_expired.status_code == 410
     assert "已撤销或已过期" in pub_expired.json()["detail"]
 
+    # 已过期的分享不应出现在 status=active 的“我的分享”列表中
+    active_mine = client.get("/api/v1/shares/mine", headers=emp_headers, params={"status": "active"})
+    assert active_mine.status_code == 200
+    assert all(item["short_code"] != code for item in active_mine.json()["items"])
+
+    all_mine = client.get("/api/v1/shares/mine", headers=emp_headers, params={"status": "all"})
+    assert all_mine.status_code == 200
+    assert any(item["short_code"] == code and item["is_expired"] is True for item in all_mine.json()["items"])
+
 
 def test_mine_list_owner_admin_permissions_and_delete(client, emp_headers, colleague_headers, admin_headers):
     res = client.post(

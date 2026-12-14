@@ -80,7 +80,11 @@ async def list_my_shares(
         kw = f"%{q.strip()}%"
         query = query.filter(or_(SharedSnapshot.title.ilike(kw), SharedSnapshot.description.ilike(kw)))
     if status_filter == "active":
-        query = query.filter(SharedSnapshot.is_revoked.is_(False))
+        now = datetime.utcnow()
+        query = query.filter(
+            SharedSnapshot.is_revoked.is_(False),
+            or_(SharedSnapshot.expires_at.is_(None), SharedSnapshot.expires_at > now),
+        )
     elif status_filter == "revoked":
         query = query.filter(SharedSnapshot.is_revoked.is_(True))
 

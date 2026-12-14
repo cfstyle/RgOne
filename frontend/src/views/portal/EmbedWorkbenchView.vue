@@ -50,6 +50,9 @@ function onEmbedActivated() {
 }
 
 function onEmbedMessage(event: MessageEvent) {
+  if (typeof window !== 'undefined' && window.parent && window.parent !== window && event.source !== window.parent) {
+    return
+  }
   if (event.data?.type === 'rgone:workbench:activated') {
     syncTilesPoll()
     refreshTilesIfDue(false)

@@ -1,7 +1,8 @@
-const { createElement: h } = require('react')
+const { createElement: h, useEffect, useRef } = require('react')
 const { sendShareDraft } = require('./protocol.cjs')
 const { collectTurnFromProps } = require('./shareCollector.cjs')
 
+const STYLE_ELEMENT_ID = 'rgone-share-action-style'
 const actionStyles = `
 .rgone-share-action-btn {
   display: inline-flex;
@@ -22,6 +23,16 @@ const actionStyles = `
 }
 `
 
+function ensureShareActionStyles() {
+  if (typeof document === 'undefined' || !document.head) return
+  if (typeof document.getElementById === 'function' && document.getElementById(STYLE_ELEMENT_ID)) return
+  if (typeof document.createElement !== 'function') return
+  const styleEl = document.createElement('style')
+  styleEl.id = STYLE_ELEMENT_ID
+  styleEl.textContent = actionStyles
+  document.head.appendChild(styleEl)
+}
+
 function ShareIcon({ size = 14 } = {}) {
   return h('svg', {
     width: size,
@@ -41,14 +52,34 @@ function ShareIcon({ size = 14 } = {}) {
   h('line', { x1: 6.3, y1: 9.9, x2: 11.7, y2: 12.6 }))
 }
 
+function HookSnapshotReader({ hook, snapshotRef }) {
+  snapshotRef.current = hook(state => state)
+  return null
+}
+
 function ShareActionButton(props) {
+  const convSnapshotRef = useRef(undefined)
+  const chatSnapshotRef = useRef(undefined)
+
+  useEffect(() => {
+    ensureShareActionStyles()
+  }, [])
+
   const handleClick = () => {
-    const draft = collectTurnFromProps(props)
+    const draft = collectTurnFromProps(props, {
+      convState: convSnapshotRef.current,
+      chatState: chatSnapshotRef.current,
+    })
     props.onShareDraft?.(draft)
   }
 
   return h('span', null,
-    h('style', null, actionStyles),
+    typeof props.useConversation === 'function'
+      ? h(HookSnapshotReader, { hook: props.useConversation, snapshotRef: convSnapshotRef })
+      : null,
+    typeof props.useChat === 'function'
+      ? h(HookSnapshotReader, { hook: props.useChat, snapshotRef: chatSnapshotRef })
+      : null,
     h('button', {
       type: 'button',
       className: 'rgone-share-action-btn',
@@ -128,6 +159,9 @@ function createShareBridge(ctx, pluginId = 'rgone-workbench') {
 }
 
 module.exports = {
+  STYLE_ELEMENT_ID,
+  ensureShareActionStyles,
+  HookSnapshotReader,
   ShareActionButton,
   openMainWorkbench,
   createShareBridge,

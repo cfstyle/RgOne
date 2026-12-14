@@ -142,17 +142,23 @@ function parseMarkdownFenceChart(lang, code) {
   return undefined
 }
 
-function extractChartsFromMarkdown(markdown) {
-  if (typeof markdown !== 'string' || !markdown) return []
-  const charts = []
-  const fenceRe = /```(echarts|json)\s*\r?\n([\s\S]*?)```/gi
-  let match
-  while ((match = fenceRe.exec(markdown)) !== null) {
-    const lang = match[1].toLowerCase()
-    const parsed = parseMarkdownFenceChart(lang, match[2])
-    if (parsed) charts.push(parsed)
+function extractChartsFromMarkdown(markdown) { return extractAndStripChartsFromMarkdown(markdown).charts }
+
+function extractAndStripChartsFromMarkdown(markdown) {
+  if (typeof markdown !== 'string' || !markdown) {
+    return { charts: [], cleanedMarkdown: typeof markdown === 'string' ? markdown : '' }
   }
-  return charts
+  const charts = []
+  const cleaned = markdown
+    .replace(/```(echarts|json)\s*\r?\n([\s\S]*?)```/gi, (fullMatch, rawLang, code) => {
+      const parsed = parseMarkdownFenceChart(rawLang.toLowerCase(), code)
+      if (!parsed) return fullMatch
+      charts.push(parsed)
+      return ''
+    })
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return { charts, cleanedMarkdown: cleaned }
 }
 
 function extractServiceFromToolName(rawName) {
@@ -313,18 +319,9 @@ function buildSuggestedTitle(question, markdown, charts) {
   return raw.replace(/[`*_>#]/g, '').trim().slice(0, 60) || 'AI 分析成果'
 }
 
-function callHookSafely(fn) {
-  if (typeof fn !== 'function') return undefined
-  try {
-    return fn()
-  } catch {
-    return undefined
-  }
-}
-
-function collectTurnFromProps(props = {}) {
-  const convState = callHookSafely(props.useConversation)
-  const chatState = callHookSafely(props.useChat)
+function collectTurnFromProps(props = {}, snapshots = {}) {
+  const convState = snapshots?.convState
+  const chatState = snapshots?.chatState
   const messageId = props.messageId ?? props.message?.id ?? null
 
   const turnCtx = findTurnContext(convState, messageId)
@@ -377,9 +374,11 @@ function collectTurnFromProps(props = {}) {
     if (artifact) addChart(artifact)
   }
 
-  for (const mdChart of extractChartsFromMarkdown(markdown)) {
+  const extracted = extractAndStripChartsFromMarkdown(markdown)
+  for (const mdChart of extracted.charts) {
     addChart(mdChart)
   }
+  markdown = extracted.cleanedMarkdown
 
   return {
     suggested_title: buildSuggestedTitle(question, markdown, charts),
@@ -394,5 +393,6 @@ module.exports = {
   collectTurnFromProps,
   extractServiceFromToolName,
   extractChartsFromMarkdown,
+  extractAndStripChartsFromMarkdown,
   parseToolArtifact,
 }

@@ -11,6 +11,12 @@ function makeReactStub() {
       if (typeof type === 'function') return type(props ?? {})
       return { type, props: props ?? {}, children }
     },
+    useRef(initial) {
+      return { current: initial }
+    },
+    useEffect(fn) {
+      if (typeof fn === 'function') fn()
+    },
   }
 }
 
@@ -25,7 +31,7 @@ function makeClientRequire(reactStub) {
   }
 }
 
-function loadShareTriggerModule(reactStub = makeReactStub()) {
+function loadShareTriggerModule(reactStub = makeReactStub(), extraGlobals = {}) {
   const exports = {}
   const module = { exports }
   const source = readFileSync(join(__dirname, '../src/shareTrigger.cjs'), 'utf8')
@@ -35,6 +41,7 @@ function loadShareTriggerModule(reactStub = makeReactStub()) {
     module,
     setTimeout,
     clearTimeout,
+    ...extraGlobals,
     require: name => {
       if (name === 'react') return reactStub
       if (name === './protocol.cjs') return protocol
@@ -1019,46 +1026,57 @@ test('refreshMcpServer invokes remote.mcpManager.restart and degrades gracefully
   assert.equal(failRes.reason, 'manager_unavailable')
 })
 
-test('shareCollector extracts question, markdown, tool & fence charts, and MCP service names', () => {
+test('shareCollector extracts question, strips chart fences, keeps ordinary json, and extracts MCP services', () => {
   const { collectTurnFromProps } = require('../src/shareCollector.cjs')
 
-  const draft = collectTurnFromProps({
-    messageId: 'msg-2',
-    useConversation: () => ({
-      messages: [
-        { id: 'msg-1', role: 'user', content: '请查询支行存款余额并画柱状图' },
-        {
-          id: 'msg-2',
-          role: 'assistant',
-          content: '### 支行存款分析\n查询完成，分布如下。\n```echarts\n{"xAxis":{"type":"category","data":["A","B"]},"series":[{"type":"line","data":[10,20]}]}\n```',
-          toolCalls: [
-            {
-              name: 'mcp__rgone-hub__db-query_execute_query',
-              result: { rows: 2 },
-            },
-            {
-              name: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
-              result: {
-                structuredContent: {
-                  artifact_type: 'rgone.echarts.v1',
-                  title: '存款柱状图',
-                  echarts_option: {
-                    xAxis: { type: 'category', data: ['一月', '二月'] },
-                    series: [{ type: 'bar', data: [100, 150] }],
-                  },
-                  summary: { total: 250 },
+  const convState = {
+    messages: [
+      { id: 'msg-1', role: 'user', content: '请查询支行存款余额并画柱状图' },
+      {
+        id: 'msg-2',
+        role: 'assistant',
+        content: [
+          '### 支行存款分析',
+          '查询完成，分布如下。',
+          '```echarts',
+          '{"xAxis":{"type":"category","data":["A","B"]},"series":[{"type":"line","data":[10,20]}]}',
+          '```',
+          '普通 JSON 配置示例：',
+          '```json',
+          '{"status":"ok","rows":2}',
+          '```',
+        ].join('\n'),
+        toolCalls: [
+          {
+            name: 'mcp__rgone-hub__db-query_execute_query',
+            result: { rows: 2 },
+          },
+          {
+            name: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+            result: {
+              structuredContent: {
+                artifact_type: 'rgone.echarts.v1',
+                title: '存款柱状图',
+                echarts_option: {
+                  xAxis: { type: 'category', data: ['一月', '二月'] },
+                  series: [{ type: 'bar', data: [100, 150] }],
                 },
+                summary: { total: 250 },
               },
             },
-          ],
-        },
-      ],
-    }),
-  })
+          },
+        ],
+      },
+    ],
+  }
+
+  const draft = collectTurnFromProps({ messageId: 'msg-2' }, { convState })
 
   assert.equal(draft.question, '请查询支行存款余额并画柱状图')
   assert.equal(draft.suggested_title, '支行存款分析')
   assert.match(draft.markdown, /支行存款分析/)
+  assert.ok(!draft.markdown.includes('```echarts'), 'extracted echarts fence should be stripped')
+  assert.ok(draft.markdown.includes('"status":"ok"'), 'ordinary json fence should stay in markdown')
   assert.equal(draft.charts.length, 2)
   assert.equal(draft.charts[0].title, '存款柱状图')
   assert.equal(draft.charts[1].option.series[0].type, 'line')
@@ -1066,6 +1084,98 @@ test('shareCollector extracts question, markdown, tool & fence charts, and MCP s
     draft.used_services.map(s => s.id),
     ['db-query', 'echarts-viz'],
   )
+})
+
+test('ShareActionButton invokes selector hooks only during render and injects style once into document.head', () => {
+  const appendedStyles = []
+  const docStub = {
+    head: {
+      appendChild(el) { appendedStyles.push(el) },
+    },
+    getElementById(id) {
+      return appendedStyles.find(el => el.id === id) || null
+    },
+    createElement(tag) {
+      return { tagName: tag, id: '', textContent: '' }
+    },
+  }
+
+  let renderPhase = false
+  let convHookCalls = 0
+  let chatHookCalls = 0
+  const receivedSelectors = []
+
+  const convSnapshot = {
+    messages: [
+      { id: 'u1', role: 'user', content: '分析本月指标' },
+      { id: 'a1', role: 'assistant', content: '### 本月结论\n增长 10%' },
+    ],
+  }
+  const chatSnapshot = { nodes: [] }
+
+  const useConversation = selector => {
+    assert.equal(renderPhase, true, 'useConversation must only be called during render')
+    convHookCalls += 1
+    receivedSelectors.push(selector)
+    return selector(convSnapshot)
+  }
+  const useChat = selector => {
+    assert.equal(renderPhase, true, 'useChat must only be called during render')
+    chatHookCalls += 1
+    receivedSelectors.push(selector)
+    return selector(chatSnapshot)
+  }
+
+  const refs = []
+  const reactWithHooks = {
+    createElement(type, props, ...children) {
+      if (typeof type === 'function') return type(props ?? {})
+      return { type, props: props ?? {}, children }
+    },
+    useRef(initial) {
+      const ref = { current: initial }
+      refs.push(ref)
+      return ref
+    },
+    useEffect(fn) {
+      if (typeof fn === 'function') fn()
+    },
+  }
+
+  const { ShareActionButton, STYLE_ELEMENT_ID } = loadShareTriggerModule(reactWithHooks, { document: docStub })
+  const sharedDrafts = []
+
+  renderPhase = true
+  const tree1 = ShareActionButton({
+    messageId: 'a1',
+    useConversation,
+    useChat,
+    onShareDraft: draft => sharedDrafts.push(draft),
+  })
+  const tree2 = ShareActionButton({
+    messageId: 'a1',
+    useConversation,
+    useChat,
+    onShareDraft: draft => sharedDrafts.push(draft),
+  })
+  renderPhase = false
+
+  assert.equal(convHookCalls, 2)
+  assert.equal(chatHookCalls, 2)
+  assert.equal(receivedSelectors.every(fn => typeof fn === 'function'), true)
+  assert.equal(appendedStyles.length, 1)
+  assert.equal(appendedStyles[0].id, STYLE_ELEMENT_ID)
+  assert.equal(tree1.children.some(child => child?.type === 'style'), false)
+
+  const buttonEl = tree1.children.find(child => child?.type === 'button')
+  assert.ok(buttonEl)
+  buttonEl.props.onClick()
+  assert.equal(convHookCalls, 2, 'onClick must not invoke useConversation hook')
+  assert.equal(chatHookCalls, 2, 'onClick must not invoke useChat hook')
+  assert.equal(sharedDrafts.length, 1)
+  assert.equal(sharedDrafts[0].question, '分析本月指标')
+  assert.equal(sharedDrafts[0].suggested_title, '本月结论')
+  assert.ok(tree2)
 })
 
 test('RGONE_SHARE_DRAFT protocol and assistant-actions slot bridge work across cold-start handshake', () => {

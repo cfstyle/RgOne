@@ -122,10 +122,6 @@ function handleMessage(event: MessageEvent) {
   if (event.data?.type === WORKBENCH_ACTIVATED_EVENT) {
     syncPolling()
     void refreshAll(false)
-    return
-  }
-  if (event.data?.type === 'RGONE_SHARE_DRAFT' && event.data?.draft) {
-    openShareDraft(event.data.draft as ShareDraft)
   }
 }
 
