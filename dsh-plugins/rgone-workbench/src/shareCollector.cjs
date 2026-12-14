@@ -476,77 +476,192 @@ function collectSnapshotCandidates(convState, chatState) {
   return out
 }
 
-function findTurnContext(snapshot, messageId) {
-  if (!snapshot || typeof snapshot !== 'object') return null
+function extractTurnMarkdown(assistantNodes) {
+  const mdParts = []
+  for (const node of assistantNodes) {
+    if (!isMarkdownCandidateNode(node)) continue
+    extractTextFromNode(node, mdParts)
+  }
+  return mdParts.join('\n\n').trim()
+}
+
+function hasVisibleTurnContent(turn) {
+  const visibleNodes = (turn.assistantNodes || []).filter(n => !isHiddenNode(n))
+  if (visibleNodes.length === 0) return false
+  if (extractTurnMarkdown(visibleNodes)) return true
+  if (collectToolNodes(visibleNodes).length > 0) return true
+  return visibleNodes.some(
+    n => isAssistantRole(n) || ['turn-process', 'model', 'ai'].includes(messageRoleOf(n)),
+  )
+}
+
+function buildOrderedTurns(flat) {
+  if (!Array.isArray(flat) || flat.length === 0) return []
+
+  const hasLocationTurn = flat.some(
+    n => n?.location?.turn !== undefined && n?.location?.turn !== null,
+  )
+  const rawTurns = []
+
+  if (hasLocationTurn) {
+    const groups = new Map()
+    let lastKey = null
+    for (const node of flat) {
+      const turnVal = node?.location?.turn
+      const key = turnVal !== undefined && turnVal !== null ? String(turnVal) : lastKey
+      if (key === null) continue
+      lastKey = key
+      if (!groups.has(key)) {
+        groups.set(key, { turnId: turnVal ?? key, nodes: [] })
+      }
+      groups.get(key).nodes.push(node)
+    }
+    for (const group of groups.values()) {
+      const userMsgs = group.nodes.filter(n => isUserRole(n))
+      const assistantNodes = group.nodes.filter(n => !isUserRole(n))
+      rawTurns.push({
+        turnId: group.turnId,
+        userMsg: userMsgs.length > 0 ? (userMsgs.length === 1 ? userMsgs[0] : userMsgs) : null,
+        assistantNodes,
+        allNodes: group.nodes,
+      })
+    }
+  } else {
+    let current = { turnId: null, userMsg: null, assistantNodes: [], allNodes: [] }
+    for (const node of flat) {
+      if (isUserRole(node)) {
+        if (current.userMsg || current.assistantNodes.length > 0) {
+          rawTurns.push(current)
+          current = { turnId: null, userMsg: node, assistantNodes: [], allNodes: [node] }
+        } else {
+          current.userMsg = node
+          current.allNodes.push(node)
+        }
+      } else {
+        current.assistantNodes.push(node)
+        current.allNodes.push(node)
+      }
+    }
+    if (current.userMsg || current.assistantNodes.length > 0) {
+      rawTurns.push(current)
+    }
+  }
+
+  return rawTurns.filter(hasVisibleTurnContent)
+}
+
+function buildOrderedTurnsFromSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return []
   const flat = extractNodesList(snapshot)
   if (Array.isArray(flat) && flat.length > 0) {
-    let idx = -1
-    if (messageId !== null) {
-      for (let i = flat.length - 1; i >= 0; i -= 1) {
-        if (matchesMessageId(flat[i], messageId)) {
-          idx = i
-          break
-        }
-      }
-    }
-    if (idx < 0) {
-      for (let i = flat.length - 1; i >= 0; i -= 1) {
-        if (!isHiddenNode(flat[i]) && isAssistantRole(flat[i])) {
-          idx = i
-          break
-        }
-      }
-    }
-    if (idx < 0) {
-      for (let i = flat.length - 1; i >= 0; i -= 1) {
-        if (!isHiddenNode(flat[i]) && ['turn-process', 'model', 'ai'].includes(messageRoleOf(flat[i]))) {
-          idx = i
-          break
-        }
-      }
-    }
-    if (idx >= 0) {
-      const targetTurn = flat[idx]?.location?.turn
-      if (targetTurn !== undefined && targetTurn !== null) {
-        const turnNodes = flat.filter(n => n?.location?.turn === targetTurn)
-        const userMsgs = turnNodes.filter(n => isUserRole(n))
-        const assistantNodes = turnNodes.filter(n => !isUserRole(n))
-        return {
-          userMsg: userMsgs.length > 0 ? (userMsgs.length === 1 ? userMsgs[0] : userMsgs) : null,
-          assistantNodes,
-        }
-      }
-      let start = idx
-      while (start > 0 && !isUserRole(flat[start - 1])) start -= 1
-      const userMsg = start > 0 && isUserRole(flat[start - 1]) ? flat[start - 1] : null
-      return { userMsg, assistantNodes: flat.slice(start, idx + 1) }
-    }
+    return buildOrderedTurns(flat)
   }
   const turns = snapshot.turns
   if (Array.isArray(turns) && turns.length > 0) {
-    const matchedTurn = (messageId !== null && turns.find(t => (
-      (t?.id !== undefined && t?.id !== null && String(t.id) === messageId)
-      || matchesMessageId(t?.assistantMessage, messageId)
-      || (Array.isArray(t?.messages) && t.messages.some(m => matchesMessageId(m, messageId)))
-    ))) || turns[turns.length - 1]
-    if (matchedTurn) {
+    const out = []
+    for (const t of turns) {
+      if (!t || typeof t !== 'object') continue
       const assistantNodes = []
-      if (matchedTurn.assistantMessage) assistantNodes.push(matchedTurn.assistantMessage)
-      if (Array.isArray(matchedTurn.messages)) {
-        assistantNodes.push(...matchedTurn.messages.filter(m => !isUserRole(m)))
+      if (t.assistantMessage) assistantNodes.push(t.assistantMessage)
+      if (Array.isArray(t.messages)) {
+        assistantNodes.push(...t.messages.filter(m => !isUserRole(m)))
       }
-      if (Array.isArray(matchedTurn.blocks)) assistantNodes.push({ blocks: matchedTurn.blocks })
-      if (Array.isArray(matchedTurn.toolCalls)) assistantNodes.push({ toolCalls: matchedTurn.toolCalls })
-      const userFromMessages = Array.isArray(matchedTurn.messages)
-        ? matchedTurn.messages.find(m => isUserRole(m))
+      if (Array.isArray(t.blocks)) assistantNodes.push({ blocks: t.blocks })
+      if (Array.isArray(t.toolCalls)) assistantNodes.push({ toolCalls: t.toolCalls })
+      const userFromMessages = Array.isArray(t.messages)
+        ? t.messages.find(m => isUserRole(m))
         : null
-      return {
-        userMsg: matchedTurn.userMessage ?? matchedTurn.request ?? userFromMessages ?? null,
+      const userMsg = t.userMessage ?? t.request ?? userFromMessages ?? null
+      const allNodes = [userMsg, ...assistantNodes].filter(Boolean)
+      const turn = {
+        turnId: t.id ?? t.turnId ?? t.turn ?? null,
+        userMsg,
         assistantNodes,
+        allNodes,
+        rawTurn: t,
       }
+      if (hasVisibleTurnContent(turn)) out.push(turn)
+    }
+    return out
+  }
+  return []
+}
+
+function findTurnContext(snapshot, messageId) {
+  const ordered = buildOrderedTurnsFromSnapshot(snapshot)
+  if (ordered.length === 0) return null
+  if (messageId !== null && messageId !== undefined) {
+    const target = String(messageId)
+    const hit = ordered.find(t => (
+      (t.turnId !== null && t.turnId !== undefined && String(t.turnId) === target)
+      || t.allNodes.some(n => matchesMessageId(n, target))
+    ))
+    if (hit) return hit
+  }
+  return ordered[ordered.length - 1]
+}
+
+function extractPropMatchers(props) {
+  const propIds = []
+  const propTurns = []
+  const seenIds = new Set()
+  const seenTurns = new Set()
+
+  const addId = (val) => {
+    if (val === undefined || val === null || val === '') return
+    const s = String(val)
+    if (!seenIds.has(s)) {
+      seenIds.add(s)
+      propIds.push(s)
     }
   }
-  return null
+  const addTurn = (val) => {
+    if (val === undefined || val === null || val === '') return
+    const s = String(val)
+    if (!seenTurns.has(s)) {
+      seenTurns.add(s)
+      propTurns.push(s)
+    }
+  }
+
+  const objects = [
+    props,
+    props?.message,
+    props?.node,
+    props?.item,
+    props?.entry,
+    props?.data,
+  ].filter(o => o && typeof o === 'object')
+
+  for (const obj of objects) {
+    for (const k of ['messageId', 'message_id', 'id', 'turnId', 'anchorSeq', 'seq', 'key']) {
+      addId(obj[k])
+    }
+    for (const k of ['turn', 'turnIndex']) {
+      addTurn(obj[k])
+    }
+    if (obj.location && typeof obj.location === 'object') {
+      addTurn(obj.location.turn)
+    }
+  }
+
+  const textCandidates = [
+    props?.text,
+    props?.content,
+    props?.markdown,
+    props?.copyText,
+    props?.message?.text,
+    props?.message?.content,
+  ]
+  let anchorText = ''
+  for (const raw of textCandidates) {
+    if (typeof raw === 'string' && raw.trim()) {
+      anchorText = raw.replace(/\s+/g, ' ').trim()
+      break
+    }
+  }
+
+  return { propIds, propTurns, anchorText }
 }
 
 function buildSuggestedTitle(question, markdown, charts) {
@@ -572,11 +687,12 @@ function isMarkdownCandidateNode(node) {
 function collectTurnFromProps(props = {}, snapshots = {}) {
   const convState = snapshots?.convState
   const chatState = snapshots?.chatState
-  const rawMessageId = props.messageId ?? props.message?.messageId ?? props.message?.id ?? props.message?.key ?? props.key ?? props.seq ?? null
-  const messageId = rawMessageId === undefined || rawMessageId === null ? null : String(rawMessageId)
+  const buttonIndex = Number.isInteger(snapshots?.buttonIndex) ? snapshots.buttonIndex : -1
+  const buttonCount = Number.isInteger(snapshots?.buttonCount) ? snapshots.buttonCount : 0
+  const { propIds, propTurns, anchorText } = extractPropMatchers(props)
 
   const candidates = collectSnapshotCandidates(convState, chatState)
-  let turnCtx = null
+  const normalizedEntries = []
   let fallbackSampleNode = null
   for (const candidate of candidates) {
     const normalized = normalizeSnapshot(candidate)
@@ -584,8 +700,70 @@ function collectTurnFromProps(props = {}, snapshots = {}) {
     if (!fallbackSampleNode && Array.isArray(normalized.nodes) && normalized.nodes.length > 0) {
       fallbackSampleNode = normalized.nodes[normalized.nodes.length - 1]
     }
-    turnCtx = findTurnContext(normalized, messageId)
-    if (turnCtx) break
+    const orderedTurns = buildOrderedTurnsFromSnapshot(normalized)
+    if (orderedTurns.length > 0) {
+      normalizedEntries.push({ normalized, orderedTurns })
+    }
+  }
+
+  let turnCtx = null
+
+  // 第 1 级：跨全部 candidate 进行 ID / Turn 精确匹配
+  if (propIds.length > 0 || propTurns.length > 0) {
+    for (const { orderedTurns } of normalizedEntries) {
+      turnCtx = orderedTurns.find((t) => {
+        if (propTurns.length > 0) {
+          const turnVal = t.turnId !== null && t.turnId !== undefined ? String(t.turnId) : null
+          if (turnVal !== null && propTurns.includes(turnVal)) return true
+          if (t.allNodes.some(n => n?.location?.turn !== undefined && n?.location?.turn !== null && propTurns.includes(String(n.location.turn)))) {
+            return true
+          }
+        }
+        if (propIds.length > 0) {
+          const rawId = t.rawTurn?.id !== undefined && t.rawTurn?.id !== null ? String(t.rawTurn.id) : null
+          if (rawId !== null && propIds.includes(rawId)) return true
+          if (t.allNodes.some(n => propIds.some(id => matchesMessageId(n, id)))) return true
+        }
+        return false
+      }) || null
+      if (turnCtx) break
+    }
+  }
+
+  // 第 2 级：文本锚点匹配
+  if (!turnCtx && anchorText) {
+    for (const { orderedTurns } of normalizedEntries) {
+      turnCtx = orderedTurns.find((t) => {
+        const turnMd = extractTurnMarkdown(t.assistantNodes).replace(/\s+/g, ' ').trim()
+        return Boolean(turnMd) && (turnMd.includes(anchorText) || anchorText.includes(turnMd))
+      }) || null
+      if (turnCtx) break
+    }
+  }
+
+  // 第 3 级：DOM 按钮序号对齐
+  if (!turnCtx && buttonIndex >= 0) {
+    for (const { orderedTurns } of normalizedEntries) {
+      const len = orderedTurns.length
+      if (len === 0) continue
+      if (buttonCount === len && buttonIndex < len) {
+        turnCtx = orderedTurns[buttonIndex]
+        break
+      }
+      if (buttonCount > 0 && buttonCount < len) {
+        const alignedIdx = len - buttonCount + buttonIndex
+        if (alignedIdx >= 0 && alignedIdx < len) {
+          turnCtx = orderedTurns[alignedIdx]
+          break
+        }
+      }
+    }
+  }
+
+  // 第 4 级：最终兜底取最后一个可见轮次
+  if (!turnCtx && normalizedEntries.length > 0) {
+    const firstOrdered = normalizedEntries[0].orderedTurns
+    turnCtx = firstOrdered[firstOrdered.length - 1]
   }
 
   let question = ''
@@ -597,12 +775,7 @@ function collectTurnFromProps(props = {}, snapshots = {}) {
     assistantNodes.push(props.message)
   }
 
-  const mdParts = []
-  for (const node of assistantNodes) {
-    if (!isMarkdownCandidateNode(node)) continue
-    extractTextFromNode(node, mdParts)
-  }
-  let markdown = mdParts.join('\n\n').trim()
+  let markdown = extractTurnMarkdown(assistantNodes)
   if (!markdown && typeof props.text === 'string') {
     markdown = props.text.trim()
   }

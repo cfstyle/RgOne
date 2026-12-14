@@ -11,7 +11,7 @@ function downloadBlob(blob: Blob, filename: string) {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 async function tryCopyBlobToClipboard(blob: Blob): Promise<boolean> {

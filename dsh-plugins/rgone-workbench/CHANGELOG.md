@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.22 (2026-12-14)
+
+- 修复多轮会话点击历史轮次「分享成果」串到最后一轮及单轮多步骤截断问题：`shareTrigger.cjs` 采集页面按钮序号 `buttonIndex` / `buttonCount`；`shareCollector.cjs` 新增 `buildOrderedTurns` 按 `location.turn` 或 `isUserRole` 完整切分轮次并按「ID/Turn 匹配 → 文本锚点 → DOM 按钮序号对齐 → 末轮兜底」4 级定位。
+- 补齐 4 个多轮与多步骤场景自动化单测；联动修复前端 `shareExport.ts` 长图下载异步 `URL.revokeObjectURL`。
+
 ## v1.0.21 (2026-12-14)
 
 - `shareCollector.cjs` 中 `extractAndStripChartsFromMarkdown` 提取内嵌图表后原地替换为 `[[RGONE_CHART:${chartId}]]` 占位标记，并与 `tool` / `tool-call` 产出的同款图表去重后复用同一 `id`，配合门户 `ShareRichContent.vue` 实现图文穿插还原。

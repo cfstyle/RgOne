@@ -65,10 +65,26 @@ function ShareActionButton(props) {
     ensureShareActionStyles()
   }, [])
 
-  const handleClick = () => {
+  const handleClick = (event) => {
+    let buttonIndex = -1
+    let buttonCount = 0
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      const buttons = Array.from(document.querySelectorAll('.rgone-share-action-btn'))
+      buttonCount = buttons.length
+      const currentTarget = event?.currentTarget
+      if (currentTarget) {
+        buttonIndex = buttons.indexOf(currentTarget)
+      }
+      if (buttonIndex < 0 && event?.target && typeof event.target.closest === 'function') {
+        const matched = event.target.closest('.rgone-share-action-btn')
+        if (matched) buttonIndex = buttons.indexOf(matched)
+      }
+    }
     const draft = collectTurnFromProps(props, {
       convState: convSnapshotRef.current,
       chatState: chatSnapshotRef.current,
+      buttonIndex,
+      buttonCount,
     })
     props.onShareDraft?.(draft)
   }

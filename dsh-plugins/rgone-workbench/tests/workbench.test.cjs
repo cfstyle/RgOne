@@ -1604,3 +1604,124 @@ test('shareCollector replaces embedded markdown charts with RGONE_CHART placehol
     '## 贷款投放概况\n\n[[RGONE_CHART:chart-1]]\n\n## 风险分布\n\n[[RGONE_CHART:chart-2]]\n\n总结完成。',
   )
 })
+
+function buildThreeTurnChatState() {
+  const mkOption = (title, value) => ({
+    title: { text: title },
+    xAxis: { type: 'category', data: ['Q1'] },
+    yAxis: { type: 'value' },
+    series: [{ type: 'bar', data: [value] }],
+  })
+  const nodes = new Map([
+    ['u1', { key: 'u1', kind: 'user', location: { turn: 1 }, data: { text: '第1轮提问：对公存款' } }],
+    ['t1', {
+      key: 't1',
+      kind: 'tool-call',
+      location: { turn: 1 },
+      data: {
+        toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+        result: {
+          structuredContent: {
+            artifact_type: 'rgone.echarts.v1',
+            title: '第1轮图表',
+            echarts_option: mkOption('第1轮图表', 100),
+          },
+        },
+      },
+    }],
+    ['a1', { key: 'a1', kind: 'assistant-step', location: { turn: 1 }, visibility: 'visible', data: { text: '第1轮回答：存款稳步增长' } }],
+    ['u2', { key: 'u2', kind: 'user', location: { turn: 2 }, data: { text: '第2轮提问：不良率趋势' } }],
+    ['a2', { key: 'a2', kind: 'assistant-step', location: { turn: 2 }, visibility: 'visible', data: { text: '第2轮回答：不良率持续下行' } }],
+    ['u3', { key: 'u3', kind: 'user', location: { turn: 3 }, data: { text: '第3轮提问：拨备覆盖率' } }],
+    ['t3', {
+      key: 't3',
+      kind: 'tool-call',
+      location: { turn: 3 },
+      data: {
+        toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+        result: {
+          structuredContent: {
+            artifact_type: 'rgone.echarts.v1',
+            title: '第3轮图表',
+            echarts_option: mkOption('第3轮图表', 300),
+          },
+        },
+      },
+    }],
+    ['a3', { key: 'a3', kind: 'assistant-step', location: { turn: 3 }, visibility: 'visible', data: { text: '第3轮回答：拨备充足' } }],
+  ])
+  return { order: ['u1', 't1', 'a1', 'u2', 'a2', 'u3', 't3', 'a3'], nodes }
+}
+
+test('multi-turn: clicking turn 1 via props.turn or props.node.id extracts turn 1 without bleeding to turn 3', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+  const chatState = buildThreeTurnChatState()
+
+  const byTurn = collectTurnFromProps({ turn: 1 }, { chatState })
+  assert.equal(byTurn.question, '第1轮提问：对公存款')
+  assert.equal(byTurn.markdown, '第1轮回答：存款稳步增长')
+  assert.equal(byTurn.charts.length, 1)
+  assert.equal(byTurn.charts[0].title, '第1轮图表')
+
+  const byNodeId = collectTurnFromProps({ node: { id: 'a1' } }, { chatState })
+  assert.equal(byNodeId.question, '第1轮提问：对公存款')
+  assert.equal(byNodeId.markdown, '第1轮回答：存款稳步增长')
+  assert.equal(byNodeId.charts.length, 1)
+  assert.equal(byNodeId.charts[0].title, '第1轮图表')
+})
+
+test('multi-turn: without any ID, props.text anchor matches turn 2 accurately', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+  const chatState = buildThreeTurnChatState()
+
+  const draft = collectTurnFromProps({ text: '第2轮回答：不良率持续下行' }, { chatState })
+  assert.equal(draft.question, '第2轮提问：不良率趋势')
+  assert.equal(draft.markdown, '第2轮回答：不良率持续下行')
+  assert.equal(draft.charts.length, 0)
+})
+
+test('multi-turn: without ID or text, buttonIndex/buttonCount aligns to turn 1', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+  const chatState = buildThreeTurnChatState()
+
+  const draft = collectTurnFromProps({}, { chatState, buttonIndex: 0, buttonCount: 3 })
+  assert.equal(draft.question, '第1轮提问：对公存款')
+  assert.equal(draft.markdown, '第1轮回答：存款稳步增长')
+  assert.equal(draft.charts.length, 1)
+  assert.equal(draft.charts[0].title, '第1轮图表')
+})
+
+test('single-turn without location.turn collects all trailing assistant-steps and tool_calls when matching first step', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+  const chartOption = {
+    title: { text: '完整步骤图表' },
+    xAxis: { type: 'category', data: ['1月'] },
+    yAxis: { type: 'value' },
+    series: [{ type: 'line', data: [42] }],
+  }
+  const chatState = {
+    messages: [
+      { id: 'u1', role: 'user', content: '分析多步骤结果' },
+      { id: 'step-1', kind: 'assistant-step', visibility: 'visible', text: '第一步：开始检索数据' },
+      {
+        id: 'tc-1',
+        kind: 'tool_call',
+        toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+        result: {
+          structuredContent: {
+            artifact_type: 'rgone.echarts.v1',
+            title: '完整步骤图表',
+            echarts_option: chartOption,
+          },
+        },
+      },
+      { id: 'step-2', kind: 'assistant-step', visibility: 'visible', text: '第二步：汇总最终结论' },
+    ],
+  }
+
+  const draft = collectTurnFromProps({ messageId: 'step-1' }, { chatState })
+  assert.equal(draft.question, '分析多步骤结果')
+  assert.equal(draft.markdown, '第一步：开始检索数据\n\n第二步：汇总最终结论')
+  assert.equal(draft.charts.length, 1)
+  assert.equal(draft.charts[0].title, '完整步骤图表')
+})
