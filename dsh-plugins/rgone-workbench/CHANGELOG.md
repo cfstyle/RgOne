@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.20 (2026-12-14)
+
+- 在 `shareCollector.cjs` 中新增 `SKIP_TEXT_KINDS` 与严格块类型过滤，彻底剔除 `context`（如 `Time sampled...`）、`system`、`thinking`、`reasoning` 与 `visibility: 'hidden'` 节点及思考块，仅保留可见助手回复的 `text` / `markdown` 正文。
+- 优化 `buildSuggestedTitle` 优先级：当图表存在非泛称（非「交互式图表」）标题时优先作为默认分享标题，再依次回退至 Markdown 标题或用户提问。
+
 ## v1.0.19 (2026-12-14)
 
 - 修复 `shareCollector.cjs` 对 DSH 实机节点结构（`kind: 'assistant-step'`、`blocks[].type: 'tool-call'`、`data.messageId`、`location.turn`、`visibility: 'hidden'` 占位节点）的识别与同轮采集逻辑，解决实机采集仍为空草稿的问题。

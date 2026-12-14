@@ -135,7 +135,7 @@ async function handleExportLongPng() {
     :model-value="modelValue"
     title="分享 AI 分析成果"
     description="一键生成行内可交互短链或 2 倍高清长图，让同事直达分析结论"
-    max-width="920px"
+    max-width="1080px"
     @update:model-value="val => !submitting && !exporting && emit('update:modelValue', val)"
   >
     <div v-if="draft" class="composer-grid">
@@ -228,7 +228,7 @@ async function handleExportLongPng() {
 <style scoped>
 .composer-grid {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 260px 1fr;
   gap: 16px;
   align-items: start;
 }

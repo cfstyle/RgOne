@@ -4,6 +4,14 @@ const NODE_TOOL_KINDS = new Set([
   'tool', 'tool_call', 'tool-call', 'toolcall',
   'tool_result', 'tool-result', 'toolresult',
 ])
+const SKIP_TEXT_KINDS = new Set([
+  'thinking', 'reasoning', 'thought', 'analysis',
+  'system', 'context', 'reminder', 'command', 'meta', 'status',
+])
+const ALLOWED_TEXT_BLOCK_TYPES = new Set([
+  'text', 'markdown', 'message', 'answer', 'output',
+  'assistant', 'assistant-step', 'paragraph', 'content', 'mdx',
+])
 const NODE_WRAPPER_KEYS = ['data', 'payload', 'message', 'body']
 const NODE_CHILD_LIST_KEYS = ['blocks', 'parts', 'steps', 'entries', 'items']
 const DROPPED_KEYS = new Set([
@@ -206,24 +214,35 @@ function extractServiceFromToolName(rawName) {
   }
 }
 
-function extractTextFromNode(node, parts = [], seen = new Set()) {
+function isAllowedTextBlock(blk) {
+  if (!isObjectNode(blk)) return true
+  if (isHiddenNode(blk)) return false
+  const bt = String(blk.kind ?? blk.type ?? blk.role ?? '').toLowerCase()
+  if (!bt) return true
+  if (NODE_TOOL_KINDS.has(bt) || SKIP_TEXT_KINDS.has(bt)) return false
+  return ALLOWED_TEXT_BLOCK_TYPES.has(bt) || bt.startsWith('text') || bt.startsWith('markdown')
+}
+
+function extractTextFromNode(node, parts = [], seen = new Set(), { strictBlocks = false } = {}) {
   if (typeof node === 'string') {
     if (node.trim()) parts.push(node)
     return parts
   }
   if (Array.isArray(node)) {
-    for (const item of node) extractTextFromNode(item, parts, seen)
+    for (const item of node) extractTextFromNode(item, parts, seen, { strictBlocks })
     return parts
   }
   if (isMapLike(node)) {
-    for (const item of node.values()) extractTextFromNode(item, parts, seen)
+    for (const item of node.values()) extractTextFromNode(item, parts, seen, { strictBlocks })
     return parts
   }
   if (!isObjectNode(node) || seen.has(node)) return parts
   seen.add(node)
 
+  if (isHiddenNode(node)) return parts
   const nodeKind = String(node.kind ?? node.type ?? node.role ?? '').toLowerCase()
-  if (NODE_TOOL_KINDS.has(nodeKind)) return parts
+  if (NODE_TOOL_KINDS.has(nodeKind) || SKIP_TEXT_KINDS.has(nodeKind)) return parts
+  if (strictBlocks && !isAllowedTextBlock(node)) return parts
 
   let foundDirectText = false
   if (typeof node.markdown === 'string' && node.markdown.trim()) {
@@ -244,7 +263,7 @@ function extractTextFromNode(node, parts = [], seen = new Set()) {
         const partType = String(part.kind ?? part.type ?? '').toLowerCase()
         if (!partType || partType === 'text' || partType === 'markdown') {
           const before = parts.length
-          extractTextFromNode(part, parts, seen)
+          extractTextFromNode(part, parts, seen, { strictBlocks })
           if (parts.length > before) foundDirectText = true
         }
       }
@@ -258,7 +277,7 @@ function extractTextFromNode(node, parts = [], seen = new Set()) {
       if (typeof wrapped === 'string') {
         if (wrapKey !== 'payload' && wrapped.trim()) parts.push(wrapped)
       } else {
-        extractTextFromNode(wrapped, parts, seen)
+        extractTextFromNode(wrapped, parts, seen, { strictBlocks })
       }
     }
   }
@@ -266,9 +285,15 @@ function extractTextFromNode(node, parts = [], seen = new Set()) {
   for (const key of NODE_CHILD_LIST_KEYS) {
     const childList = node[key]
     if (Array.isArray(childList)) {
-      for (const blk of childList) extractTextFromNode(blk, parts, seen)
+      for (const blk of childList) {
+        if (!isAllowedTextBlock(blk)) continue
+        extractTextFromNode(blk, parts, seen, { strictBlocks: true })
+      }
     } else if (isMapLike(childList)) {
-      for (const blk of childList.values()) extractTextFromNode(blk, parts, seen)
+      for (const blk of childList.values()) {
+        if (!isAllowedTextBlock(blk)) continue
+        extractTextFromNode(blk, parts, seen, { strictBlocks: true })
+      }
     }
   }
   return parts
@@ -498,12 +523,23 @@ function findTurnContext(snapshot, messageId) {
 }
 
 function buildSuggestedTitle(question, markdown, charts) {
+  const chartTitle = typeof charts?.[0]?.title === 'string' ? charts[0].title.trim() : ''
+  if (chartTitle && chartTitle !== '交互式图表') {
+    return chartTitle.replace(/[`*_>#]/g, '').trim().slice(0, 60) || 'AI 分析成果'
+  }
   const mdLines = (markdown || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   const heading = mdLines.find(l => /^#{1,3}\s+/.test(l))
   const raw = heading
     ? heading.replace(/^#{1,3}\s+/, '').trim()
-    : (question || '').split(/\r?\n/)[0]?.trim() || charts[0]?.title || mdLines[0] || 'AI 分析成果'
+    : (question || '').split(/\r?\n/)[0]?.trim() || mdLines[0] || 'AI 分析成果'
   return raw.replace(/[`*_>#]/g, '').trim().slice(0, 60) || 'AI 分析成果'
+}
+
+function isMarkdownCandidateNode(node) {
+  if (!isObjectNode(node) || isHiddenNode(node)) return false
+  const role = messageRoleOf(node)
+  if (SKIP_TEXT_KINDS.has(role) || NODE_TOOL_KINDS.has(role)) return false
+  return isAssistantRole(node) || role === 'turn-process' || role === 'model' || role === 'ai' || role === ''
 }
 
 function collectTurnFromProps(props = {}, snapshots = {}) {
@@ -536,6 +572,7 @@ function collectTurnFromProps(props = {}, snapshots = {}) {
 
   const mdParts = []
   for (const node of assistantNodes) {
+    if (!isMarkdownCandidateNode(node)) continue
     extractTextFromNode(node, mdParts)
   }
   let markdown = mdParts.join('\n\n').trim()

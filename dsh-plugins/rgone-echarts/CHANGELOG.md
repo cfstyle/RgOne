@@ -1,5 +1,9 @@
 # 变更日志 (@rgone/echarts-renderer)
 
+## v1.2.2 (2026-12-14)
+
+- 优化图表卡片标题显示：当 `artifact.option.title`（对象或数组首项）已包含非空 `text` 且处于正常渲染视图时，顶部工具栏 `.rgone-chart-heading` 不再重复展示 `artifact.title`（仅保留图表类型徽标与右侧操作按钮），消除日常会话中的双标题问题；切换「查看 JSON」或渲染异常时自动恢复展示标题。
+
 ## v1.2.1 (2026-12-09)
 
 - 修复点击「全屏 / 退出全屏」后图表白屏的问题：始终使用稳定的外层容器 `<div className={fullscreen ? 'rgone-chart-backdrop' : 'rgone-chart-wrap'}>` 包裹卡片，避免切换全屏时 React 卸载重建 `<section>` 与图表 DOM 导致原 canvas 丢失，并补充 `.rgone-chart-wrap` 样式及全屏切换后 `120ms` 延迟 `resize()` 兜底。

@@ -46,6 +46,19 @@ const summaryEntries = computed(() => {
   })
 })
 
+const safeOption = computed(() => sanitizeShareChartOption(props.chart.option))
+
+const hasEmbeddedTitle = computed(() => {
+  const rawTitle = safeOption.value?.title
+  const first = Array.isArray(rawTitle) ? rawTitle[0] : rawTitle
+  return Boolean(
+    first
+    && typeof first === 'object'
+    && typeof (first as Record<string, unknown>).text === 'string'
+    && String((first as Record<string, unknown>).text).trim()
+  )
+})
+
 function initChart() {
   if (!hostRef.value) return
   renderError.value = ''
@@ -53,10 +66,9 @@ function initChart() {
   instance = null
   try {
     instance = echarts.init(hostRef.value)
-    const safeOption = sanitizeShareChartOption(props.chart.option)
     instance.setOption({
       backgroundColor: '#ffffff',
-      ...safeOption,
+      ...safeOption.value,
     }, true)
   } catch (err: unknown) {
     renderError.value = err instanceof Error ? err.message : '图表渲染失败'
@@ -116,8 +128,11 @@ onBeforeUnmount(() => {
     @click.self="fullscreen && toggleFullscreen()"
   >
     <section :class="['share-chart-card', { 'is-fullscreen': fullscreen, 'is-compact': compact }]">
-      <div class="chart-card-head">
-        <strong class="chart-card-title">{{ chart.title || '交互式图表' }}</strong>
+      <div
+        :class="['chart-card-head', { 'is-actions-only': hasEmbeddedTitle }]"
+        :data-export-hide="hasEmbeddedTitle ? '' : undefined"
+      >
+        <strong v-if="!hasEmbeddedTitle" class="chart-card-title">{{ chart.title || '交互式图表' }}</strong>
         <div class="chart-card-actions" data-export-hide>
           <button type="button" class="chart-btn" title="保存单图 PNG" @click="saveSinglePng">
             <Download :size="13" />
@@ -188,6 +203,10 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
+.chart-card-head.is-actions-only {
+  justify-content: flex-end;
+}
+
 .chart-card-title {
   font-size: 14px;
   font-weight: 600;
@@ -217,11 +236,11 @@ onBeforeUnmount(() => {
 
 .chart-canvas {
   width: 100%;
-  height: 340px;
+  height: 420px;
 }
 
 .chart-canvas.is-compact {
-  height: 240px;
+  height: 360px;
 }
 
 .chart-canvas.is-fullscreen {

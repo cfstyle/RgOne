@@ -1076,7 +1076,7 @@ test('shareCollector extracts question, strips chart fences, keeps ordinary json
   const draft = collectTurnFromProps({ messageId: 'msg-2' }, { convState })
 
   assert.equal(draft.question, '请查询支行存款余额并画柱状图')
-  assert.equal(draft.suggested_title, '支行存款分析')
+  assert.equal(draft.suggested_title, '存款柱状图')
   assert.match(draft.markdown, /支行存款分析/)
   assert.ok(!draft.markdown.includes('```echarts'), 'extracted echarts fence should be stripped')
   assert.ok(draft.markdown.includes('"status":"ok"'), 'ordinary json fence should stay in markdown')
@@ -1262,7 +1262,7 @@ test('shareCollector supports DSH Map+order ChatSnapshot, kind/key/seq, wrapper 
 
   const draft = collectTurnFromProps({ messageId: 'a1' }, { chatState })
   assert.equal(draft.question, '请分析零售存款变化并出图')
-  assert.equal(draft.suggested_title, '零售存款分析')
+  assert.equal(draft.suggested_title, '零售存款季度趋势')
   assert.match(draft.markdown, /二季度环比增长 50%/)
   assert.equal(draft.charts.length, 1)
   assert.equal(draft.charts[0].title, '零售存款季度趋势')
@@ -1434,7 +1434,7 @@ test('shareCollector handles real DSH assistant-step, tool-call, data.messageId,
     { chatState: { order: ['node-u1', 'node-tc1', 'node-a1', 'node-hidden'], nodes } },
   )
   assert.equal(draft.question, '请查询对公存款并生成趋势图')
-  assert.equal(draft.suggested_title, '对公存款月度分析')
+  assert.equal(draft.suggested_title, '对公存款趋势')
   assert.match(draft.markdown, /2月余额较1月增长 24%/)
   assert.equal(draft.charts.length, 1)
   assert.equal(draft.charts[0].title, '对公存款趋势')
@@ -1448,4 +1448,83 @@ test('shareCollector handles real DSH assistant-step, tool-call, data.messageId,
   assert.equal(fallbackDraft.question, '请查询对公存款并生成趋势图')
   assert.equal(fallbackDraft.charts.length, 1)
   assert.ok(!fallbackDraft.markdown.includes('隐藏占位'))
+})
+
+test('shareCollector strips context/thinking/reasoning/hidden text and prioritizes non-generic chart title', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+
+  const nodes = new Map([
+    ['u1', {
+      key: 'u1',
+      kind: 'user',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: { messageId: 'msg-u1', text: '查询本周资金流入' },
+    }],
+    ['ctx1', {
+      key: 'ctx1',
+      kind: 'context',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: { text: 'Time sampled: 2026-12-14 19:00:00\nSystem reminder: internal prompt' },
+    }],
+    ['sys1', {
+      key: 'sys1',
+      kind: 'system',
+      location: { turn: 1 },
+      data: { text: 'SYSTEM_INSTRUCTION_DO_NOT_LEAK' },
+    }],
+    ['think1', {
+      key: 'think1',
+      kind: 'thinking',
+      location: { turn: 1 },
+      data: { text: '独立思考节点内容，不应泄露' },
+    }],
+    ['a1', {
+      key: 'a1',
+      kind: 'assistant-step',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: {
+        messageId: 'msg-a1',
+        blocks: [
+          { kind: 'thinking', text: '让我先调用数据库工具排查一下...' },
+          { type: 'reasoning', text: '推理过程也不应该导出' },
+          { type: 'text', text: 'hidden-block-text', visibility: 'hidden' },
+          {
+            type: 'tool-call',
+            toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+            result: {
+              structuredContent: {
+                artifact_type: 'rgone.echarts.v1',
+                title: '交互式图表',
+                echarts_option: {
+                  xAxis: { type: 'category', data: ['周一', '周二'] },
+                  series: [{ type: 'bar', data: [10, 20] }],
+                },
+              },
+            },
+          },
+          { type: 'markdown', text: '### 本周资金流入结论\n周二较周一翻倍。' },
+        ],
+      },
+    }],
+  ])
+
+  const draft = collectTurnFromProps(
+    { messageId: 'msg-a1' },
+    { chatState: { order: ['u1', 'ctx1', 'sys1', 'think1', 'a1'], nodes } },
+  )
+  assert.equal(draft.question, '查询本周资金流入')
+  assert.equal(draft.markdown, '### 本周资金流入结论\n周二较周一翻倍。')
+  assert.equal(draft.markdown.includes('Time sampled'), false)
+  assert.equal(draft.markdown.includes('SYSTEM_INSTRUCTION'), false)
+  assert.equal(draft.markdown.includes('独立思考'), false)
+  assert.equal(draft.markdown.includes('让我先调用'), false)
+  assert.equal(draft.markdown.includes('推理过程'), false)
+  assert.equal(draft.markdown.includes('hidden-block-text'), false)
+  // Generic chart title ('交互式图表') falls back to Markdown heading
+  assert.equal(draft.suggested_title, '本周资金流入结论')
+  assert.equal(draft.charts.length, 1)
+  assert.deepEqual(draft.used_services.map(s => s.id), ['echarts-viz'])
 })

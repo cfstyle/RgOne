@@ -137,6 +137,16 @@ function ChartCard({ artifact }) {
     ? 'rgone-chart-canvas rgone-chart-canvas--tall'
     : 'rgone-chart-canvas'
 
+  const rawTitle = artifact.option?.title
+  const firstTitle = Array.isArray(rawTitle) ? rawTitle[0] : rawTitle
+  const hasEmbeddedTitle = Boolean(
+    firstTitle
+    && typeof firstTitle === 'object'
+    && typeof firstTitle.text === 'string'
+    && firstTitle.text.trim(),
+  )
+  const showHeadingTitle = !hasEmbeddedTitle || viewJson || Boolean(renderError)
+
   const action = (text, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, text)
   const card = h('section', {
     className: fullscreen ? 'rgone-chart-card rgone-chart-card--fullscreen' : 'rgone-chart-card',
@@ -144,7 +154,8 @@ function ChartCard({ artifact }) {
   },
     h('style', null, style),
     h('div', { className: 'rgone-chart-toolbar' },
-      h('div', { className: 'rgone-chart-heading' }, h('strong', null, artifact.title),
+      h('div', { className: 'rgone-chart-heading' },
+        showHeadingTitle && h('strong', null, artifact.title),
         artifact.label && h('span', { className: 'rgone-chart-badge' }, artifact.label)),
       h('div', { className: 'rgone-chart-actions' },
         !viewJson && !renderError && action('重置视图', () => runtime.current?.reset()),
