@@ -13,7 +13,7 @@ import {
 import LoginModal from '@/components/LoginModal.vue'
 import OneLogo from '@/components/OneLogo.vue'
 import { MdButton, useToast } from '@/components/m3'
-import ShareChartCard from '@/components/share/ShareChartCard.vue'
+import ShareRichContent from '@/components/share/ShareRichContent.vue'
 import {
   getPublicShare,
   likePublicShare,
@@ -21,7 +21,6 @@ import {
   type PublicShareDetail,
 } from '@/api/shares'
 import { useAuthStore } from '@/stores/auth'
-import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import { exportElementToLongPng } from '@/utils/shareExport'
 import '@/styles/shareCard.css'
 import '@/styles/shareSnapshot.css'
@@ -124,7 +123,6 @@ function goUseSame() {
   router.push(hasServices ? '/capabilities' : '/quickstart')
 }
 
-const renderedMarkdown = computed(() => renderSafeMarkdown(detail.value?.payload?.markdown || ''))
 const formattedCreatedAt = computed(() => {
   if (!detail.value?.created_at) return ''
   return new Date(detail.value.created_at).toLocaleString('zh-CN', { hour12: false })
@@ -155,9 +153,8 @@ onMounted(() => {
   <div class="share-page">
     <header class="share-topbar">
       <div class="topbar-inner">
-        <router-link to="/" class="brand-link">
-          <div class="brand-icon"><OneLogo :size="18" /></div>
-          <span class="brand-name">RgOne · One工作台</span>
+        <router-link to="/" class="brand-link" aria-label="RgOne 首页">
+          <div class="brand-icon"><OneLogo :size="20" /></div>
         </router-link>
         <div class="topbar-right">
           <MdButton variant="text" size="sm" @click="router.push('/quickstart')">了解 One工作台</MdButton>
@@ -197,11 +194,29 @@ onMounted(() => {
               <span>AI 分析成果快照</span>
             </div>
             <h1 class="snapshot-title">{{ detail.title }}</h1>
-            <p class="snapshot-author">
-              由 <strong>{{ detail.emp_name || detail.emp_no }}</strong>
-              <span v-if="detail.department">（{{ detail.department }}）</span>
-              使用 One工作台 生成 · <span class="tabular-nums">{{ formattedCreatedAt }}</span>
-            </p>
+            <div class="snapshot-author-row">
+              <p class="snapshot-author">
+                由 <strong>{{ detail.emp_name || detail.emp_no }}</strong>
+                <span v-if="detail.department">（{{ detail.department }}）</span>
+                使用 One工作台 生成 · <span class="tabular-nums">{{ formattedCreatedAt }}</span>
+              </p>
+              <div class="snapshot-head-metrics" data-export-hide>
+                <span class="head-metric-chip tabular-nums" title="浏览次数">
+                  <Eye :size="13" />
+                  <span>{{ detail.view_count }}</span>
+                </span>
+                <button
+                  type="button"
+                  :class="['head-like-btn', 'tabular-nums', { 'is-liked': liked }]"
+                  :disabled="liking || liked"
+                  :aria-label="liked ? '已赞' : '点赞'"
+                  @click="handleLike"
+                >
+                  <ThumbsUp :size="13" />
+                  <span>{{ liked ? '已赞' : '赞' }} {{ detail.like_count }}</span>
+                </button>
+              </div>
+            </div>
             <div v-if="detail.description" class="snapshot-desc">{{ detail.description }}</div>
           </header>
 
@@ -210,11 +225,11 @@ onMounted(() => {
             <span>{{ detail.payload.question }}</span>
           </div>
 
-          <section v-if="renderedMarkdown" class="share-doc-markdown snapshot-markdown" v-html="renderedMarkdown" />
-
-          <section v-if="detail.payload?.charts?.length" class="share-doc-charts snapshot-charts">
-            <ShareChartCard v-for="chart in detail.payload.charts" :key="chart.id" :chart="chart" />
-          </section>
+          <ShareRichContent
+            :markdown="detail.payload?.markdown"
+            :charts="detail.payload?.charts"
+            markdown-class="snapshot-markdown"
+          />
 
           <footer class="share-doc-footer snapshot-brand-foot">
             <span>由行内 One工作台 生成</span>
@@ -302,8 +317,8 @@ onMounted(() => {
 }
 
 .brand-icon {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
@@ -312,11 +327,72 @@ onMounted(() => {
   justify-content: center;
 }
 
+.snapshot-author-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.snapshot-head-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.head-metric-chip,
+.head-like-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.head-metric-chip {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.head-like-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.head-like-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.head-like-btn.is-liked {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.head-like-btn:disabled {
+  cursor: default;
+}
+
 .share-main {
   max-width: 960px;
   margin: 0 auto;
   padding: 24px 20px 56px;
   display: grid;
   gap: 16px;
+}
+
+@media (max-width: 640px) {
+  .topbar-inner {
+    padding: 8px 12px;
+  }
+
+  .share-main {
+    padding: 10px 8px 40px;
+  }
 }
 </style>

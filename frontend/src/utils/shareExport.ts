@@ -31,6 +31,36 @@ async function tryCopyBlobToClipboard(blob: Blob): Promise<boolean> {
   }
 }
 
+function resolvePixelRatio(container: HTMLElement): number {
+  const height = container.scrollHeight || container.clientHeight || 0
+  if (height * 2 > 20_000) return 1
+  if (height * 2 > 14_000) return 1.5
+  return 2
+}
+
+async function waitForImagesAndFrame(imgs: HTMLImageElement[]): Promise<void> {
+  await Promise.all(
+    imgs.map(img =>
+      typeof img.decode === 'function'
+        ? img.decode().catch(() => {})
+        : new Promise<void>(resolve => {
+            if (img.complete) resolve()
+            else {
+              img.onload = () => resolve()
+              img.onerror = () => resolve()
+            }
+          })
+    )
+  )
+  await new Promise<void>(resolve => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve())
+    } else {
+      setTimeout(resolve, 16)
+    }
+  })
+}
+
 export async function exportElementToLongPng(
   container: HTMLElement,
   options: { filename?: string; copyToClipboardFirst?: boolean } = {}
@@ -48,6 +78,7 @@ export async function exportElementToLongPng(
       })
     })
 
+    const createdImgs: HTMLImageElement[] = []
     const chartHosts = container.querySelectorAll<HTMLElement>('[data-share-chart]')
     chartHosts.forEach(host => {
       const instance = echarts.getInstanceByDom(host)
@@ -68,22 +99,25 @@ export async function exportElementToLongPng(
       const prevDisplay = host.style.display
       host.style.display = 'none'
       host.parentNode?.insertBefore(img, host.nextSibling)
+      createdImgs.push(img)
       restorations.push(() => {
         img.remove()
         host.style.display = prevDisplay
       })
     })
 
+    await waitForImagesAndFrame(createdImgs)
+    const pixelRatio = resolvePixelRatio(container)
+
     let blob: Blob | null = null
     try {
       blob = await toBlob(container, {
-        pixelRatio: 2,
+        pixelRatio,
         backgroundColor: '#ffffff',
-        cacheBust: true,
       })
     } catch {
       blob = await toBlob(container, {
-        pixelRatio: 2,
+        pixelRatio,
         backgroundColor: '#ffffff',
         skipFonts: true,
       })

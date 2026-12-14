@@ -164,23 +164,50 @@ function parseMarkdownFenceChart(lang, code) {
   return undefined
 }
 
+function createChartRegistry() {
+  const charts = []
+  const fpToId = new Map()
+  const register = (chart) => {
+    if (!chart || !chart.option) return null
+    const fp = JSON.stringify(chart.option)
+    if (fpToId.has(fp)) return fpToId.get(fp)
+    const id = `chart-${charts.length + 1}`
+    fpToId.set(fp, id)
+    charts.push({
+      id,
+      title: chart.title || '交互式图表',
+      option: chart.option,
+      summary: chart.summary ?? null,
+    })
+    return id
+  }
+  return { charts, register }
+}
+
 function extractChartsFromMarkdown(markdown) { return extractAndStripChartsFromMarkdown(markdown).charts }
 
-function extractAndStripChartsFromMarkdown(markdown) {
+function extractAndStripChartsFromMarkdown(markdown, registerChart = null) {
   if (typeof markdown !== 'string' || !markdown) {
     return { charts: [], cleanedMarkdown: typeof markdown === 'string' ? markdown : '' }
   }
-  const charts = []
+  const localRegistry = registerChart ? null : createChartRegistry()
+  const register = registerChart || localRegistry.register
+  const localCharts = []
   const cleaned = markdown
     .replace(/```(echarts|json)\s*\r?\n([\s\S]*?)```/gi, (fullMatch, rawLang, code) => {
       const parsed = parseMarkdownFenceChart(rawLang.toLowerCase(), code)
       if (!parsed) return fullMatch
-      charts.push(parsed)
-      return ''
+      const chartId = register(parsed)
+      if (!chartId) return fullMatch
+      if (registerChart) localCharts.push({ ...parsed, id: chartId })
+      return `\n\n[[RGONE_CHART:${chartId}]]\n\n`
     })
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-  return { charts, cleanedMarkdown: cleaned }
+  return {
+    charts: localRegistry ? localRegistry.charts : localCharts,
+    cleanedMarkdown: cleaned,
+  }
 }
 
 function extractServiceFromToolName(rawName) {
@@ -580,23 +607,10 @@ function collectTurnFromProps(props = {}, snapshots = {}) {
     markdown = props.text.trim()
   }
 
-  const charts = []
-  const chartFingerprints = new Set()
+  const registry = createChartRegistry()
+  const charts = registry.charts
   const services = []
   const seenServices = new Set()
-
-  const addChart = (chart) => {
-    if (!chart || !chart.option) return
-    const fp = JSON.stringify(chart.option)
-    if (chartFingerprints.has(fp)) return
-    chartFingerprints.add(fp)
-    charts.push({
-      id: `chart-${charts.length + 1}`,
-      title: chart.title || '交互式图表',
-      option: chart.option,
-      summary: chart.summary ?? null,
-    })
-  }
 
   for (const toolCall of collectToolNodes(assistantNodes)) {
     const svc = extractServiceFromToolName(toolCall.name)
@@ -605,13 +619,10 @@ function collectTurnFromProps(props = {}, snapshots = {}) {
       services.push(svc)
     }
     const artifact = parseToolArtifact(toolCall.payload)
-    if (artifact) addChart(artifact)
+    if (artifact) registry.register(artifact)
   }
 
-  const extracted = extractAndStripChartsFromMarkdown(markdown)
-  for (const mdChart of extracted.charts) {
-    addChart(mdChart)
-  }
+  const extracted = extractAndStripChartsFromMarkdown(markdown, registry.register)
   markdown = extracted.cleanedMarkdown
 
   if (!markdown && charts.length === 0 && typeof console !== 'undefined' && typeof console.warn === 'function') {

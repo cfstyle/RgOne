@@ -11,10 +11,9 @@ import {
 } from '@/api/shares'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
-import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import { exportElementToLongPng } from '@/utils/shareExport'
 import '@/styles/shareCard.css'
-import ShareChartCard from './ShareChartCard.vue'
+import ShareRichContent from './ShareRichContent.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -71,7 +70,6 @@ watch(
   { immediate: true }
 )
 
-const renderedHtml = computed(() => renderSafeMarkdown(props.draft?.markdown || ''))
 const todayLabel = computed(() => new Date().toISOString().slice(0, 10))
 
 function computeExpiresAt(): string | null {
@@ -195,11 +193,12 @@ async function handleExportLongPng() {
             <span>{{ draft.question }}</span>
           </div>
 
-          <div v-if="renderedHtml" class="share-doc-markdown preview-md" v-html="renderedHtml" />
-
-          <div v-if="draft.charts?.length" class="share-doc-charts">
-            <ShareChartCard v-for="c in draft.charts" :key="c.id" :chart="c" compact />
-          </div>
+          <ShareRichContent
+            :markdown="draft.markdown"
+            :charts="draft.charts"
+            compact
+            markdown-class="preview-md"
+          />
 
           <footer class="share-doc-footer preview-footer">
             <span>由行内 One工作台 生成</span>

@@ -163,3 +163,23 @@
   font-size: 12px;
   font-weight: 600;
 }
+
+@media (max-width: 640px) {
+  .snapshot-card {
+    padding: 16px 12px;
+    border-radius: 12px;
+    gap: 14px;
+  }
+
+  .snapshot-title {
+    font-size: 20px;
+  }
+
+  .snapshot-markdown {
+    font-size: 14px;
+  }
+
+  .conversion-banner {
+    padding: 14px 14px;
+  }
+}

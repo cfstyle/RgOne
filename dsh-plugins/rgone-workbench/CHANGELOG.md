@@ -1,5 +1,9 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.21 (2026-12-14)
+
+- `shareCollector.cjs` 中 `extractAndStripChartsFromMarkdown` 提取内嵌图表后原地替换为 `[[RGONE_CHART:${chartId}]]` 占位标记，并与 `tool` / `tool-call` 产出的同款图表去重后复用同一 `id`，配合门户 `ShareRichContent.vue` 实现图文穿插还原。
+
 ## v1.0.20 (2026-12-14)
 
 - 在 `shareCollector.cjs` 中新增 `SKIP_TEXT_KINDS` 与严格块类型过滤，彻底剔除 `context`（如 `Time sampled...`）、`system`、`thinking`、`reasoning` 与 `visibility: 'hidden'` 节点及思考块，仅保留可见助手回复的 `text` / `markdown` 正文。

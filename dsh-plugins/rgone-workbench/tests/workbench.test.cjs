@@ -1079,6 +1079,7 @@ test('shareCollector extracts question, strips chart fences, keeps ordinary json
   assert.equal(draft.suggested_title, '存款柱状图')
   assert.match(draft.markdown, /支行存款分析/)
   assert.ok(!draft.markdown.includes('```echarts'), 'extracted echarts fence should be stripped')
+  assert.ok(draft.markdown.includes('[[RGONE_CHART:chart-2]]'), 'inline chart placeholder should match deduped chart-2')
   assert.ok(draft.markdown.includes('"status":"ok"'), 'ordinary json fence should stay in markdown')
   assert.equal(draft.charts.length, 2)
   assert.equal(draft.charts[0].title, '存款柱状图')
@@ -1527,4 +1528,79 @@ test('shareCollector strips context/thinking/reasoning/hidden text and prioritiz
   assert.equal(draft.suggested_title, '本周资金流入结论')
   assert.equal(draft.charts.length, 1)
   assert.deepEqual(draft.used_services.map(s => s.id), ['echarts-viz'])
+})
+
+test('shareCollector replaces embedded markdown charts with RGONE_CHART placeholders and reuses tool chart IDs on dedupe', () => {
+  const { collectTurnFromProps, extractAndStripChartsFromMarkdown } = require('../src/shareCollector.cjs')
+
+  const toolOption = {
+    xAxis: { type: 'category', data: ['1月', '2月'] },
+    series: [{ type: 'bar', data: [100, 120] }],
+  }
+  const inlineOption = {
+    xAxis: { type: 'category', data: ['A', 'B'] },
+    series: [{ type: 'line', data: [30, 50] }],
+  }
+
+  const standalone = extractAndStripChartsFromMarkdown([
+    '第一段分析',
+    '```echarts',
+    JSON.stringify(inlineOption),
+    '```',
+    '第二段分析',
+  ].join('\n'))
+  assert.equal(standalone.charts.length, 1)
+  assert.equal(standalone.charts[0].id, 'chart-1')
+  assert.equal(standalone.cleanedMarkdown, '第一段分析\n\n[[RGONE_CHART:chart-1]]\n\n第二段分析')
+
+  const nodes = new Map([
+    ['u1', { key: 'u1', kind: 'user', location: { turn: 1 }, data: { text: '贷款结构分析' } }],
+    ['t1', {
+      key: 't1',
+      kind: 'tool-call',
+      location: { turn: 1 },
+      data: {
+        toolName: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+        result: {
+          structuredContent: {
+            artifact_type: 'rgone.echarts.v1',
+            title: '月度投放趋势',
+            echarts_option: toolOption,
+          },
+        },
+      },
+    }],
+    ['a1', {
+      key: 'a1',
+      kind: 'assistant-step',
+      location: { turn: 1 },
+      visibility: 'visible',
+      data: {
+        messageId: 'msg-1',
+        blocks: [{
+          type: 'markdown',
+          text: [
+            '## 贷款投放概况',
+            '```echarts',
+            JSON.stringify(toolOption),
+            '```',
+            '## 风险分布',
+            '```json',
+            JSON.stringify(inlineOption),
+            '```',
+            '总结完成。',
+          ].join('\n'),
+        }],
+      },
+    }],
+  ])
+
+  const draft = collectTurnFromProps({ messageId: 'msg-1' }, { chatState: { order: ['u1', 't1', 'a1'], nodes } })
+  assert.equal(draft.charts.length, 2)
+  assert.equal(draft.charts[0].id, 'chart-1')
+  assert.equal(draft.charts[1].id, 'chart-2')
+  assert.equal(
+    draft.markdown,
+    '## 贷款投放概况\n\n[[RGONE_CHART:chart-1]]\n\n## 风险分布\n\n[[RGONE_CHART:chart-2]]\n\n总结完成。',
+  )
 })
