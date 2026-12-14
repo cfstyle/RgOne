@@ -46,3 +46,10 @@ class ShareUpdateRequest(BaseModel):
 class ShareSubmitCaseRequest(BaseModel):
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = "实战案例"
     tags: Optional[List[str]] = None
+
+
+class SharePolishRequest(BaseModel):
+    question: str = Field(default="", max_length=8000)
+    markdown: str = Field(..., min_length=1)
+    title: str = Field(default="", max_length=128)
+    chart_ids: List[str] = Field(default_factory=list)

@@ -14,7 +14,13 @@ from backend.app.api.deps import get_current_admin, get_current_employee, securi
 from backend.app.core.database import get_db
 from backend.app.models.employee import Employee
 from backend.app.models.shared_snapshot import SharedSnapshot
-from backend.app.schemas.share import ShareCreateRequest, ShareSubmitCaseRequest, ShareUpdateRequest
+from backend.app.schemas.share import (
+    ShareCreateRequest,
+    SharePolishRequest,
+    ShareSubmitCaseRequest,
+    ShareUpdateRequest,
+)
+from backend.app.services.share_polish_service import polish_share_draft
 from backend.app.services.share_service import (
     generate_unique_short_code,
     load_accessible_public_share,
@@ -31,6 +37,15 @@ admin_router = APIRouter(
     tags=["分享内容治理"],
     dependencies=[Depends(get_current_admin)],
 )
+
+
+@router.post("/polish", summary="使用员工个人 API Key 对分享草稿进行 AI 智能排版总结")
+async def polish_share(
+    body: SharePolishRequest,
+    employee: Employee = Depends(get_current_employee),
+    db: Session = Depends(get_db),
+) -> Dict[str, str]:
+    return await polish_share_draft(body, employee, db)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="创建 AI 分析成果分享快照")

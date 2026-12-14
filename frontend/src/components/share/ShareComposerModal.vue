@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ImageDown, Link2, Send, Sparkles } from 'lucide-vue-next'
+import { ImageDown, Link2, RotateCcw, Send, Sparkles } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdInput, MdSelect, MdSwitch, useToast, type SelectOption } from '@/components/m3'
 import {
   buildShareCopyText,
   createShare,
+  polishShareDraft,
   submitShareToCase,
   type ShareAccessScope,
   type ShareDraft,
@@ -33,7 +34,13 @@ const title = ref('')
 const description = ref('')
 const accessScope = ref<ShareAccessScope>('intranet')
 const expiryPreset = ref<'never' | '7d' | '30d'>('never')
-const hideQuestion = ref(false)
+const showQuestion = ref(true)
+const polishing = ref(false)
+const polished = ref(false)
+const polishedMarkdown = ref('')
+const descriptionEdited = ref(false)
+const prePolishTitle = ref('')
+const prePolishDescription = ref('')
 const submitting = ref(false)
 const submittingCase = ref(false)
 const exporting = ref(false)
@@ -68,7 +75,13 @@ watch(
       description.value = ''
       accessScope.value = 'intranet'
       expiryPreset.value = 'never'
-      hideQuestion.value = false
+      showQuestion.value = true
+      polishing.value = false
+      polished.value = false
+      polishedMarkdown.value = ''
+      descriptionEdited.value = false
+      prePolishTitle.value = ''
+      prePolishDescription.value = ''
     }
   },
   { immediate: true }
@@ -82,7 +95,8 @@ function computeExpiresAt(): string | null {
   return new Date(Date.now() + days * 86_400_000).toISOString()
 }
 
-const busy = computed(() => submitting.value || submittingCase.value || exporting.value)
+const effectiveMarkdown = computed(() => (polished.value ? polishedMarkdown.value : (props.draft?.markdown || '')))
+const busy = computed(() => submitting.value || submittingCase.value || exporting.value || polishing.value)
 
 async function createCurrentSnapshot(cleanTitle: string): Promise<ShareSummary> {
   if (!props.draft) throw new Error('分享内容为空')
@@ -90,14 +104,62 @@ async function createCurrentSnapshot(cleanTitle: string): Promise<ShareSummary> 
     title: cleanTitle,
     description: description.value.trim(),
     payload: {
-      question: hideQuestion.value ? '' : (props.draft.question || ''),
-      markdown: props.draft.markdown || '',
+      question: showQuestion.value ? (props.draft.question || '') : '',
+      markdown: effectiveMarkdown.value,
       charts: props.draft.charts || [],
       used_services: props.draft.used_services || [],
     },
     access_scope: accessScope.value,
     expires_at: computeExpiresAt(),
   })
+}
+
+async function handlePolish() {
+  if (!props.draft || busy.value) return
+  const rawMd = (props.draft.markdown || '').trim()
+  if (!rawMd) {
+    toast.warning('当前没有可供排版总结的正文内容')
+    return
+  }
+  if (!polished.value) {
+    prePolishTitle.value = title.value
+    prePolishDescription.value = description.value
+  }
+  polishing.value = true
+  try {
+    const res = await polishShareDraft({
+      question: props.draft.question || '',
+      markdown: rawMd,
+      title: title.value.trim(),
+      chart_ids: (props.draft.charts || []).map(c => c.id),
+    })
+    polishedMarkdown.value = res.markdown
+    polished.value = true
+    if (res.title?.trim()) {
+      title.value = res.title.trim()
+    }
+    if (!descriptionEdited.value && res.description?.trim()) {
+      description.value = res.description.trim()
+    }
+    toast.success('已完成 AI 智能排版总结')
+  } catch (err: unknown) {
+    toast.error(err instanceof Error ? err.message : 'AI 排版总结失败')
+  } finally {
+    polishing.value = false
+  }
+}
+
+function handleRestoreOriginal() {
+  if (busy.value) return
+  polished.value = false
+  polishedMarkdown.value = ''
+  if (prePolishTitle.value) {
+    title.value = prePolishTitle.value
+  }
+  if (!descriptionEdited.value) {
+    description.value = prePolishDescription.value
+  }
+  toast.info('已还原为原始对话内容')
 }
 
 async function handleCreateAndCopy() {
@@ -183,8 +245,31 @@ async function handleExportLongPng() {
             rows="3"
             maxlength="500"
             placeholder="补充分析背景、口径说明或结论导读…"
+            @input="descriptionEdited = true"
           />
         </label>
+
+        <div class="polish-bar">
+          <MdButton
+            variant="tonal"
+            size="sm"
+            :disabled="busy || !(draft.markdown || '').trim()"
+            @click="handlePolish"
+          >
+            <Sparkles :size="14" />
+            <span>{{ polishing ? 'AI 排版总结中…' : 'AI 智能排版总结' }}</span>
+          </MdButton>
+          <MdButton
+            v-if="polished"
+            variant="text"
+            size="sm"
+            :disabled="busy"
+            @click="handleRestoreOriginal"
+          >
+            <RotateCcw :size="13" />
+            <span>还原原文</span>
+          </MdButton>
+        </div>
 
         <div class="field-block">
           <span class="field-label">访问权限</span>
@@ -196,8 +281,8 @@ async function handleExportLongPng() {
         </div>
 
         <div v-if="draft.question" class="switch-row">
-          <span class="field-label">隐藏原始提问栏</span>
-          <MdSwitch v-model="hideQuestion" />
+          <span class="field-label">显示原始提问栏</span>
+          <MdSwitch v-model="showQuestion" />
         </div>
 
         <div v-if="draft.used_services?.length" class="services-strip">
@@ -225,13 +310,13 @@ async function handleExportLongPng() {
             <p v-if="description.trim()" class="preview-desc">{{ description }}</p>
           </header>
 
-          <div v-if="!hideQuestion && draft.question" class="share-doc-question preview-question">
+          <div v-if="showQuestion && draft.question" class="share-doc-question preview-question">
             <span class="share-doc-q-pill">提问</span>
             <span>{{ draft.question }}</span>
           </div>
 
           <ShareRichContent
-            :markdown="draft.markdown"
+            :markdown="effectiveMarkdown"
             :charts="draft.charts"
             compact
             markdown-class="preview-md"
@@ -300,6 +385,13 @@ async function handleExportLongPng() {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.polish-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .desc-textarea {

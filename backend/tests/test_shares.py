@@ -2,12 +2,15 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import httpx
 import pytest
 
 from backend.app.core.config import settings
-from backend.app.core.security import create_access_token
+from backend.app.core.security import create_access_token, encrypt_secret
 from backend.app.models.article import Article
+from backend.app.models.setting import SystemSetting
 from backend.app.models.shared_snapshot import SharedSnapshot
+from backend.app.models.token import UserToken
 
 
 def _auth(subject: str, role: str = "employee") -> dict[str, str]:
@@ -303,3 +306,69 @@ def test_submit_share_to_case_success_and_duplicate_guard(client, db_session, em
     client.patch(f"/api/v1/shares/{code2}", headers=emp_headers, json={"is_revoked": True})
     revoked_submit = client.post(f"/api/v1/shares/{code2}/submit-case", headers=emp_headers, json={})
     assert revoked_submit.status_code == 410
+
+
+def test_polish_share_draft_requires_key_and_restores_missing_chart_placeholders(client, db_session, emp_headers, monkeypatch):
+    # 未申领 API Key 时返回 400
+    no_key_res = client.post(
+        "/api/v1/shares/polish",
+        headers=emp_headers,
+        json={"question": "Q", "markdown": "冗长正文", "title": "原标题", "chart_ids": ["chart-1"]},
+    )
+    assert no_key_res.status_code == 400
+    assert "API Key" in no_key_res.json()["detail"]
+
+    # 准备员工加密 Key 与网关地址配置
+    db_session.add(UserToken(
+        emp_no="06700956",
+        new_api_token_id=101,
+        token_name="EMP_06700956",
+        api_key_encrypted=encrypt_secret("sk-polish-test-key"),
+        status="active",
+    ))
+    db_session.merge(SystemSetting(key="new_api_base_url", value="http://mock-llm.internal"))
+    db_session.merge(SystemSetting(key="default_agent_model", value="DeepSeek-Test"))
+    db_session.commit()
+
+    captured = {}
+    orig_post = httpx.AsyncClient.post
+
+    async def mock_post(self, url, *args, **kwargs):
+        if "mock-llm.internal" in str(url):
+            captured["url"] = str(url)
+            captured["headers"] = dict(kwargs.get("headers") or {})
+            captured["json"] = kwargs.get("json") or {}
+            # 故意漏掉 chart-2，验证后端自动补回
+            llm_json = {
+                "title": "对公存款结构复盘",
+                "description": "二季度对公存款余额稳步提升，核心客户贡献率超六成。",
+                "markdown": "## 核心结论\n\n[[RGONE_CHART:chart-1]]\n\n- **存款余额**：同比增长 18%。",
+            }
+            return httpx.Response(
+                status_code=200,
+                json={"choices": [{"message": {"content": f"```json\n{llm_json!r}\n```".replace("'", '"')}}]},
+            )
+        return await orig_post(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
+
+    res = client.post(
+        "/api/v1/shares/polish",
+        headers=emp_headers,
+        json={
+            "question": "分析对公存款趋势",
+            "markdown": "好的，我来帮你分析……[[RGONE_CHART:chart-1]]……[[RGONE_CHART:chart-2]]",
+            "title": "分析对公存款趋势",
+            "chart_ids": ["chart-1", "chart-2"],
+        },
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert captured["url"] == "http://mock-llm.internal/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer sk-polish-test-key"
+    assert captured["json"]["model"] == "DeepSeek-Test"
+    assert captured["json"]["temperature"] == 0.2
+    assert data["title"] == "对公存款结构复盘"
+    assert "对公存款余额稳步提升" in data["description"]
+    assert "[[RGONE_CHART:chart-1]]" in data["markdown"]
+    assert "[[RGONE_CHART:chart-2]]" in data["markdown"]

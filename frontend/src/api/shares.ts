@@ -138,6 +138,24 @@ export function submitShareToCase(
   })
 }
 
+export interface SharePolishResponse {
+  title: string
+  description: string
+  markdown: string
+}
+
+export function polishShareDraft(body: {
+  question: string
+  markdown: string
+  title: string
+  chart_ids: string[]
+}): Promise<SharePolishResponse> {
+  return request<SharePolishResponse>('/shares/polish', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 function getViewerToken(): string {
   return localStorage.getItem('rgone_emp_token') || localStorage.getItem('rgone_admin_token') || ''
 }
