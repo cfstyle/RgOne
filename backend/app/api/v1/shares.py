@@ -2,19 +2,22 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from hmac import compare_digest
 from typing import Any, Dict, Literal, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from backend.app.api.deps import get_current_admin, get_current_employee, security_scheme
+from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.models.employee import Employee
 from backend.app.models.shared_snapshot import SharedSnapshot
 from backend.app.schemas.share import (
+    InternalShareCreateRequest,
     ShareCreateRequest,
     SharePolishRequest,
     ShareSubmitCaseRequest,
@@ -76,6 +79,56 @@ async def create_share(
             db.commit()
             db.refresh(row)
             return serialize_summary(row, request, include_owner=True)
+        except IntegrityError:
+            db.rollback()
+    raise HTTPException(status_code=500, detail="短链冲突重试失败，请稍后再试")
+
+
+@router.post(
+    "/internal/create",
+    status_code=status.HTTP_201_CREATED,
+    summary="内部服务调用：通过 MCP 工具为员工生成 AI 分析成果短链",
+)
+async def internal_create_share(
+    body: InternalShareCreateRequest,
+    request: Request,
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    expected = (settings.CAPABILITY_HUB_INTERNAL_SECRET or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="未配置 CAPABILITY_HUB_INTERNAL_SECRET")
+    if not x_internal_secret or not compare_digest(x_internal_secret.strip(), expected):
+        raise HTTPException(status_code=403, detail="内部鉴权密钥无效")
+
+    emp = db.query(Employee).filter(Employee.emp_no == body.emp_no).first()
+    if emp is not None and not emp.is_active:
+        raise HTTPException(status_code=403, detail="员工账号已停用，无法生成分享")
+
+    emp_name = (emp.name.strip() if emp and emp.name else "") or body.emp_no
+    department = (emp.department.strip() if emp and emp.department else "") or ""
+
+    serialized = validate_and_dump_payload(body.payload)
+    expires_at = to_naive_utc(body.expires_at)
+
+    for _ in range(5):
+        code = generate_unique_short_code(db)
+        row = SharedSnapshot(
+            short_code=code,
+            emp_no=body.emp_no,
+            emp_name=emp_name,
+            department=department,
+            title=body.title,
+            description=body.description,
+            payload_json=serialized,
+            access_scope=body.access_scope,
+            expires_at=expires_at,
+        )
+        db.add(row)
+        try:
+            db.commit()
+            db.refresh(row)
+            return serialize_summary(row, request, include_owner=True, include_services=False)
         except IntegrityError:
             db.rollback()
     raise HTTPException(status_code=500, detail="短链冲突重试失败，请稍后再试")

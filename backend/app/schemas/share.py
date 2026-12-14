@@ -53,3 +53,12 @@ class SharePolishRequest(BaseModel):
     markdown: str = Field(..., min_length=1)
     title: str = Field(default="", max_length=128)
     chart_ids: List[str] = Field(default_factory=list)
+
+
+class InternalShareCreateRequest(BaseModel):
+    emp_no: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+    payload: SharePayloadModel
+    access_scope: AccessScope = "intranet"
+    expires_at: Optional[datetime] = None
