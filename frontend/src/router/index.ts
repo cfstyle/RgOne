@@ -21,6 +21,11 @@ const router = createRouter({
       name: 'embed-workbench',
       component: () => import('@/views/portal/EmbedWorkbenchView.vue'),
     },
+    {
+      path: '/s/:code',
+      name: 'share-snapshot',
+      component: () => import('@/views/portal/ShareSnapshotView.vue'),
+    },
     // 员工门户体系 (Portal Track)
     {
       path: '/',

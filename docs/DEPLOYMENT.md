@@ -184,6 +184,7 @@ sh /home/projects/rgone/install.sh app /home/projects/rgone-app-amd64.tar.gz
 8. **对话投稿案例广场审核**：员工从对话一键投稿案例，使用 `PLUGIN_REVIEWER_EMP_NOS` 中配置的审核员账号在后台过审后，案例广场正常展示该案例。
 9. **停用员工 401 即时吊销**：在 RgOne 后台停用测试员工账号，其持有的门户会话及 DSH 内 `rgone-hub` MCP 调用立即返回 `401 Unauthorized`。
 10. **热备脚本与定时任务试跑**：手动执行一次 `bash /home/projects/rgone/backup-sqlite.sh`，确认 `/home/projects/backups/sqlite/` 成功产出 `rgone-app-*.db` 与 `hub-*.db`。
+11. **AI 分析成果分享与长图导出**：在 DSH 对话回复下点击「分享成果」唤起工作台分享弹窗，确认可成功生成 `/s/{code}` 短链、导出 2 倍高清长图 PNG，在未登录浏览器打开行内免登短链能正常交互渲染图表并点赞，在「工作台 → 分享」Tab 可完成编辑、撤销与删除。
 
 ---
 

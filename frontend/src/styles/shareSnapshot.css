@@ -1,0 +1,165 @@
+.state-card {
+  padding: 56px 24px;
+  border-radius: 18px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+.state-icon {
+  color: var(--md-sys-color-primary);
+}
+
+.state-icon.warn {
+  color: var(--md-sys-color-error);
+}
+
+.share-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--md-sys-color-outline-variant);
+  border-top-color: var(--md-sys-color-primary);
+  animation: share-spin 0.8s linear infinite;
+}
+
+@keyframes share-spin {
+  to { transform: rotate(360deg); }
+}
+
+.snapshot-card {
+  padding: 28px;
+  border-radius: 18px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  gap: 18px;
+}
+
+.snapshot-watermark {
+  inset: -40px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: center;
+  justify-items: center;
+}
+
+.wm-item {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.head-badge {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.snapshot-title {
+  margin: 10px 0 6px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.snapshot-author {
+  margin: 0;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.snapshot-desc {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border-left: 3px solid #3b82f6;
+  font-size: 13.5px;
+  color: #334155;
+}
+
+.snapshot-question {
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+}
+
+.snapshot-markdown {
+  font-size: 14.5px;
+}
+
+.snapshot-charts {
+  gap: 14px;
+}
+
+.snapshot-brand-foot {
+  padding-top: 14px;
+  font-size: 12px;
+}
+
+.snapshot-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.metric-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.actions-right {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.conversion-banner {
+  padding: 18px 22px;
+  border-radius: 16px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.conv-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.conv-sub {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.9;
+}
+
+.conv-services {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.conv-label {
+  font-size: 12.5px;
+  opacity: 0.85;
+}
+
+.conv-chip {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+}

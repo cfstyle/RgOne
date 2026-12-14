@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { BarChart3, Check, Copy, Eye, EyeOff, LayoutGrid, MessageSquarePlus, Puzzle, RefreshCw, RotateCcw, UserCheck } from 'lucide-vue-next'
+import { BarChart3, Check, Copy, Eye, EyeOff, LayoutGrid, MessageSquarePlus, Puzzle, RefreshCw, RotateCcw, Share2, UserCheck } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
 import { MdCard } from '@/components/m3'
 import FeedbackModal from '@/components/FeedbackModal.vue'
+import ShareComposerModal from '@/components/share/ShareComposerModal.vue'
+import type { ShareDraft } from '@/api/shares'
 import { useEmployeeToken } from '@/composables/useEmployeeToken'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -11,13 +13,17 @@ import WorkbenchTiles from './WorkbenchTiles.vue'
 import WorkbenchMcp from './WorkbenchMcp.vue'
 import WorkbenchUsage from './WorkbenchUsage.vue'
 import WorkbenchMcpUsage from './WorkbenchMcpUsage.vue'
+import WorkbenchShares from './WorkbenchShares.vue'
 
-const props = defineProps<{ embed?: boolean }>()
+const props = defineProps<{ embed?: boolean; pendingDraft?: ShareDraft | null }>()
+const emit = defineEmits<{ 'draft-consumed': [] }>()
 
 const route = useRoute()
 const authStore = useAuthStore()
-const activeTab = ref<'tiles' | 'mcp' | 'usage'>('tiles')
+const activeTab = ref<'tiles' | 'mcp' | 'usage' | 'shares'>('tiles')
 const showFeedbackModal = ref(false)
+const shareModalOpen = ref(false)
+const activeShareDraft = ref<ShareDraft | null>(null)
 
 const {
   detail: tokenDetail,
@@ -40,6 +46,7 @@ const tilesRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const mcpRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const usageRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const mcpUsageRef = ref<{ refresh: () => Promise<void> } | null>(null)
+const sharesRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const refreshing = ref(false)
 const lastUpdatedAt = ref('')
 let lastRefreshTs = 0
@@ -63,6 +70,7 @@ async function refreshAll(force = true) {
       mcpRef.value?.refresh(),
       usageRef.value?.refresh(),
       mcpUsageRef.value?.refresh(),
+      sharesRef.value?.refresh(),
     ])
     lastUpdatedAt.value = formatTimeHHmmss(new Date())
   } finally {
@@ -100,12 +108,37 @@ function handleWindowActivated() {
   void refreshAll(false)
 }
 
+function openShareDraft(draft: ShareDraft) {
+  activeShareDraft.value = draft
+  shareModalOpen.value = true
+}
+
+function handleShareCreated() {
+  activeTab.value = 'shares'
+  void sharesRef.value?.refresh()
+}
+
 function handleMessage(event: MessageEvent) {
   if (event.data?.type === WORKBENCH_ACTIVATED_EVENT) {
     syncPolling()
     void refreshAll(false)
+    return
+  }
+  if (event.data?.type === 'RGONE_SHARE_DRAFT' && event.data?.draft) {
+    openShareDraft(event.data.draft as ShareDraft)
   }
 }
+
+watch(
+  () => props.pendingDraft,
+  draft => {
+    if (draft) {
+      openShareDraft(draft)
+      emit('draft-consumed')
+    }
+  },
+  { immediate: true }
+)
 
 async function handleCopyKey() {
   if (!tokenDetail.value?.api_key) return
@@ -302,6 +335,17 @@ defineExpose({ refreshAll })
         <BarChart3 :size="14" />
         <span>用量</span>
       </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === 'shares'"
+        class="workbench-tab md-state-layer"
+        :class="{ 'is-active': activeTab === 'shares' }"
+        @click="activeTab = 'shares'"
+      >
+        <Share2 :size="14" />
+        <span>分享</span>
+      </button>
     </nav>
 
     <div v-if="activeTab === 'tiles'" class="workbench-pane">
@@ -312,10 +356,20 @@ defineExpose({ refreshAll })
       <WorkbenchMcp ref="mcpRef" :embed="embed" />
     </div>
 
-    <div v-else class="workbench-pane">
+    <div v-else-if="activeTab === 'usage'" class="workbench-pane">
       <WorkbenchUsage ref="usageRef" :embed="embed" />
       <WorkbenchMcpUsage ref="mcpUsageRef" :embed="embed" />
     </div>
+
+    <div v-else class="workbench-pane">
+      <WorkbenchShares ref="sharesRef" :embed="embed" />
+    </div>
+
+    <ShareComposerModal
+      v-model="shareModalOpen"
+      :draft="activeShareDraft"
+      @created="handleShareCreated"
+    />
   </div>
 </template>
 

@@ -1,5 +1,10 @@
 # 变更日志 (@rgone/workbench)
 
+## v1.0.17 (2026-12-14)
+
+- 在对话回复操作栏（`conversation.chat.assistant-actions`）注册「分享成果」快捷按钮，通过 `shareCollector.cjs` 自动采集当前轮次的提问、Markdown 正文、ECharts 图表（兼容 `echarts-viz` 工具结果与 Markdown 代码块）及所用 MCP 服务清单。
+- 新增 `RGONE_SHARE_DRAFT` / `RGONE_WORKBENCH_READY` 冷启动握手协议与 `shareTrigger.cjs`：点击分享自动打开 `One工作台` 并投递结构化草稿，支持在工作台生成行内短链、导出 2 倍高清长图并在「分享」Tab 统一管理历史短链。
+
 ## v1.0.16 (2026-12-14)
 
 - 支持与宿主 `@deepseek-ai/dsh-mcp-manager` 联动零重启热重载 MCP 工具列表：个人工作台在切换服务开关后向宿主派发 `RGONE_MCP_TOOLS_CHANGED`，并监听宿主回传的 `RGONE_MCP_TOOLS_SYNCED` 提示自动刷新结果。

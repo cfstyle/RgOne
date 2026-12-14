@@ -1,10 +1,12 @@
 const { createElement: h, useEffect, useRef, useState } = require('react')
-const { notifyMcpToolsSynced, notifyWorkbenchActivated, portalFromMarket, receivedMcpToolsChanged, receivedPrompt, workbenchUrl } = require('./protocol.cjs')
+const { notifyMcpToolsSynced, notifyWorkbenchActivated, portalFromMarket, receivedMcpToolsChanged, receivedPrompt, receivedWorkbenchReady, workbenchUrl } = require('./protocol.cjs')
+const { ShareActionButton, createShareBridge } = require('./shareTrigger.cjs')
 
 const sidebarSlot = 'sidebar.panellist'
 const mainSlot = 'main'
 const inputLeftSlot = 'conversation.input.left'
 const rightSidebarTabSlot = 'sidebar.right.pane.tab'
+const assistantActionsSlot = 'conversation.chat.assistant-actions'
 const pluginId = 'rgone-workbench'
 const tilesTabId = 'rgone-tiles'
 const storageKey = 'rgone-workbench.portal'
@@ -219,7 +221,7 @@ function TilesTriggerButton({ onOpenTiles }) {
     h('span', null, '磁贴')))
 }
 
-function WorkbenchPanel({ appendPrompt, refreshMcpServer, resolvePortal, defaultOrigin, mode = '' }) {
+function WorkbenchPanel({ appendPrompt, refreshMcpServer, resolvePortal, defaultOrigin, mode = '', shareBridge = null }) {
   const mountRef = useRef(null)
   const frameWindowRef = useRef(null)
   const [origin, setOrigin] = useState(() => savedOrigin() || defaultOrigin || '')
@@ -371,6 +373,10 @@ function WorkbenchPanel({ appendPrompt, refreshMcpServer, resolvePortal, default
     const syncState = () => {
       setFrameState({ loaded: entry.loaded, errored: entry.errored })
       frameWindowRef.current = entry.el.contentWindow
+      if (!isTiles) {
+        const targetOrigin = workbenchUrl(origin, dark, mode)?.origin || origin
+        shareBridge?.bindFrame(entry.el.contentWindow, targetOrigin, entry.loaded)
+      }
       syncRect()
     }
 
@@ -469,6 +475,10 @@ function WorkbenchPanel({ appendPrompt, refreshMcpServer, resolvePortal, default
   useEffect(() => {
     if (editing || !origin) return
     async function onMessage(event) {
+      if (!isTiles && receivedWorkbenchReady(event, frameWindowRef.current, origin)) {
+        shareBridge?.markReady()
+        return
+      }
       const mcpChanged = receivedMcpToolsChanged(event, frameWindowRef.current, origin)
       if (mcpChanged) {
         const result = typeof refreshMcpServer === 'function'
@@ -523,6 +533,7 @@ function WorkbenchPanel({ appendPrompt, refreshMcpServer, resolvePortal, default
 
   function retryFrame() {
     if (!origin) return
+    if (!isTiles) shareBridge?.resetReady()
     const key = `${origin}|${mode || 'full'}|${dark ? 'dark' : 'light'}`
     const cached = frameCache.get(key)
     if (cached) {
@@ -679,6 +690,7 @@ exports.apply = function apply(ctx, config) {
   const defaultOrigin = workbenchUrl(config?.portalUrl ?? '')?.origin ?? workbenchUrl(buildDefaultOrigin)?.origin ?? ''
   const resolvePortal = async () => portalFromMarket(ctx.get?.('remote.pluginMarket'))
   const appendWorkspacePrompt = prompt => insertPromptToWorkspace(ctx, prompt)
+  const shareBridge = createShareBridge(ctx, pluginId)
   let pendingRestart = null
   const refreshMcpServer = async (serverName = 'rgone-hub') => {
     const mcpManager = ctx.get?.('remote.mcpManager')
@@ -706,7 +718,7 @@ exports.apply = function apply(ctx, config) {
   ctx.slots.inject(mainSlot, () => ctx.slots.register({
     name: mainSlot,
     key: pluginId,
-    inject: () => ({ resolvePortal, appendPrompt: appendWorkspacePrompt, refreshMcpServer, defaultOrigin, mode: '' }),
+    inject: () => ({ resolvePortal, appendPrompt: appendWorkspacePrompt, refreshMcpServer, defaultOrigin, mode: '', shareBridge }),
   }, MainWorkbenchPanel))
 
   ctx.slots.inject(rightSidebarTabSlot, () => ctx.slots.register({
@@ -745,4 +757,13 @@ exports.apply = function apply(ctx, config) {
       onOpenTiles: () => openTilesView(ctx),
     }),
   }, TilesTriggerButton))
+
+  ctx.slots.inject(assistantActionsSlot, () => ctx.slots.register({
+    name: assistantActionsSlot,
+    id: 'rgone-share-result',
+    order: 90,
+    inject: () => ({
+      onShareDraft: draft => shareBridge.queueDraft(draft),
+    }),
+  }, ShareActionButton))
 }

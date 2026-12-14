@@ -70,6 +70,8 @@ async function portalFromMarket(market, options = {}) {
 const WORKBENCH_ACTIVATED_EVENT = 'rgone:workbench:activated'
 const MCP_TOOLS_CHANGED_EVENT = 'RGONE_MCP_TOOLS_CHANGED'
 const MCP_TOOLS_SYNCED_EVENT = 'RGONE_MCP_TOOLS_SYNCED'
+const SHARE_DRAFT_EVENT = 'RGONE_SHARE_DRAFT'
+const WORKBENCH_READY_EVENT = 'RGONE_WORKBENCH_READY'
 
 function receivedMcpToolsChanged(event, frame, origin) {
   if (!frame || event.source !== frame || event.origin !== origin) return
@@ -104,14 +106,33 @@ function notifyWorkbenchActivated(frameWindow, targetOrigin, mode = '') {
   }
 }
 
+function receivedWorkbenchReady(event, frame, origin) {
+  if (!frame || event.source !== frame || event.origin !== origin) return false
+  return event.data?.type === WORKBENCH_READY_EVENT
+}
+
+function sendShareDraft(frameWindow, targetOrigin, draft) {
+  if (!frameWindow || typeof frameWindow.postMessage !== 'function' || !targetOrigin || !draft) return false
+  try {
+    frameWindow.postMessage({ type: SHARE_DRAFT_EVENT, draft }, targetOrigin)
+    return true
+  } catch {
+    return false
+  }
+}
+
 module.exports = {
   WORKBENCH_ACTIVATED_EVENT,
   MCP_TOOLS_CHANGED_EVENT,
   MCP_TOOLS_SYNCED_EVENT,
+  SHARE_DRAFT_EVENT,
+  WORKBENCH_READY_EVENT,
   workbenchUrl,
   receivedPrompt,
   receivedMcpToolsChanged,
   notifyMcpToolsSynced,
   portalFromMarket,
   notifyWorkbenchActivated,
+  receivedWorkbenchReady,
+  sendShareDraft,
 }

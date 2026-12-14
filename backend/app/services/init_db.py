@@ -15,6 +15,7 @@ from backend.app.models.shared_file import SharedFile
 from backend.app.models.plugin import Plugin, PluginVersion
 from backend.app.models.feedback import UserFeedback
 from backend.app.models.workbench_tile import WorkbenchTile, WorkbenchTileStar, WorkbenchTileUsageLog
+from backend.app.models.shared_snapshot import SharedSnapshot
 
 logger = logging.getLogger("init_db")
 

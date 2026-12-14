@@ -7,6 +7,7 @@
 1. **自动发现门户与保活挂载**：从 DSH 中配置的 RgOne 插件市场索引（`/market/index.json`）自动识别门户地址，采用固定浮层保活 iframe（`frameCache`），切换会话或面板零重载延迟；仅在无法确定唯一门户地址或点击「手动设置地址」时显示地址配置表单（本地联调可使用 `http://127.0.0.1:5173`）。
 2. **提示词磁贴一键插槽**：点击提示词磁贴时，工作台优先通过 `uiWorkspace.startSession` / 活动会话草稿将文本追加到对话并切回输入；若当前宿主会话无法直接写入草稿，则自动复制剪贴板并提供手动复制兜底。
 3. **MCP 工具零重启热重载**：配合新版 `cordis.patch.yml` 中的 `@deepseek-ai/dsh-mcp-manager`（`id: mcp-manager`），在工作台开启或关闭 MCP 服务开关后，iframe 会向宿主派发 `RGONE_MCP_TOOLS_CHANGED`，由插件调用 `remote.mcpManager.restart('rgone-hub')` 触发工具列表热刷新并回传 `RGONE_MCP_TOOLS_SYNCED` 提示结果，下一轮对话直接生效。
+4. **AI 分析成果一键图文分享**：在每条 AI 回复底部「复制」旁挂载「分享成果」按钮，`shareCollector.cjs` 自动采集提问、Markdown 结论、交互式 ECharts 图表及调用过的 MCP 服务，通过 `RGONE_SHARE_DRAFT` 传给工作台弹窗，一键生成 `/s/:code` 短链或导出 2 倍高清长图。
 
 ## 构建与打包
 

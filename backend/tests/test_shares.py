@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+import pytest
+
+from backend.app.core.config import settings
+from backend.app.core.security import create_access_token
+from backend.app.models.shared_snapshot import SharedSnapshot
+
+
+def _auth(subject: str, role: str = "employee") -> dict[str, str]:
+    return {"Authorization": f"Bearer {create_access_token({'sub': subject, 'role': role})}"}
+
+
+@pytest.fixture
+def emp_headers() -> dict[str, str]:
+    return _auth("06700956", "employee")
+
+
+@pytest.fixture
+def colleague_headers() -> dict[str, str]:
+    return _auth("06701099", "employee")
+
+
+@pytest.fixture
+def admin_headers() -> dict[str, str]:
+    return _auth(settings.INIT_ADMIN_USERNAME, "admin")
+
+
+def _sample_payload(markdown: str = "### 存款趋势\n同比上升 12.5%", with_chart: bool = True) -> dict:
+    charts = (
+        [
+            {
+                "id": "chart-1",
+                "title": "各月存款余额趋势",
+                "option": {
+                    "xAxis": {"type": "category", "data": ["1月", "2月"]},
+                    "yAxis": {"type": "value"},
+                    "series": [{"type": "bar", "data": [100, 120]}],
+                },
+                "summary": {"total": 220},
+            }
+        ]
+        if with_chart
+        else []
+    )
+    return {
+        "question": "帮我分析近两个月存款变化并画图",
+        "markdown": markdown,
+        "charts": charts,
+        "used_services": [{"id": "db-query", "name": "多源数据库查询"}],
+    }
+
+
+def test_create_share_short_code_and_public_view_count(client, emp_headers, monkeypatch):
+    monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "https://rgone.bank.internal")
+
+    resp = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={
+            "title": "近两月存款趋势分析",
+            "description": "零售条线专项复盘",
+            "payload": _sample_payload(),
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    created = resp.json()
+    code = created["short_code"]
+    assert len(code) == 8
+    assert not any(ch in code for ch in "0O1lI")
+    assert created["share_url"] == f"https://rgone.bank.internal/s/{code}"
+    assert created["access_scope"] == "intranet"
+    assert created["expires_at"] is None
+
+    # 行内免登可读取并原子递增 view_count
+    pub1 = client.get(f"/api/v1/shares/public/{code}")
+    assert pub1.status_code == 200
+    d1 = pub1.json()
+    assert d1["view_count"] == 1
+    assert d1["payload"]["markdown"].startswith("### 存款趋势")
+    assert len(d1["payload"]["charts"]) == 1
+
+    pub2 = client.get(f"/api/v1/shares/public/{code}")
+    assert pub2.status_code == 200
+    assert pub2.json()["view_count"] == 2
+
+    # 点赞递增 like_count
+    like_res = client.post(f"/api/v1/shares/public/{code}/like")
+    assert like_res.status_code == 200
+    assert like_res.json()["like_count"] == 1
+
+
+def test_short_code_uniqueness_and_pure_markdown_or_chart(client, emp_headers):
+    codes = set()
+    for idx in range(5):
+        res = client.post(
+            "/api/v1/shares",
+            headers=emp_headers,
+            json={
+                "title": f"纯文本分析-{idx}",
+                "payload": _sample_payload(markdown=f"结论 {idx}", with_chart=False),
+            },
+        )
+        assert res.status_code == 201
+        codes.add(res.json()["short_code"])
+    assert len(codes) == 5
+
+    # 纯图表（无 markdown）也允许
+    chart_only = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "纯图表", "payload": _sample_payload(markdown="", with_chart=True)},
+    )
+    assert chart_only.status_code == 201
+
+    # 两者均空拦截
+    empty_res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "空内容", "payload": _sample_payload(markdown="   ", with_chart=False)},
+    )
+    assert empty_res.status_code == 422
+
+
+def test_login_scope_access_and_like_auth(client, emp_headers, admin_headers):
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={
+            "title": "内部敏感分析",
+            "payload": _sample_payload(),
+            "access_scope": "login",
+        },
+    )
+    assert res.status_code == 201
+    code = res.json()["short_code"]
+
+    # 未登录返回 401
+    assert client.get(f"/api/v1/shares/public/{code}").status_code == 401
+    assert client.post(f"/api/v1/shares/public/{code}/like").status_code == 401
+
+    # 员工或管理员登录后可访问与点赞
+    assert client.get(f"/api/v1/shares/public/{code}", headers=emp_headers).status_code == 200
+    assert client.get(f"/api/v1/shares/public/{code}", headers=admin_headers).status_code == 200
+    like_res = client.post(f"/api/v1/shares/public/{code}/like", headers=emp_headers)
+    assert like_res.status_code == 200
+    assert like_res.json()["like_count"] == 1
+
+
+def test_revoke_expiry_and_not_found_responses(client, db_session, emp_headers):
+    assert client.get("/api/v1/shares/public/NOTEXIST").status_code == 404
+
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "待撤销分享", "payload": _sample_payload()},
+    )
+    code = res.json()["short_code"]
+
+    # 一键撤销后返回 410
+    revoked = client.patch(f"/api/v1/shares/{code}", headers=emp_headers, json={"is_revoked": True})
+    assert revoked.status_code == 200
+    assert revoked.json()["is_revoked"] is True
+
+    pub_revoked = client.get(f"/api/v1/shares/public/{code}")
+    assert pub_revoked.status_code == 410
+    assert "已撤销或已过期" in pub_revoked.json()["detail"]
+    assert client.post(f"/api/v1/shares/public/{code}/like").status_code == 410
+
+    # 恢复后可用；设置过期时间后返回 410
+    client.patch(f"/api/v1/shares/{code}", headers=emp_headers, json={"is_revoked": False})
+    row = db_session.query(SharedSnapshot).filter(SharedSnapshot.short_code == code).first()
+    row.expires_at = datetime.utcnow() - timedelta(minutes=5)
+    db_session.commit()
+
+    pub_expired = client.get(f"/api/v1/shares/public/{code}")
+    assert pub_expired.status_code == 410
+    assert "已撤销或已过期" in pub_expired.json()["detail"]
+
+
+def test_mine_list_owner_admin_permissions_and_delete(client, emp_headers, colleague_headers, admin_headers):
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "我的专属报告", "description": "初版", "payload": _sample_payload()},
+    )
+    code = res.json()["short_code"]
+
+    # 我的列表不返回大体积 payload_json
+    mine = client.get("/api/v1/shares/mine", headers=emp_headers, params={"q": "专属"})
+    assert mine.status_code == 200
+    items = mine.json()["items"]
+    assert any(item["short_code"] == code and "payload_json" not in item and "payload" not in item for item in items)
+
+    # 他人不可编辑或删除
+    assert client.patch(f"/api/v1/shares/{code}", headers=colleague_headers, json={"title": "越权"}).status_code == 403
+    assert client.delete(f"/api/v1/shares/{code}", headers=colleague_headers).status_code == 403
+
+    # 管理员可查看全行列表及统计并下架/删除
+    admin_list = client.get("/api/v1/admin/shares", headers=admin_headers)
+    assert admin_list.status_code == 200
+    assert admin_list.json()["stats"]["total_shares"] >= 1
+
+    admin_patch = client.patch(f"/api/v1/shares/{code}", headers=admin_headers, json={"is_revoked": True})
+    assert admin_patch.status_code == 200
+    assert admin_patch.json()["is_revoked"] is True
+
+    # 本人可恢复、编辑并物理删除
+    edit_res = client.patch(
+        f"/api/v1/shares/{code}",
+        headers=emp_headers,
+        json={"title": "修订后报告", "is_revoked": False, "access_scope": "login"},
+    )
+    assert edit_res.status_code == 200
+    assert edit_res.json()["title"] == "修订后报告"
+    assert edit_res.json()["access_scope"] == "login"
+
+    del_res = client.delete(f"/api/v1/shares/{code}", headers=emp_headers)
+    assert del_res.status_code == 200
+    assert client.get(f"/api/v1/shares/public/{code}").status_code == 404
+
+
+def test_payload_exceeding_2mb_is_rejected(client, emp_headers):
+    oversized_md = "A" * (2 * 1024 * 1024 + 1024)
+    resp = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "超大载荷", "payload": _sample_payload(markdown=oversized_md)},
+    )
+    assert resp.status_code == 413

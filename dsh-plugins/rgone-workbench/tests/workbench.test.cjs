@@ -5,18 +5,52 @@ const { test } = require('node:test')
 const { runInNewContext } = require('node:vm')
 const protocol = require('../src/protocol.cjs')
 
-function loadClientModule() {
-  const exports = {}
-  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
-  const reactStub = {
+function makeReactStub() {
+  return {
     createElement(type, props, ...children) {
       if (typeof type === 'function') return type(props ?? {})
       return { type, props: props ?? {}, children }
     },
   }
+}
+
+function makeClientRequire(reactStub) {
+  const shareCollector = require('../src/shareCollector.cjs')
+  const shareTrigger = loadShareTriggerModule(reactStub)
+  return name => {
+    if (name === 'react') return reactStub
+    if (name === './shareCollector.cjs') return shareCollector
+    if (name === './shareTrigger.cjs') return shareTrigger
+    return protocol
+  }
+}
+
+function loadShareTriggerModule(reactStub = makeReactStub()) {
+  const exports = {}
+  const module = { exports }
+  const source = readFileSync(join(__dirname, '../src/shareTrigger.cjs'), 'utf8')
+  const shareCollector = require('../src/shareCollector.cjs')
   runInNewContext(source, {
     exports,
-    require: name => name === 'react' ? reactStub : protocol,
+    module,
+    setTimeout,
+    clearTimeout,
+    require: name => {
+      if (name === 'react') return reactStub
+      if (name === './protocol.cjs') return protocol
+      if (name === './shareCollector.cjs') return shareCollector
+      throw new Error(`Unexpected require in shareTrigger: ${name}`)
+    },
+  })
+  return module.exports
+}
+
+function loadClientModule() {
+  const exports = {}
+  const source = readFileSync(join(__dirname, '../src/client.cjs'), 'utf8')
+  runInNewContext(source, {
+    exports,
+    require: makeClientRequire(makeReactStub()),
   })
   return exports
 }
@@ -149,15 +183,17 @@ test('registers sidebar.panellist and main slots in root scope and bridges promp
 
   client.apply(strictCtx, { portalUrl: 'http://127.0.0.1:5173/plugins' })
 
-  assert.equal(registrations.length, 4)
+  assert.equal(registrations.length, 5)
   const sidebar = registrations.find(item => item.slot === 'sidebar.panellist')
   const main = registrations.find(item => item.slot === 'main')
   const rightTab = registrations.find(item => item.slot === 'sidebar.right.pane.tab')
   const inputLeft = registrations.find(item => item.slot === 'conversation.input.left')
+  const assistantActions = registrations.find(item => item.slot === 'conversation.chat.assistant-actions')
   assert.ok(sidebar)
   assert.ok(main)
   assert.ok(rightTab)
   assert.ok(inputLeft)
+  assert.ok(assistantActions)
 
   assert.deepEqual(structuredClone(sidebar.entry.metadata), {
     name: 'sidebar.panellist',
@@ -438,7 +474,7 @@ test('keeps iframe mounted in fixed body overlay without moving DOM nodes across
       effects.push({ fn, deps })
     },
   }
-  globals.require = name => name === 'react' ? reactStub : protocol
+  globals.require = makeClientRequire(reactStub)
 
   runInNewContext(source, globals)
   const registrations = []
@@ -571,7 +607,7 @@ test('persists resolved portal origin to localStorage and never auto-opens addre
       setTimeout: () => 1,
       clearTimeout() {},
     },
-    require: name => name === 'react' ? reactStub : protocol,
+    require: makeClientRequire(reactStub),
   }
   runInNewContext(source, globals)
   const registrations = []
@@ -717,7 +753,7 @@ test('shows loading while initial rect is 0x0, aligns on transitionend, and rest
 
   const globals = {
     exports: {},
-    require: name => (name === 'react' ? reactStub : protocol),
+    require: makeClientRequire(reactStub),
     window: winStub,
     document: docStub,
     URL,
@@ -857,7 +893,7 @@ test('locks rightSidebarTabSlot to mode=tiles even when host passes empty or cus
   }
   const globals = {
     exports: {},
-    require: name => (name === 'react' ? reactStub : protocol),
+    require: makeClientRequire(reactStub),
     window: winStub,
     document: docStub,
     URL,
@@ -981,4 +1017,98 @@ test('refreshMcpServer invokes remote.mcpManager.restart and degrades gracefully
   const failRes = await injectedFallback.refreshMcpServer('rgone-hub')
   assert.equal(failRes.ok, false)
   assert.equal(failRes.reason, 'manager_unavailable')
+})
+
+test('shareCollector extracts question, markdown, tool & fence charts, and MCP service names', () => {
+  const { collectTurnFromProps } = require('../src/shareCollector.cjs')
+
+  const draft = collectTurnFromProps({
+    messageId: 'msg-2',
+    useConversation: () => ({
+      messages: [
+        { id: 'msg-1', role: 'user', content: '请查询支行存款余额并画柱状图' },
+        {
+          id: 'msg-2',
+          role: 'assistant',
+          content: '### 支行存款分析\n查询完成，分布如下。\n```echarts\n{"xAxis":{"type":"category","data":["A","B"]},"series":[{"type":"line","data":[10,20]}]}\n```',
+          toolCalls: [
+            {
+              name: 'mcp__rgone-hub__db-query_execute_query',
+              result: { rows: 2 },
+            },
+            {
+              name: 'mcp__rgone-hub__echarts-viz_build_echarts_chart',
+              result: {
+                structuredContent: {
+                  artifact_type: 'rgone.echarts.v1',
+                  title: '存款柱状图',
+                  echarts_option: {
+                    xAxis: { type: 'category', data: ['一月', '二月'] },
+                    series: [{ type: 'bar', data: [100, 150] }],
+                  },
+                  summary: { total: 250 },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  })
+
+  assert.equal(draft.question, '请查询支行存款余额并画柱状图')
+  assert.equal(draft.suggested_title, '支行存款分析')
+  assert.match(draft.markdown, /支行存款分析/)
+  assert.equal(draft.charts.length, 2)
+  assert.equal(draft.charts[0].title, '存款柱状图')
+  assert.equal(draft.charts[1].option.series[0].type, 'line')
+  assert.deepEqual(
+    draft.used_services.map(s => s.id),
+    ['db-query', 'echarts-viz'],
+  )
+})
+
+test('RGONE_SHARE_DRAFT protocol and assistant-actions slot bridge work across cold-start handshake', () => {
+  const { receivedWorkbenchReady, sendShareDraft, SHARE_DRAFT_EVENT, WORKBENCH_READY_EVENT } = protocol
+  const { createShareBridge, ShareActionButton } = loadShareTriggerModule()
+
+  const frame = {}
+  assert.equal(
+    receivedWorkbenchReady({ source: frame, origin: 'https://rgone.internal', data: { type: WORKBENCH_READY_EVENT } }, frame, 'https://rgone.internal'),
+    true,
+  )
+  assert.equal(
+    receivedWorkbenchReady({ source: {}, origin: 'https://rgone.internal', data: { type: WORKBENCH_READY_EVENT } }, frame, 'https://rgone.internal'),
+    false,
+  )
+
+  const posted = []
+  const openedPanels = []
+  const bridge = createShareBridge({
+    get(key) {
+      if (key === 'uiWorkspace') {
+        return { openPanel: id => openedPanels.push(id) }
+      }
+      return undefined
+    },
+  })
+
+  const sampleDraft = { question: 'Q', markdown: 'A', charts: [], used_services: [] }
+  bridge.queueDraft(sampleDraft)
+  assert.deepEqual(openedPanels, ['rgone-workbench'])
+  assert.deepEqual(bridge.getPending(), sampleDraft)
+
+  const mockFrameWin = { postMessage: (msg, target) => posted.push({ msg, target }) }
+  bridge.bindFrame(mockFrameWin, 'https://rgone.internal', false)
+  assert.equal(posted.length, 0)
+
+  assert.equal(bridge.markReady(), true)
+  assert.equal(bridge.getPending(), null)
+  assert.deepEqual(posted, [
+    { msg: { type: SHARE_DRAFT_EVENT, draft: sampleDraft }, target: 'https://rgone.internal' },
+  ])
+
+  assert.equal(sendShareDraft(null, 'https://rgone.internal', sampleDraft), false)
+  const btnEl = ShareActionButton({ messageId: 'm1', text: '结论', onShareDraft: () => {} })
+  assert.ok(btnEl)
 })
