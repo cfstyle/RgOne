@@ -9,6 +9,7 @@ import pytest
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token, encrypt_secret
 from backend.app.models.article import Article
+from backend.app.models.employee import Employee
 from backend.app.models.setting import SystemSetting
 from backend.app.models.shared_snapshot import SharedSnapshot
 from backend.app.models.token import UserToken
@@ -396,3 +397,71 @@ def test_public_share_track_view_false_skips_increment(client, emp_headers):
     r_no_track_again = client.get(f"/api/v1/shares/public/{code}?track_view=false")
     assert r_no_track_again.status_code == 200
     assert r_no_track_again.json()["view_count"] == 1
+
+
+def test_internal_create_share_rejects_missing_or_wrong_secret(client, monkeypatch):
+    monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "hub-secret-2026")
+    payload = {"emp_no": "06700956", "title": "内部建链鉴权", "payload": _sample_payload()}
+
+    r_missing = client.post("/api/v1/shares/internal/create", json=payload)
+    assert r_missing.status_code == 403
+
+    r_wrong = client.post(
+        "/api/v1/shares/internal/create",
+        headers={"X-Internal-Secret": "wrong-secret"},
+        json=payload,
+    )
+    assert r_wrong.status_code == 403
+
+
+def test_internal_create_share_rejects_inactive_employee(client, db_session, monkeypatch):
+    monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "hub-secret-2026")
+    inactive_emp = Employee(
+        emp_no="06709999",
+        name="已停用员工",
+        department="测试部",
+        is_active=False,
+    )
+    db_session.add(inactive_emp)
+    db_session.commit()
+
+    res = client.post(
+        "/api/v1/shares/internal/create",
+        headers={"X-Internal-Secret": "hub-secret-2026"},
+        json={"emp_no": "06709999", "title": "停用拦截", "payload": _sample_payload()},
+    )
+    assert res.status_code == 403
+    assert "停用" in res.json()["detail"]
+
+
+def test_internal_create_share_success_returns_share_url_and_owner(client, db_session, monkeypatch):
+    monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "hub-secret-2026")
+    monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "http://one.rg")
+
+    emp = db_session.query(Employee).filter(Employee.emp_no == "06700956").first()
+    if emp is None:
+        emp = Employee(emp_no="06700956", name="张三", department="金融科技部", is_active=True)
+        db_session.add(emp)
+    else:
+        emp.name = "张三"
+        emp.department = "金融科技部"
+        emp.is_active = True
+    db_session.commit()
+
+    res = client.post(
+        "/api/v1/shares/internal/create",
+        headers={"X-Internal-Secret": "hub-secret-2026"},
+        json={
+            "emp_no": "06700956",
+            "title": "批处理巡检报告",
+            "description": "昨日失败任务汇总",
+            "payload": _sample_payload(),
+        },
+    )
+    assert res.status_code == 201, res.text
+    data = res.json()
+    assert data["short_code"]
+    assert data["share_url"] == f"http://one.rg/s/{data['short_code']}"
+    assert data["emp_no"] == "06700956"
+    assert data["emp_name"] == "张三"
+    assert data["department"] == "金融科技部"
