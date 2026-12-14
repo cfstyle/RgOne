@@ -64,6 +64,7 @@ const guideServiceName = ref('')
 const guideDetail = ref<PortalCapabilityDetail | null>(null)
 
 let session = new AbortController()
+let lastGrantFingerprint: string | null = null
 
 const accountFields: CredentialFieldSchema[] = [
   { field_name: 'username', label: '业务用户名', field_type: 'text', secret: false, required: true },
@@ -196,6 +197,14 @@ async function load(signal = session.signal) {
     if (!signal.aborted) {
       services.value = mergeCapabilitiesAndMyMcps(caps, Array.isArray(myMcps) ? myMcps : [])
       grantedToolIds.value = new Set(grants?.granted_tool_ids || [])
+      if (grants !== null && Array.isArray(grants.granted_tool_ids)) {
+        const nextFingerprint = [...new Set(grants.granted_tool_ids)].sort().join('|')
+        const changed = lastGrantFingerprint !== null && lastGrantFingerprint !== nextFingerprint
+        lastGrantFingerprint = nextFingerprint
+        if (changed && props.embed) {
+          notifyHostMcpToolsChanged()
+        }
+      }
     }
   } catch {
     if (!signal.aborted) unavailable.value = true
@@ -207,6 +216,7 @@ async function load(signal = session.signal) {
 watch(() => auth.empToken, token => {
   session.abort()
   session = new AbortController()
+  lastGrantFingerprint = null
   services.value = []
   grantedToolIds.value = new Set()
   loading.value = false
@@ -216,6 +226,22 @@ watch(() => auth.empToken, token => {
   applyModalVisible.value = false
   if (token) void load()
 }, { immediate: true })
+
+function notifyHostMcpToolsChanged(serviceId = '', enabled?: boolean) {
+  if (!props.embed || typeof window === 'undefined' || !window.parent || window.parent === window) {
+    return false
+  }
+  window.parent.postMessage(
+    {
+      type: 'RGONE_MCP_TOOLS_CHANGED',
+      serverName: 'rgone-hub',
+      ...(serviceId ? { serviceId } : {}),
+      ...(typeof enabled === 'boolean' ? { enabled } : {}),
+    },
+    '*'
+  )
+  return true
+}
 
 function handleHostSyncMessage(event: MessageEvent) {
   if (!props.embed || event.source !== window.parent) return
@@ -347,16 +373,7 @@ async function toggle(item: WorkbenchMcpItem, enabled: boolean) {
             }
           : svc
       )
-      if (props.embed && typeof window !== 'undefined' && window.parent && window.parent !== window) {
-        window.parent.postMessage(
-          {
-            type: 'RGONE_MCP_TOOLS_CHANGED',
-            serverName: 'rgone-hub',
-            serviceId: item.service_id,
-            enabled: result.user_enabled,
-          },
-          '*'
-        )
+      if (notifyHostMcpToolsChanged(item.service_id, result.user_enabled)) {
         toast.success(`已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，正在自动同步 DSH 工具列表…`)
       } else {
         toast.success(
