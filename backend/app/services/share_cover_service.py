@@ -35,45 +35,45 @@ _EMOJI_RE = re.compile(
 _FONT_PATH = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "NotoSansSC-Bold.ttf"
 
 _PALETTES: Tuple[Dict[str, Tuple[int, ...]], ...] = (
-    # 1. 深邃藏青
+    # 1. 曜石白（经典 Studio Minimal）
     {
-        "bg_start": (11, 23, 52),
-        "bg_end": (22, 52, 102),
-        "accent": (56, 189, 248),
-        "pill_bg": (28, 63, 120, 220),
-        "pill_border": (96, 165, 250, 90),
-        "grid": (148, 197, 255, 18),
-        "glow": (56, 189, 248, 34),
+        "bg_start": (250, 250, 251),
+        "bg_end": (236, 239, 243),
+        "accent": (31, 31, 31),
+        "pill_bg": (255, 255, 255, 235),
+        "pill_border": (209, 213, 219, 220),
+        "grid": (15, 23, 42, 12),
+        "glow": (31, 31, 31, 14),
     },
-    # 2. 极简石墨
+    # 2. 银灰云（冷静数据感）
     {
-        "bg_start": (20, 24, 32),
-        "bg_end": (43, 50, 64),
-        "accent": (245, 158, 11),
-        "pill_bg": (55, 63, 79, 220),
-        "pill_border": (251, 191, 36, 90),
-        "grid": (203, 213, 225, 16),
-        "glow": (245, 158, 11, 28),
+        "bg_start": (248, 250, 252),
+        "bg_end": (233, 238, 245),
+        "accent": (51, 65, 85),
+        "pill_bg": (255, 255, 255, 235),
+        "pill_border": (203, 213, 225, 220),
+        "grid": (30, 41, 59, 12),
+        "glow": (71, 85, 105, 16),
     },
-    # 3. 墨绿金融
+    # 3. 暖宣白（商务简报感）
     {
-        "bg_start": (10, 35, 33),
-        "bg_end": (19, 68, 60),
-        "accent": (52, 211, 153),
-        "pill_bg": (25, 84, 74, 220),
-        "pill_border": (110, 231, 183, 90),
-        "grid": (167, 243, 208, 16),
-        "glow": (52, 211, 153, 30),
+        "bg_start": (250, 249, 247),
+        "bg_end": (239, 236, 231),
+        "accent": (41, 37, 36),
+        "pill_bg": (255, 255, 255, 235),
+        "pill_border": (214, 211, 209, 220),
+        "grid": (41, 37, 36, 11),
+        "glow": (87, 83, 78, 14),
     },
-    # 4. 深靛蓝
+    # 4. 青岚白（金融稳健感）
     {
-        "bg_start": (23, 20, 56),
-        "bg_end": (48, 42, 106),
-        "accent": (129, 140, 248),
-        "pill_bg": (60, 54, 130, 220),
-        "pill_border": (165, 180, 252, 90),
-        "grid": (199, 210, 254, 18),
-        "glow": (129, 140, 248, 32),
+        "bg_start": (246, 250, 249),
+        "bg_end": (230, 240, 237),
+        "accent": (30, 58, 52),
+        "pill_bg": (255, 255, 255, 235),
+        "pill_border": (191, 214, 207, 220),
+        "grid": (20, 58, 52, 12),
+        "glow": (30, 58, 52, 15),
     },
 )
 
@@ -188,11 +188,27 @@ def generate_cover_jpeg_bytes(
     # 右上角柔和光晕环
     glow = palette["glow"]
     odraw.ellipse([760, -140, 1180, 280], fill=glow)
-    odraw.ellipse([830, -70, 1110, 210], outline=(255, 255, 255, 22), width=2)
+    odraw.ellipse([830, -70, 1110, 210], outline=(15, 23, 42, 18), width=2)
 
-    # 左侧高亮装饰竖条
+    # 右侧 M3 极简半透明卡片轮廓
+    odraw.rounded_rectangle(
+        [744, 168, 1024, 318],
+        radius=18,
+        fill=(255, 255, 255, 110),
+        outline=(15, 23, 42, 16),
+        width=1,
+    )
+    odraw.rounded_rectangle(
+        [812, 268, 1044, 408],
+        radius=16,
+        fill=(255, 255, 255, 110),
+        outline=(15, 23, 42, 16),
+        width=1,
+    )
+
+    # 左侧高亮装饰竖条（6px）
     accent = palette["accent"][:3]
-    odraw.rounded_rectangle([54, 52, 62, 403], radius=4, fill=(*accent, 235))
+    odraw.rounded_rectangle([54, 52, 60, 403], radius=3, fill=(*accent, 235))
 
     canvas = Image.alpha_composite(canvas, overlay)
     draw = ImageDraw.Draw(canvas)
@@ -216,28 +232,31 @@ def generate_cover_jpeg_bytes(
         width=1,
     )
     draw.ellipse([left_x + 14, pill_y + 16, left_x + 22, pill_y + 24], fill=(*accent, 255))
-    draw.text((left_x + 30, pill_y + 8), pill_text, font=pill_font, fill=(235, 244, 255, 255))
+    draw.text((left_x + 30, pill_y + 8), pill_text, font=pill_font, fill=(31, 31, 31, 255))
 
     if date_label:
-        draw.text((left_x + pill_w + 18, pill_y + 8), date_label, font=date_font, fill=(186, 202, 224, 225))
+        draw.text((left_x + pill_w + 18, pill_y + 8), date_label, font=date_font, fill=(100, 116, 139, 255))
 
     # 主视觉标题（最多 2 行，精准像素折行）
     safe_title = _strip_emoji(title) or "AI 分析成果报告"
     title_lines = _wrap_text(draw, safe_title, title_font, max_width=910, max_lines=2)
     title_y = 138 if len(title_lines) == 2 else 166
     for i, line in enumerate(title_lines):
-        draw.text((left_x, title_y + i * 64), line, font=title_font, fill=(255, 255, 255, 255))
+        draw.text((left_x, title_y + i * 64), line, font=title_font, fill=(24, 24, 27, 255))
 
     # 下方单行副文本导读
     safe_sub = _strip_emoji(subtitle)
     if safe_sub:
         sub_line = _truncate_line(draw, safe_sub, sub_font, max_width=910)
         sub_y = 326 if len(title_lines) == 2 else 284
-        draw.text((left_x, sub_y), sub_line, font=sub_font, fill=(203, 213, 225, 240))
+        draw.text((left_x, sub_y), sub_line, font=sub_font, fill=(82, 88, 96, 255))
 
     # 底部细微标识
     foot_font = _load_font(17)
-    draw.text((left_x, 388), "如皋农商银行 · One工作台", font=foot_font, fill=(148, 163, 184, 200))
+    draw.text((left_x, 388), "如皋农商银行 · One工作台", font=foot_font, fill=(120, 128, 140, 255))
+
+    # 最外圈 1px 极细浅灰边框，避免白底聊天气泡融边
+    draw.rectangle([0, 0, COVER_WIDTH - 1, COVER_HEIGHT - 1], outline=(226, 232, 240, 255), width=1)
 
     buf = BytesIO()
     canvas.convert("RGB").save(buf, format="JPEG", quality=85, optimize=True, progressive=True)
