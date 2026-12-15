@@ -16,6 +16,8 @@ import {
   Blocks,
   Puzzle,
   MessageSquarePlus,
+  Menu,
+  X,
 } from 'lucide-vue-next'
 import { api } from '@/api'
 import { getAdminPermissionRequests } from '@/api/mcp'
@@ -30,6 +32,7 @@ const authStore = useAuthStore()
 const themeStore = useThemeStore()
 
 const showLoginModal = ref(!authStore.isAdminLoggedIn)
+const mobileNavOpen = ref(false)
 const pendingMcpCount = ref(0)
 const pendingPluginCount = ref(0)
 const pendingFeedbackCount = ref(0)
@@ -105,7 +108,20 @@ onBeforeUnmount(() => {
   window.removeEventListener('rgone:admin-badges-refresh', handleBadgesRefreshEvent)
 })
 
+watch(
+  () => route.path,
+  () => {
+    mobileNavOpen.value = false
+  }
+)
+
+function handleMenuNav(path: string) {
+  mobileNavOpen.value = false
+  void router.push(path)
+}
+
 function handleLogout() {
+  mobileNavOpen.value = false
   authStore.logoutAdmin()
   router.push('/')
 }
@@ -113,17 +129,34 @@ function handleLogout() {
 
 <template>
   <div class="admin-shell-root">
+    <div
+      v-if="mobileNavOpen"
+      class="admin-drawer-backdrop"
+      aria-hidden="true"
+      @click="mobileNavOpen = false"
+    />
+
     <!-- 侧边栏 -->
-    <aside class="admin-sidebar">
+    <aside :class="['admin-sidebar', { 'is-mobile-open': mobileNavOpen }]">
       <div class="sidebar-top">
-        <div class="admin-logo-box" @click="router.push('/')">
-          <div class="admin-logo-badge">
-            <OneLogo :size="20" />
+        <div class="sidebar-brand-row">
+          <div class="admin-logo-box" @click="handleMenuNav('/')">
+            <div class="admin-logo-badge">
+              <OneLogo :size="20" />
+            </div>
+            <div class="admin-logo-text">
+              <span class="a-title">One</span>
+              <span class="a-sub">Console</span>
+            </div>
           </div>
-          <div class="admin-logo-text">
-            <span class="a-title">One</span>
-            <span class="a-sub">Console</span>
-          </div>
+          <button
+            type="button"
+            class="mobile-drawer-close"
+            aria-label="收起管理菜单"
+            @click="mobileNavOpen = false"
+          >
+            <X :size="18" />
+          </button>
         </div>
 
         <nav class="sidebar-menu">
@@ -133,7 +166,7 @@ function handleLogout() {
             type="button"
             class="menu-item-btn md-state-layer"
             :class="{ active: route.path === item.path }"
-            @click="router.push(item.path)"
+            @click="handleMenuNav(item.path)"
           >
             <component :is="item.icon" :size="18" />
             <span class="menu-item-label">{{ item.label }}</span>
@@ -145,7 +178,7 @@ function handleLogout() {
       </div>
 
       <div class="sidebar-bottom">
-        <button type="button" class="back-portal-btn md-state-layer" @click="router.push('/')">
+        <button type="button" class="back-portal-btn md-state-layer" @click="handleMenuNav('/')">
           <ArrowLeft :size="16" />
           <span>返回员工门户</span>
         </button>
@@ -155,8 +188,18 @@ function handleLogout() {
     <!-- 右侧主体内容 -->
     <div class="admin-main-wrap">
       <header class="admin-topbar">
-        <div class="topbar-title">
-          <span>One 运营管理控制台</span>
+        <div class="topbar-left">
+          <button
+            type="button"
+            class="topbar-menu-btn md-state-layer"
+            aria-label="展开管理菜单"
+            @click="mobileNavOpen = !mobileNavOpen"
+          >
+            <Menu :size="18" />
+          </button>
+          <div class="topbar-title">
+            <span>One 运营管理控制台</span>
+          </div>
         </div>
 
         <div class="topbar-user">
@@ -214,14 +257,33 @@ function handleLogout() {
   padding: 20px 14px;
 }
 
+.sidebar-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 24px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  margin-bottom: 20px;
+}
+
 .admin-logo-box {
   display: flex;
   align-items: center;
   gap: 12px;
   cursor: pointer;
-  padding: 0 8px 24px;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant);
-  margin-bottom: 20px;
+}
+
+.mobile-drawer-close,
+.topbar-menu-btn,
+.admin-drawer-backdrop {
+  display: none;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .admin-logo-badge {
@@ -441,5 +503,118 @@ function handleLogout() {
 :root[data-theme="dark"] .relogin-btn {
   background-color: #FFFFFF;
   color: #1F1F1F;
+}
+
+@media (max-width: 900px) {
+  .admin-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 210;
+    background: rgba(15, 23, 42, 0.45);
+  }
+
+  .admin-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 220;
+    width: 256px;
+    max-width: 82vw;
+    overflow-y: auto;
+    transform: translateX(-100%);
+    transition: transform 0.22s ease;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  }
+
+  .admin-sidebar.is-mobile-open {
+    transform: translateX(0);
+  }
+
+  .mobile-drawer-close,
+  .topbar-menu-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background-color: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .admin-main-wrap {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .admin-topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .topbar-left {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .topbar-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+
+  .topbar-user {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .admin-user-pill {
+    max-width: 140px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .admin-user-pill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .logout-btn {
+    padding: 6px 10px;
+  }
+
+  .admin-content-body {
+    padding: 14px 12px;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  .admin-content-body :deep(.m3-table-scroll-container),
+  .admin-content-body :deep(.table-wrap),
+  .admin-content-body :deep(.table-container),
+  .admin-content-body :deep(.table-scroll),
+  .admin-content-body :deep(.m3-table-wrapper) {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .admin-content-body :deep(table button),
+  .admin-content-body :deep(table .m3-button),
+  .admin-content-body :deep(.action-cell button),
+  .admin-content-body :deep(.row-actions button) {
+    min-height: 34px;
+    min-width: 34px;
+    padding-inline: 10px;
+    white-space: nowrap;
+  }
 }
 </style>

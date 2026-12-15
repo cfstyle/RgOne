@@ -4,6 +4,7 @@ import {
   Copy,
   ExternalLink,
   Pencil,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Search,
@@ -22,6 +23,7 @@ import {
 } from '@/api/shares'
 import { copyToClipboard } from '@/utils/clipboard'
 import ShareEditModal from './ShareEditModal.vue'
+import ShareQrModal from '@/components/share/ShareQrModal.vue'
 
 defineProps<{ embed?: boolean }>()
 
@@ -37,6 +39,13 @@ const keyword = ref('')
 const statusFilter = ref<'all' | 'active' | 'revoked'>('all')
 const editingItem = ref<ShareSummary | null>(null)
 const submittingCode = ref<string | null>(null)
+const qrTarget = ref<{ url: string; title: string } | null>(null)
+const qrModalOpen = computed({
+  get: () => Boolean(qrTarget.value),
+  set: (val: boolean) => {
+    if (!val) qrTarget.value = null
+  },
+})
 
 const hasMore = computed(() => items.value.length < total.value)
 
@@ -192,9 +201,17 @@ onMounted(() => {
               <Copy :size="13" />
               <span>复制短链</span>
             </button>
+            <button
+              type="button"
+              class="act-btn"
+              @click="qrTarget = { url: item.share_url, title: item.title }"
+            >
+              <QrCode :size="13" />
+              <span>二维码</span>
+            </button>
             <a :href="`/s/${item.short_code}`" target="_blank" rel="noopener noreferrer" class="act-btn">
               <ExternalLink :size="13" />
-              <span>打开</span>
+              <span>查看</span>
             </a>
             <button
               type="button"
@@ -239,6 +256,11 @@ onMounted(() => {
     </div>
 
     <ShareEditModal :item="editingItem" @close="editingItem = null" @saved="refresh" />
+    <ShareQrModal
+      v-model="qrModalOpen"
+      :url="qrTarget?.url || ''"
+      :title="qrTarget?.title || ''"
+    />
   </section>
 </template>
 
@@ -422,5 +444,31 @@ onMounted(() => {
 
 @keyframes wb-spin {
   to { transform: rotate(360deg); }
+}
+
+@media (max-width: 720px) {
+  .shares-pane {
+    overflow-x: hidden;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .share-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .item-top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .item-main {
+    flex: 1 1 auto;
+  }
+
+  .item-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
 }
 </style>

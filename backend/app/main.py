@@ -3,17 +3,19 @@ import asyncio
 import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
-from backend.app.core.database import SessionLocal
+from backend.app.core.database import SessionLocal, get_db
 from backend.app.services.builtin_plugin_sync import sync_builtin_plugins
 from backend.app.services.init_db import init_database
 from backend.app.services.new_api_client import new_api_client
 from backend.app.services.log_sync import LogSyncService
+from backend.app.services.share_meta_service import render_share_ssr_html
 from backend.app.api.v1.api import api_router
 from backend.app.api.v1.market import public_market_router
 
@@ -116,6 +118,12 @@ def health_check():
         "app_env": settings.APP_ENV,
         "mock_new_api": new_api_client.is_mock,
     }
+
+
+@app.get("/s/{short_code}", include_in_schema=False)
+def serve_share_ssr_page(short_code: str, request: Request, db: Session = Depends(get_db)):
+    """为企微/社交爬虫及直达链接注入真实快照 Meta 信息"""
+    return render_share_ssr_html(short_code, request, db)
 
 
 # 挂载生产模式前端构建产物（若存在 dist 目录）

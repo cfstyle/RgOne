@@ -930,4 +930,26 @@ async function saveBinding() {
 
 .mcp-workbench__form, .mcp-workbench__form label { display: grid; gap: 6px; }
 .mcp-workbench__form { gap: 14px; }
+
+@media (max-width: 720px) {
+  .mcp-workbench {
+    overflow-x: hidden;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .mcp-workbench__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mcp-card__bottom {
+    flex-wrap: wrap;
+  }
+
+  .mcp-card__ops {
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
 </style>

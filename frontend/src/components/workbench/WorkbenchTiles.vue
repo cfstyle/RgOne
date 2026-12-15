@@ -999,4 +999,36 @@ button.tiles__launch:disabled {
   font-size: 12px;
   color: var(--md-sys-color-error);
 }
+
+@media (max-width: 720px) {
+  .tiles {
+    overflow-x: hidden;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .tiles__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tiles__card {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .tiles__tools {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+  .tiles__search {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .tiles__card-footer,
+  .tiles__card-ops {
+    flex-wrap: wrap;
+  }
+}
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ImageDown, Link2, RotateCcw, Send, Sparkles } from 'lucide-vue-next'
+import { ExternalLink, ImageDown, Link2, QrCode, RotateCcw, Send, Sparkles } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdInput, MdSelect, MdSwitch, useToast, type SelectOption } from '@/components/m3'
 import {
   buildShareCopyText,
@@ -17,6 +17,7 @@ import { copyToClipboard } from '@/utils/clipboard'
 import { exportElementToLongPng } from '@/utils/shareExport'
 import '@/styles/shareCard.css'
 import ShareRichContent from './ShareRichContent.vue'
+import ShareQrModal from './ShareQrModal.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -47,6 +48,8 @@ const lastCreatedSnapshot = ref<{ key: string; summary: ShareSummary } | null>(n
 const submitting = ref(false)
 const submittingCase = ref(false)
 const exporting = ref(false)
+const qrOpen = ref(false)
+const qrTarget = ref<{ url: string; title: string }>({ url: '', title: '' })
 const previewRef = ref<HTMLElement | null>(null)
 
 const scopeOptions: SelectOption[] = [
@@ -87,6 +90,7 @@ watch(
       prePolishDescription.value = ''
       previewTimestamp.value = formatShareTimestamp(new Date())
       lastCreatedSnapshot.value = null
+      qrOpen.value = false
     }
   },
   { immediate: true }
@@ -183,47 +187,56 @@ function handleRestoreOriginal() {
   toast.info('已还原为原始对话内容')
 }
 
-async function handleCreateAndCopy() {
+async function runWithSnapshot(
+  flag: typeof submitting,
+  fallbackErr: string,
+  action: (created: ShareSummary) => Promise<void> | void
+) {
   if (!props.draft || busy.value) return
   const cleanTitle = title.value.trim()
   if (!cleanTitle) {
     toast.warning('请填写分享标题')
     return
   }
-  submitting.value = true
+  flag.value = true
   try {
     const created = await ensureSnapshot(cleanTitle)
+    await action(created)
+  } catch (err: unknown) {
+    toast.error(err instanceof Error ? err.message : fallbackErr)
+  } finally {
+    flag.value = false
+  }
+}
+
+const handleCreateAndCopy = () =>
+  runWithSnapshot(submitting, '创建分享失败', async created => {
     await copyToClipboard(buildShareCopyText(created.title, created.share_url))
     toast.success(`短链已生成并复制：${created.share_url}`)
     emit('created', created)
     emit('update:modelValue', false)
-  } catch (err: unknown) {
-    toast.error(err instanceof Error ? err.message : '创建分享失败')
-  } finally {
-    submitting.value = false
-  }
-}
+  })
 
-async function handleSubmitToCase() {
-  if (!props.draft || busy.value) return
-  const cleanTitle = title.value.trim()
-  if (!cleanTitle) {
-    toast.warning('请填写分享标题')
-    return
-  }
-  submittingCase.value = true
-  try {
-    const created = await ensureSnapshot(cleanTitle)
+const handleSubmitToCase = () =>
+  runWithSnapshot(submittingCase, '投稿失败', async created => {
     await submitShareToCase(created.short_code)
     toast.success('已投稿至案例中心，待管理员审核后发布')
     emit('created', created)
     emit('update:modelValue', false)
-  } catch (err: unknown) {
-    toast.error(err instanceof Error ? err.message : '投稿失败')
-  } finally {
-    submittingCase.value = false
-  }
-}
+  })
+
+const handleOpenQr = () =>
+  runWithSnapshot(submitting, '生成二维码失败', created => {
+    qrTarget.value = { url: created.share_url, title: created.title }
+    qrOpen.value = true
+    emit('created', created)
+  })
+
+const handleOpenLocal = () =>
+  runWithSnapshot(submitting, '打开分享失败', created => {
+    emit('created', created)
+    window.open(`${window.location.origin}/s/${created.short_code}`, '_blank', 'noopener,noreferrer')
+  })
 
 async function handleExportLongPng() {
   if (!previewRef.value) return
@@ -368,12 +381,22 @@ async function handleExportLongPng() {
         <Send :size="15" />
         <span>{{ submittingCase ? '投稿中…' : '投稿到案例' }}</span>
       </MdButton>
+      <MdButton variant="outlined" :disabled="busy || !draft" @click="handleOpenLocal">
+        <ExternalLink :size="15" />
+        <span>本机打开</span>
+      </MdButton>
+      <MdButton variant="outlined" :disabled="busy || !draft" @click="handleOpenQr">
+        <QrCode :size="15" />
+        <span>扫码分享</span>
+      </MdButton>
       <MdButton :disabled="busy || !draft" @click="handleCreateAndCopy">
         <Link2 :size="15" />
         <span>{{ submitting ? '生成中…' : '生成并复制短链' }}</span>
       </MdButton>
     </template>
   </AdaptiveModal>
+
+  <ShareQrModal v-model="qrOpen" :url="qrTarget.url" :title="qrTarget.title" />
 </template>
 
 <style scoped src="@/styles/shareComposer.css"></style>

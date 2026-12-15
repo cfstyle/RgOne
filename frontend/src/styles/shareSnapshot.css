@@ -37,17 +37,18 @@
   gap: 18px;
 }
 
-.snapshot-watermark {
-  inset: -40px;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  align-items: center;
-  justify-items: center;
+.snapshot-watermark-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-repeat: repeat;
+  background-position: center top;
+  z-index: 0;
 }
 
-.wm-item {
-  font-size: 15px;
-  white-space: nowrap;
+.snapshot-card > :not(.snapshot-watermark-bg) {
+  position: relative;
+  z-index: 1;
 }
 
 .head-badge {

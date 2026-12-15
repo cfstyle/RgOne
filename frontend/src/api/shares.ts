@@ -82,7 +82,7 @@ export function formatShareTimestamp(input?: string | number | Date | null): str
 }
 
 export function buildShareCopyText(title: string, shareUrl: string): string {
-  return `【AI分析】${title} — ${shareUrl}（由 One工作台 生成，点击查看交互图表）`
+  return `【One】${title} — ${shareUrl}`
 }
 
 export function createShare(body: {

@@ -551,6 +551,51 @@ defineExpose({ refreshAll })
   gap: 14px;
 }
 
+@media (max-width: 720px) {
+  .workbench {
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  .credential-card--inline {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .cred-right {
+    width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+
+  .key-control-box {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .key-string {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .workbench-tabs {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .workbench-tabs::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spin-icon { animation: none; }
 }

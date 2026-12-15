@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
             </button>
             <div class="emp-badge">
               <UserCheck :size="16" style="color: var(--md-sys-color-primary)" />
-              <span class="emp-name">{{ authStore.empName }} ({{ authStore.empNo }})</span>
+              <span class="emp-name">{{ authStore.empName }}<span class="emp-no-paren"> ({{ authStore.empNo }})</span></span>
               <button
                 type="button"
                 class="logout-icon-btn"
@@ -512,14 +512,19 @@ onBeforeUnmount(() => {
     text-overflow: ellipsis;
   }
 
+  .emp-no-paren {
+    display: none;
+  }
+
   .nav-links {
     order: 3;
     flex-basis: 100%;
     width: 100%;
     overflow-x: auto;
+    scroll-behavior: smooth;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    padding-top: 6px;
+    padding: 6px 16px 2px 0;
     border-top: 1px solid var(--md-sys-color-outline-variant);
     gap: 6px;
   }

@@ -1157,6 +1157,66 @@ onBeforeUnmount(() => {
 .credential-card .key-string { min-width: 0; overflow-wrap: anywhere; }
 .range-selector { flex-wrap: wrap; }
 
+@media (max-width: 720px) {
+  .workspace-view {
+    overflow-x: hidden;
+    min-width: 0;
+    max-width: 100%;
+    gap: 16px;
+  }
+
+  .period-grid,
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpi-elevated-card,
+  .wb-kpi-card {
+    min-width: 0;
+    padding: 14px;
+    gap: 10px;
+  }
+
+  .kpi-number,
+  .wb-kpi-card__value {
+    font-size: 22px;
+  }
+
+  .analytics-toolbar,
+  .sync-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .sync-meta-hint {
+    flex: 1 1 100%;
+  }
+
+  .charts-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .logs-section {
+    padding: 14px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .table-container {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 400px) {
+  .period-grid,
+  .kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rotating { animation: none; }
 }

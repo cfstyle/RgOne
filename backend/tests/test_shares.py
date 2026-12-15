@@ -469,3 +469,34 @@ def test_internal_create_share_success_returns_share_url_and_owner(client, db_se
     assert data["emp_no"] == "06700956"
     assert data["emp_name"] == "张三"
     assert data["department"] == "金融科技部"
+
+
+def test_share_ssr_route_injects_escaped_meta_and_hides_revoked(client, db_session, emp_headers, monkeypatch):
+    monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "https://zy.rgrcb.com:9540")
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={
+            "title": '信贷<script>alert(1)</script> & "复盘"',
+            "description": "",
+            "payload": _sample_payload(markdown="## 核心结论\n\n[[RGONE_CHART:chart-1]]\n\n全行**普惠贷款**余额增长 `12.5%`。"),
+        },
+    )
+    assert res.status_code == 201
+    code = res.json()["short_code"]
+
+    html_res = client.get(f"/s/{code}")
+    assert html_res.status_code == 200
+    body = html_res.text
+    assert "<script>alert(1)</script>" not in body
+    assert "信贷&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;复盘&quot;" in body
+    assert 'property="og:image" content="https://zy.rgrcb.com:9540/share-logo.png"' in body
+    assert "[[RGONE_CHART:chart-1]]" not in body
+    assert "全行普惠贷款余额增长 12.5%" in body
+
+    # 撤销后回退默认 Meta，不泄漏已下架标题
+    client.patch(f"/api/v1/shares/{code}", headers=emp_headers, json={"is_revoked": True})
+    revoked_html = client.get(f"/s/{code}")
+    assert revoked_html.status_code == 200
+    assert "<title>One工作台</title>" in revoked_html.text
+    assert "普惠贷款" not in revoked_html.text

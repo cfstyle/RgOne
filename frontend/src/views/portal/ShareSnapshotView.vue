@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRight,
@@ -139,6 +139,86 @@ const watermarkText = computed(() => {
   const datePart = (detail.value.created_at || '').slice(0, 10)
   return `${who} · ${datePart}`
 })
+const watermarkBgStyle = computed(() => {
+  if (!watermarkText.value) return {}
+  const escaped = watermarkText.value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="280" height="170"><g transform="rotate(-24 140 85)"><text x="140" y="90" text-anchor="middle" fill="rgba(15,23,42,0.055)" font-family="sans-serif" font-size="14" font-weight="600">${escaped}</text></g></svg>`
+  return {
+    backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`,
+  }
+})
+
+const createdMetaEls: HTMLMetaElement[] = []
+const prevMetaValues = new Map<HTMLMetaElement, string>()
+
+function stripMarkdownForMeta(md: string): string {
+  if (!md) return ''
+  return md
+    .replace(/\[\[RGONE_CHART:[^\]]+\]\]/g, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(?:#{1,6}\s*|>\s*|[-*+]\s+|\d+\.\s+)/gm, '')
+    .replace(/[*_~|`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+}
+
+function upsertHeadMeta(attr: 'name' | 'property', key: string, content: string) {
+  if (typeof document === 'undefined') return
+  let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null
+  if (!el) {
+    el = document.createElement('meta')
+    el.setAttribute(attr, key)
+    document.head.appendChild(el)
+    createdMetaEls.push(el)
+  } else if (!prevMetaValues.has(el)) {
+    prevMetaValues.set(el, el.getAttribute('content') || '')
+  }
+  el.setAttribute('content', content)
+}
+
+function applySnapshotHeadMeta(snap: PublicShareDetail) {
+  if (typeof document === 'undefined') return
+  const pageTitle = snap.title?.trim() || 'One工作台'
+  const summary =
+    snap.description?.trim()
+    || stripMarkdownForMeta(snap.payload?.markdown || '')
+    || 'One工作台 · AI 分析成果'
+  const ogImage = typeof window !== 'undefined' ? `${window.location.origin}/share-logo.png` : '/share-logo.png'
+  document.title = pageTitle
+  upsertHeadMeta('name', 'description', summary)
+  upsertHeadMeta('property', 'og:title', pageTitle)
+  upsertHeadMeta('property', 'og:description', summary)
+  upsertHeadMeta('property', 'og:image', ogImage)
+}
+
+function restoreHeadMeta() {
+  if (typeof document === 'undefined') return
+  document.title = 'One工作台'
+  for (const el of createdMetaEls) {
+    el.remove()
+  }
+  createdMetaEls.length = 0
+  for (const [el, prev] of prevMetaValues.entries()) {
+    el.setAttribute('content', prev)
+  }
+  prevMetaValues.clear()
+}
+
+watch(detail, val => {
+  if (val) applySnapshotHeadMeta(val)
+})
+
+onBeforeUnmount(() => {
+  restoreHeadMeta()
+})
 
 watch([() => auth.empToken, () => auth.adminToken], () => {
   if (errorState.value === 'login_required') {
@@ -190,9 +270,7 @@ onMounted(() => {
 
       <template v-else-if="detail">
         <article ref="snapshotCardRef" class="share-doc-card snapshot-card">
-          <div class="share-doc-watermark snapshot-watermark" aria-hidden="true">
-            <span v-for="n in 9" :key="n" class="wm-item">{{ watermarkText }}</span>
-          </div>
+          <div class="snapshot-watermark-bg" :style="watermarkBgStyle" aria-hidden="true" />
 
           <header class="snapshot-head">
             <div class="share-doc-badge head-badge">
