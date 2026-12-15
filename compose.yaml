@@ -41,6 +41,7 @@ services:
       RGONE_NOTIFY_API_KEY: "${RGONE_NOTIFY_API_KEY:-}"
       # hub-core 容器侧需配置 RGONE_NOTIFY_WEBHOOK_URL=http://backend:8000/api/v1/internal/mcp-notify 以推送权限审批小秘书通知
       RGONE_PUBLIC_URL: "${RGONE_PUBLIC_URL:-}"
+      RGONE_SHARE_PUBLIC_URL: "${RGONE_SHARE_PUBLIC_URL:-}"
       VERDACCIO_URL: "${VERDACCIO_URL:-http://verdaccio:4873}"
       AUTO_SYNC_BUILTIN_PLUGINS: "${AUTO_SYNC_BUILTIN_PLUGINS:-true}"
       BUILTIN_PLUGINS_DIR: "/srv/rgone/current/builtin-plugins"

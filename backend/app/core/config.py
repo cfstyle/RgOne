@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     # 统一对外入口与离线 Verdaccio 插件市场配置
     RGONE_PUBLIC_URL: str = ""
+    RGONE_SHARE_PUBLIC_URL: str = ""  # 仅用于分享短链和二维码对外基址；留空时自动回退 RGONE_PUBLIC_URL
     VERDACCIO_URL: str = "http://verdaccio:4873"
     AUTO_SYNC_BUILTIN_PLUGINS: bool = False
     BUILTIN_PLUGINS_DIR: str = "./builtin-plugins"

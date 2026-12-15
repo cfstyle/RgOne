@@ -39,6 +39,9 @@ def is_expired(row: SharedSnapshot, now: Optional[datetime] = None) -> bool:
 
 
 def build_share_origin(request: Request) -> str:
+    share_configured = (settings.RGONE_SHARE_PUBLIC_URL or "").strip().rstrip("/")
+    if share_configured:
+        return share_configured
     configured = (settings.RGONE_PUBLIC_URL or "").strip().rstrip("/")
     if configured:
         return configured

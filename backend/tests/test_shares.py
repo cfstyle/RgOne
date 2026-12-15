@@ -500,3 +500,24 @@ def test_share_ssr_route_injects_escaped_meta_and_hides_revoked(client, db_sessi
     assert revoked_html.status_code == 200
     assert "<title>One工作台</title>" in revoked_html.text
     assert "普惠贷款" not in revoked_html.text
+
+
+def test_share_public_url_overrides_and_falls_back(client, emp_headers, monkeypatch):
+    monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "http://one.rg")
+    monkeypatch.setattr(settings, "RGONE_SHARE_PUBLIC_URL", "https://zy.rgrcb.com:9540/")
+
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={"title": "外网分享域名测试", "payload": _sample_payload()},
+    )
+    assert res.status_code == 201
+    code = res.json()["short_code"]
+    assert res.json()["share_url"] == f"https://zy.rgrcb.com:9540/s/{code}"
+
+    # 留空 RGONE_SHARE_PUBLIC_URL 时自动回退 RGONE_PUBLIC_URL
+    monkeypatch.setattr(settings, "RGONE_SHARE_PUBLIC_URL", "")
+    mine = client.get("/api/v1/shares/mine", headers=emp_headers)
+    assert mine.status_code == 200
+    matched = next(item for item in mine.json()["items"] if item["short_code"] == code)
+    assert matched["share_url"] == f"http://one.rg/s/{code}"
