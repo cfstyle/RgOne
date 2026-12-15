@@ -24,10 +24,7 @@ let instance: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
 
 const statLabels: Record<string, string> = {
-  rows: '数据行数',
-  points: '数据点',
   sample_size: '样本量',
-  bins_count: '分箱数',
   mean: '均值',
   median: '中位数',
   stdev: '标准差',
@@ -43,8 +40,10 @@ const summaryEntries = computed(() => {
   const merged = { ...s, ...nested }
   delete merged.stats
   return Object.entries(merged).flatMap(([key, val]) => {
+    const label = statLabels[key]
+    if (!label) return []
     if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-      return [[statLabels[key] || key, String(val)] as const]
+      return [[label, String(val)] as const]
     }
     return []
   })
@@ -67,36 +66,79 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function ensureMinPx(val: unknown, minPx: number): unknown {
+  if (val === undefined || val === null || val === '' || val === 'auto') {
+    return minPx
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return Math.max(val, minPx)
+  }
+  if (typeof val === 'string' && /^-?\d+(?:\.\d+)?$/.test(val.trim())) {
+    return Math.max(Number(val), minPx)
+  }
+  return val
+}
+
+function hasAxisName(axis: unknown): boolean {
+  if (Array.isArray(axis)) return axis.some(hasAxisName)
+  return isPlainRecord(axis) && typeof axis.name === 'string' && axis.name.trim().length > 0
+}
+
 function adaptOptionForViewport(baseOption: Record<string, unknown>, narrow: boolean): Record<string, unknown> {
-  if (!narrow) return baseOption
   const cloned = JSON.parse(JSON.stringify(baseOption)) as Record<string, unknown>
 
-  const patchTitle = (t: unknown) => {
-    if (!isPlainRecord(t)) return t
-    const textStyle = isPlainRecord(t.textStyle) ? { ...t.textStyle } : {}
-    textStyle.fontSize = Math.min(Number(textStyle.fontSize || 14), 14)
-    textStyle.overflow = 'truncate'
-    const next: Record<string, unknown> = { ...t, textStyle }
-    if (typeof t.subtext === 'string' && t.subtext.trim()) {
-      const subtextStyle = isPlainRecord(t.subtextStyle) ? { ...t.subtextStyle } : {}
-      subtextStyle.fontSize = Math.min(Number(subtextStyle.fontSize || 11), 11)
-      subtextStyle.overflow = 'truncate'
-      next.subtextStyle = subtextStyle
+  if (narrow) {
+    const patchTitle = (t: unknown) => {
+      if (!isPlainRecord(t)) return t
+      const textStyle = isPlainRecord(t.textStyle) ? { ...t.textStyle } : {}
+      textStyle.fontSize = Math.min(Number(textStyle.fontSize || 14), 14)
+      textStyle.overflow = 'truncate'
+      const next: Record<string, unknown> = { ...t, textStyle }
+      if (typeof t.subtext === 'string' && t.subtext.trim()) {
+        const subtextStyle = isPlainRecord(t.subtextStyle) ? { ...t.subtextStyle } : {}
+        subtextStyle.fontSize = Math.min(Number(subtextStyle.fontSize || 11), 11)
+        subtextStyle.overflow = 'truncate'
+        next.subtextStyle = subtextStyle
+      }
+      return next
     }
-    return next
+    if (Array.isArray(cloned.title)) cloned.title = cloned.title.map(patchTitle)
+    else if (isPlainRecord(cloned.title)) cloned.title = patchTitle(cloned.title)
   }
-  if (Array.isArray(cloned.title)) cloned.title = cloned.title.map(patchTitle)
-  else if (isPlainRecord(cloned.title)) cloned.title = patchTitle(cloned.title)
 
   if (cloned.grid !== undefined || cloned.xAxis !== undefined || cloned.yAxis !== undefined) {
+    let hasBottomLegend = false
+    const patchLegend = (leg: unknown) => {
+      if (!isPlainRecord(leg) || leg.show === false) return leg
+      if (leg.top === undefined || leg.bottom !== undefined) {
+        hasBottomLegend = true
+        return { ...leg, bottom: ensureMinPx(leg.bottom, 4) }
+      }
+      return leg
+    }
+    if (Array.isArray(cloned.legend)) cloned.legend = cloned.legend.map(patchLegend)
+    else if (isPlainRecord(cloned.legend)) cloned.legend = patchLegend(cloned.legend)
+
+    const xAxisNamed = hasAxisName(cloned.xAxis)
     const patchGrid = (g: unknown) => {
-      const base = isPlainRecord(g) ? { ...g } : {}
-      return { ...base, left: 8, right: 12, containLabel: true }
+      const next: Record<string, unknown> = isPlainRecord(g) ? { ...g } : {}
+      next.containLabel = true
+      if (narrow) {
+        next.left = 8
+        next.right = 12
+      }
+      if (xAxisNamed) {
+        next.right = ensureMinPx(next.right, 56)
+      }
+      if (hasBottomLegend) {
+        next.bottom = ensureMinPx(next.bottom, 52)
+      }
+      return next
     }
     cloned.grid = Array.isArray(cloned.grid) ? cloned.grid.map(patchGrid) : patchGrid(cloned.grid)
   }
 
-  if (Array.isArray(cloned.series)) {
+  if (narrow && Array.isArray(cloned.series)) {
     cloned.series = cloned.series.map(item => {
       if (!isPlainRecord(item)) return item
       const next: Record<string, unknown> = { ...item }
