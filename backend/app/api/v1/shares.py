@@ -23,6 +23,7 @@ from backend.app.schemas.share import (
     ShareSubmitCaseRequest,
     ShareUpdateRequest,
 )
+from backend.app.services.share_cover_service import invalidate_share_cover
 from backend.app.services.share_polish_service import polish_share_draft
 from backend.app.services.share_service import (
     generate_unique_short_code,
@@ -196,6 +197,13 @@ async def update_share(
 
     db.commit()
     db.refresh(row)
+    if (
+        ("title" in fields and body.title is not None)
+        or ("description" in fields and body.description is not None)
+        or ("access_scope" in fields and body.access_scope is not None)
+        or ("is_revoked" in fields and body.is_revoked is not None)
+    ):
+        invalidate_share_cover(row.short_code)
     return serialize_summary(row, request, include_owner=True)
 
 

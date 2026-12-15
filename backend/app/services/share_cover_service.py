@@ -204,9 +204,9 @@ def generate_cover_jpeg_bytes(
 
     # 左上角胶囊标签 + 日期
     left_x = 92
-    pill_text = "One工作台 · AI 分析成果"
+    pill_text = "AI 分析成果"
     pill_tw = draw.textlength(pill_text, font=pill_font)
-    pill_w = int(pill_tw + 34)
+    pill_w = int(pill_tw + 48)
     pill_y = 54
     draw.rounded_rectangle(
         [left_x, pill_y, left_x + pill_w, pill_y + 40],
@@ -237,7 +237,7 @@ def generate_cover_jpeg_bytes(
 
     # 底部细微标识
     foot_font = _load_font(17)
-    draw.text((left_x, 388), "如皋农商行 · 行内大模型工作台", font=foot_font, fill=(148, 163, 184, 200))
+    draw.text((left_x, 388), "如皋农商银行 · One工作台", font=foot_font, fill=(148, 163, 184, 200))
 
     buf = BytesIO()
     canvas.convert("RGB").save(buf, format="JPEG", quality=85, optimize=True, progressive=True)
@@ -249,6 +249,15 @@ def _cover_cache_path(short_code: str) -> Path:
     if data_dir is None:
         data_dir = BASE_DIR / "data"
     return Path(data_dir) / "share_covers" / f"{short_code}.jpg"
+
+
+def invalidate_share_cover(short_code: str) -> None:
+    if not _VALID_SHORT_CODE_RE.match(short_code or ""):
+        return
+    try:
+        _cover_cache_path(short_code).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def render_share_cover(short_code: str, db: Session) -> Optional[bytes]:

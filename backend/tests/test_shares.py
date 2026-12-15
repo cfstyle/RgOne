@@ -569,8 +569,38 @@ def test_share_cover_jpg_renders_caches_revokes_and_protects_login_scope(client,
     assert second.content == first.content
     assert render_calls == 1
 
-    # 撤销后返回 404（即使磁盘已有缓存）
+    # 修改标题后，旧缓存失效并重新生成新封面
+    title_patch = client.patch(
+        f"/api/v1/shares/{code}",
+        headers=emp_headers,
+        json={"title": "2026年Q3零售存款结构分析报告"},
+    )
+    assert title_patch.status_code == 200
+    assert not cache_file.exists()
+
+    after_title = client.get(f"/s/{code}/cover.jpg")
+    assert after_title.status_code == 200
+    assert after_title.content != first.content
+    assert render_calls == 2
+    assert cache_file.is_file()
+
+    # 将 access_scope 从 public 收紧为 login 后，旧缓存失效并重绘脱敏封面
+    scope_patch = client.patch(
+        f"/api/v1/shares/{code}",
+        headers=emp_headers,
+        json={"access_scope": "login"},
+    )
+    assert scope_patch.status_code == 200
+    assert not cache_file.exists()
+
+    after_scope = client.get(f"/s/{code}/cover.jpg")
+    assert after_scope.status_code == 200
+    assert after_scope.content != after_title.content
+    assert render_calls == 3
+
+    # 撤销后返回 404（并清理缓存）
     client.patch(f"/api/v1/shares/{code}", headers=emp_headers, json={"is_revoked": True})
+    assert not cache_file.exists()
     revoked_cov = client.get(f"/s/{code}/cover.jpg")
     assert revoked_cov.status_code == 404
 
