@@ -3,7 +3,7 @@ import asyncio
 import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,6 +15,7 @@ from backend.app.services.builtin_plugin_sync import sync_builtin_plugins
 from backend.app.services.init_db import init_database
 from backend.app.services.new_api_client import new_api_client
 from backend.app.services.log_sync import LogSyncService
+from backend.app.services.share_cover_service import render_share_cover
 from backend.app.services.share_meta_service import render_share_ssr_html
 from backend.app.api.v1.api import api_router
 from backend.app.api.v1.market import public_market_router
@@ -118,6 +119,19 @@ def health_check():
         "app_env": settings.APP_ENV,
         "mock_new_api": new_api_client.is_mock,
     }
+
+
+@app.get("/s/{short_code}/cover.jpg", include_in_schema=False)
+def serve_share_cover_image(short_code: str, db: Session = Depends(get_db)):
+    """生成并返回企微卡片专用 1068x455 动态封面 JPEG"""
+    jpeg_bytes = render_share_cover(short_code, db)
+    if jpeg_bytes is None:
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
+    return Response(
+        content=jpeg_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.get("/s/{short_code}", include_in_schema=False)

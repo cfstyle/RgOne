@@ -521,3 +521,81 @@ def test_share_public_url_overrides_and_falls_back(client, emp_headers, monkeypa
     assert mine.status_code == 200
     matched = next(item for item in mine.json()["items"] if item["short_code"] == code)
     assert matched["share_url"] == f"http://one.rg/s/{code}"
+
+
+def test_share_cover_jpg_renders_caches_revokes_and_protects_login_scope(client, emp_headers, tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from backend.app.services import share_cover_service
+
+    monkeypatch.setattr(settings, "DEPLOYMENT_DATA_DIR", tmp_path)
+
+    res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={
+            "title": "📈 2026年Q2对公贷款结构分析报告",
+            "description": "全行对公贷款余额稳健增长，制造业占比显著提升。",
+            "payload": _sample_payload(),
+        },
+    )
+    assert res.status_code == 201
+    code = res.json()["short_code"]
+
+    render_calls = 0
+    orig_gen = share_cover_service.generate_cover_jpeg_bytes
+
+    def spy_gen(*args, **kwargs):
+        nonlocal render_calls
+        render_calls += 1
+        return orig_gen(*args, **kwargs)
+
+    monkeypatch.setattr(share_cover_service, "generate_cover_jpeg_bytes", spy_gen)
+
+    first = client.get(f"/s/{code}/cover.jpg")
+    assert first.status_code == 200
+    assert first.headers["content-type"].startswith("image/jpeg")
+    assert first.content.startswith(b"\xff\xd8\xff")
+    with Image.open(BytesIO(first.content)) as im:
+        assert im.size == (1068, 455)
+    assert render_calls == 1
+
+    cache_file = settings.deployment_data_dir / "share_covers" / f"{code}.jpg"
+    assert cache_file.is_file()
+
+    # 二次请求命中磁盘缓存，不再重绘
+    second = client.get(f"/s/{code}/cover.jpg")
+    assert second.status_code == 200
+    assert second.content == first.content
+    assert render_calls == 1
+
+    # 撤销后返回 404（即使磁盘已有缓存）
+    client.patch(f"/api/v1/shares/{code}", headers=emp_headers, json={"is_revoked": True})
+    revoked_cov = client.get(f"/s/{code}/cover.jpg")
+    assert revoked_cov.status_code == 404
+
+    # login 权限快照不泄露正文或说明摘要
+    login_res = client.post(
+        "/api/v1/shares",
+        headers=emp_headers,
+        json={
+            "title": "内部敏感经营简报",
+            "description": "机密财务指标：9999万元",
+            "access_scope": "login",
+            "payload": _sample_payload(markdown="机密核心客户清单：A公司"),
+        },
+    )
+    assert login_res.status_code == 201
+    login_code = login_res.json()["short_code"]
+
+    captured_subtitles = []
+
+    def capture_gen(*args, **kwargs):
+        captured_subtitles.append(kwargs.get("subtitle", ""))
+        return orig_gen(*args, **kwargs)
+
+    monkeypatch.setattr(share_cover_service, "generate_cover_jpeg_bytes", capture_gen)
+    login_cov = client.get(f"/s/{login_code}/cover.jpg")
+    assert login_cov.status_code == 200
+    assert captured_subtitles == ["请登录 One工作台 查看完整交互图表与明细"]
+    assert "机密" not in captured_subtitles[0]

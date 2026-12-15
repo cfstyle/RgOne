@@ -86,8 +86,8 @@ server {
         return 404;
     }
 
-    # AI 分析分享短链：透传后端注入真实标题/导读/Logo Meta，供企微抓取链路卡片
-    location ~ ^/s/[A-Za-z0-9_-]+/?$ {
+    # AI 分析分享短链：透传后端注入真实标题/导读/Logo Meta 及动态封面，供企微抓取链路卡片
+    location ~ ^/s/[A-Za-z0-9_-]+(?:/cover\.jpg|/)?$ {
         proxy_pass http://$rgone_backend;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
