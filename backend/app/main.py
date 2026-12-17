@@ -1,7 +1,9 @@
 from __future__ import annotations
 import asyncio
+from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
+from typing import Optional
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +17,10 @@ from backend.app.services.builtin_plugin_sync import sync_builtin_plugins
 from backend.app.services.init_db import init_database
 from backend.app.services.new_api_client import new_api_client
 from backend.app.services.log_sync import LogSyncService
+from backend.app.services.oa_user_sync_service import (
+    _get_config as get_oa_user_sync_api,
+    sync_employees_from_oa,
+)
 from backend.app.services.share_cover_service import render_share_cover
 from backend.app.services.share_meta_service import render_share_ssr_html
 from backend.app.api.v1.api import api_router
@@ -53,6 +59,42 @@ async def _background_log_syncer():
             logger.warning(f"后台自动同步网关日志异常: {e}")
 
 
+SHANGHAI_TIME = timezone(timedelta(hours=8))
+
+
+def _seconds_until_next_bj_time(hour: int = 7, minute: int = 30, now: Optional[datetime] = None) -> float:
+    current = now or datetime.now(SHANGHAI_TIME)
+    target = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if current >= target:
+        target = target + timedelta(days=1)
+    return max(1.0, (target - current).total_seconds())
+
+
+async def _background_oa_user_syncer():
+    """后台每日定时任务：每天北京时间 07:30 检查 oa_user_sync_api 配置并执行增量同步"""
+    logger.info("后台 OA 人员组织定时同步任务已启动 (每日北京时间 07:30)")
+    last_run_date: Optional[str] = None
+    while True:
+        try:
+            await asyncio.sleep(_seconds_until_next_bj_time(7, 30))
+            today_bj = datetime.now(SHANGHAI_TIME).strftime("%Y-%m-%d")
+            if last_run_date == today_bj:
+                await asyncio.sleep(60)
+                continue
+            with SessionLocal() as db:
+                api_url = get_oa_user_sync_api(db)
+            last_run_date = today_bj
+            if not api_url:
+                continue
+            summary = await sync_employees_from_oa()
+            logger.info(f"每日 OA 人员组织自动同步完成: {summary}")
+        except asyncio.CancelledError:
+            logger.info("后台 OA 人员组织同步任务已安全终止")
+            break
+        except Exception as e:
+            logger.warning(f"后台 OA 人员组织同步异常: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 启动前初始化
@@ -68,7 +110,8 @@ async def lifespan(app: FastAPI):
 
     # 启动常驻后台轮询任务
     syncer_task = asyncio.create_task(_background_log_syncer())
-    tasks = [syncer_task]
+    oa_syncer_task = asyncio.create_task(_background_oa_user_syncer())
+    tasks = [syncer_task, oa_syncer_task]
     if settings.AUTO_SYNC_BUILTIN_PLUGINS:
         tasks.append(asyncio.create_task(_sync_builtin_plugins_on_startup()))
 

@@ -21,6 +21,7 @@ interface SystemSettingsForm {
   xiaomishu_api: string
   xiaomishu_send_user: string
   xiaomishu_source: string
+  oa_user_sync_api: string
   mcp_permission_reviewers: string
 }
 
@@ -40,6 +41,7 @@ const form = ref<SystemSettingsForm>({
   xiaomishu_api: '',
   xiaomishu_send_user: '',
   xiaomishu_source: '金融市场部RPA',
+  oa_user_sync_api: '',
   mcp_permission_reviewers: '06700956,06701005',
 })
 
@@ -63,6 +65,7 @@ async function loadSettings() {
     if (d.xiaomishu_api) form.value.xiaomishu_api = d.xiaomishu_api
     if (d.xiaomishu_send_user) form.value.xiaomishu_send_user = d.xiaomishu_send_user
     if (d.xiaomishu_source) form.value.xiaomishu_source = d.xiaomishu_source
+    if (d.oa_user_sync_api !== undefined) form.value.oa_user_sync_api = d.oa_user_sync_api || ''
     if (d.mcp_permission_reviewers !== undefined) {
       form.value.mcp_permission_reviewers = d.mcp_permission_reviewers || '06700956,06701005'
     }
@@ -285,6 +288,17 @@ onMounted(() => {
               placeholder="生产环境默认自动投递至各员工工号"
             />
             <span class="f-hint">生产规范：默认严格投递给登录员工工号；固定接收人仅在开启测试模式时作为备用演练接收</span>
+          </div>
+
+          <div class="f-item">
+            <label class="f-label">OA 人员同步接口 (oa_user_sync_api)</label>
+            <input
+              v-model="form.oa_user_sync_api"
+              type="text"
+              class="m3-input"
+              placeholder="例如：http://10.x.x.x:8080/api/oa/users"
+            />
+            <span class="f-hint">配置后每日 07:30 自动同步组织字段与离职状态，并支持在员工页手动触发；留空则跳过同步</span>
           </div>
 
           <div class="f-item">

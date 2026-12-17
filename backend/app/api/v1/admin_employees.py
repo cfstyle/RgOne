@@ -1,7 +1,7 @@
 from __future__ import annotations
 import csv
 import io
-from typing import List, Optional
+from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 import openpyxl
@@ -15,6 +15,11 @@ from backend.app.models.admin_user import AdminUser
 from backend.app.models.token import UserToken
 from backend.app.services.hub_client import CapabilityHubClient
 from backend.app.services.new_api_client import new_api_client
+from backend.app.services.oa_user_sync_service import (
+    _get_config as get_oa_user_sync_api,
+    deactivate_employee_cascade,
+    sync_employees_from_oa,
+)
 
 router = APIRouter(prefix="/admin/employees", tags=["管理员员工白名单管理"])
 
@@ -33,6 +38,9 @@ class EmployeeCreate(BaseModel):
     emp_no: str = Field(..., min_length=1, max_length=64)
     name: str = Field(..., min_length=1, max_length=64)
     department: str = Field(..., min_length=1, max_length=128)
+    dept_code: Optional[str] = Field(None, max_length=32)
+    job_title: Optional[str] = Field(None, max_length=128)
+    seclevel: Optional[str] = Field(None, max_length=16)
     phone_last4: Optional[str] = Field(None, max_length=4)
     is_active: bool = True
 
@@ -40,8 +48,18 @@ class EmployeeCreate(BaseModel):
 class EmployeeUpdate(BaseModel):
     name: Optional[str] = None
     department: Optional[str] = None
+    dept_code: Optional[str] = Field(None, max_length=32)
+    job_title: Optional[str] = Field(None, max_length=128)
+    seclevel: Optional[str] = Field(None, max_length=16)
     phone_last4: Optional[str] = None
     is_active: Optional[bool] = None
+
+
+def _normalize_optional_str(val: Optional[str]) -> Optional[str]:
+    if val is None:
+        return None
+    cleaned = val.strip()
+    return cleaned if cleaned else None
 
 
 @router.get("", summary="分页获取员工名单列表")
@@ -56,7 +74,13 @@ def list_employees(
     query = db.query(Employee)
     if keyword:
         kw = f"%{keyword.strip()}%"
-        query = query.filter((Employee.emp_no.ilike(kw)) | (Employee.name.ilike(kw)) | (Employee.department.ilike(kw)))
+        query = query.filter(
+            (Employee.emp_no.ilike(kw))
+            | (Employee.name.ilike(kw))
+            | (Employee.department.ilike(kw))
+            | (Employee.dept_code.ilike(kw))
+            | (Employee.job_title.ilike(kw))
+        )
     if is_active is not None:
         query = query.filter(Employee.is_active == is_active)
 
@@ -70,6 +94,9 @@ def list_employees(
             "emp_no": r.emp_no,
             "name": r.name,
             "department": r.department,
+            "dept_code": r.dept_code,
+            "job_title": r.job_title,
+            "seclevel": r.seclevel,
             "phone_last4": r.phone_last4,
             "is_active": r.is_active,
             "hub_sync_status": r.hub_sync_status,
@@ -103,7 +130,10 @@ def create_employee(
         emp_no=emp_no,
         name=emp_data.name.strip(),
         department=emp_data.department.strip(),
-        phone_last4=emp_data.phone_last4.strip() if emp_data.phone_last4 else None,
+        dept_code=_normalize_optional_str(emp_data.dept_code),
+        job_title=_normalize_optional_str(emp_data.job_title),
+        seclevel=_normalize_optional_str(emp_data.seclevel),
+        phone_last4=_normalize_optional_str(emp_data.phone_last4),
         is_active=emp_data.is_active
     )
     db.add(new_emp)
@@ -131,24 +161,9 @@ async def update_employee(
     if "is_active" in updates:
         target_active = updates["is_active"]
         if target_active is False and emp.is_active is True:
-            # 停用员工：立即联动禁用网关 Token
-            if emp.token and emp.token.new_api_token_id:
-                try:
-                    await new_api_client.update_token_status(emp.token.new_api_token_id, 2)
-                    emp.token.status = "disabled"
-                except Exception as e:
-                    # 保留本地停用状态与网关 Token ID，标记待重试状态
-                    emp.token.status = "gateway_disable_pending"
-                    status_warning = f"；但网关禁用失败 ({str(e)})，已标记为待重试"
-            # 联动 Capability Hub 吊销 Web JWT 与 ide-client MCP Token
-            hub_ok, hub_msg = await CapabilityHubClient.sync_employee_status(
-                emp.emp_no, is_active=False, reason="employee_disabled"
-            )
-            if hub_ok:
-                emp.hub_sync_status = "synced"
-            else:
-                emp.hub_sync_status = "hub_revoke_pending"
-                status_warning += f"；但能力中心吊销失败 ({hub_msg})，已标记待重试"
+            cascade_warnings = await deactivate_employee_cascade(emp, reason="employee_disabled")
+            if cascade_warnings:
+                status_warning = "".join(f"；但{w}" for w in cascade_warnings)
         elif target_active is True and emp.is_active is False:
             # 显式复职员工：联动恢复网关 Token
             if emp.token and emp.token.new_api_token_id and emp.token.status in ("disabled", "gateway_disable_pending"):
@@ -168,6 +183,10 @@ async def update_employee(
                 status_warning += f"；但能力中心恢复失败 ({hub_msg})，已标记待重试"
 
     for k, v in updates.items():
+        if k in ("dept_code", "job_title", "seclevel", "phone_last4"):
+            v = _normalize_optional_str(v)
+        elif k in ("name", "department") and isinstance(v, str):
+            v = v.strip()
         setattr(emp, k, v)
 
     db.commit()
@@ -264,12 +283,12 @@ def download_import_template(admin: AdminUser = Depends(get_current_admin)):
     ws.title = "员工白名单导入"
 
     # 表头
-    headers = ["工号*", "姓名*", "所属部门*", "手机号后4位(可选)"]
+    headers = ["工号*", "姓名*", "所属部门*", "手机号后4位(可选)", "机构编码(可选)", "岗位(可选)"]
     ws.append(headers)
 
     # 示范数据（行内 8 位工号格式）
-    ws.append(["06700956", "陈飞", "金融科技部 · 核心架构组", "0956"])
-    ws.append(["06701099", "李华", "运营管理部 · 结算清算组", "1099"])
+    ws.append(["06700956", "陈飞", "金融科技部 · 核心架构组", "0956", "320600001", "架构师"])
+    ws.append(["06701099", "李华", "运营管理部 · 结算清算组", "1099", "320622044", "运营专员"])
 
     # 调整列宽
     for col in ws.columns:
@@ -332,14 +351,19 @@ async def import_employees(
     if not rows or len(rows) < 2:
         raise HTTPException(status_code=400, detail="文件内容为空或仅包含表头")
 
+    # 识别表头映射（兼容老 4 列模板与新增可选列，未匹配表头时回退固定位置下标）
+    col_map = _resolve_import_columns(rows[0])
+
     # 跳过第 1 行表头
     for idx, r in enumerate(rows[1:], start=2):
         if not r or not any(r):
             continue
-        emp_no = r[0] if len(r) > 0 else ""
-        name = r[1] if len(r) > 1 else ""
-        dept = r[2] if len(r) > 2 else "科技部"
-        phone = r[3] if len(r) > 3 else None
+        emp_no = _cell_at(r, col_map.get("emp_no"))
+        name = _cell_at(r, col_map.get("name"))
+        dept = _cell_at(r, col_map.get("department")) or "科技部"
+        phone = _cell_at(r, col_map.get("phone_last4")) or None
+        dept_code = _cell_at(r, col_map.get("dept_code")) or None
+        job_title = _cell_at(r, col_map.get("job_title")) or None
 
         if not emp_no or not name:
             skipped_count += 1
@@ -352,6 +376,10 @@ async def import_employees(
             emp.department = dept
             if phone:
                 emp.phone_last4 = phone[:4]
+            if dept_code:
+                emp.dept_code = dept_code[:32]
+            if job_title:
+                emp.job_title = job_title[:128]
             # 保持原有 is_active 状态，严禁普通名册批量导入自动复职！复职必须通过显式操作
             updated_count += 1
         else:
@@ -359,6 +387,8 @@ async def import_employees(
                 emp_no=emp_no,
                 name=name,
                 department=dept,
+                dept_code=dept_code[:32] if dept_code else None,
+                job_title=job_title[:128] if job_title else None,
                 phone_last4=phone[:4] if phone else None,
                 is_active=True
             )
@@ -377,3 +407,66 @@ async def import_employees(
             "errors": errors[:10],
         }
     }
+
+
+def _cell_at(row: List[str], idx: Optional[int]) -> str:
+    if idx is None or idx < 0 or idx >= len(row):
+        return ""
+    return row[idx].strip()
+
+
+def _resolve_import_columns(header_row: List[str]) -> Dict[str, Optional[int]]:
+    """按表头关键词匹配列下标；若未识别出工号与姓名列，回退至标准位置下标。"""
+    mapped: Dict[str, Optional[int]] = {}
+    for idx, raw_cell in enumerate(header_row):
+        h = raw_cell.strip().lower().replace("*", "").replace("（", "(").replace("）", ")")
+        if not h:
+            continue
+        if "emp_no" in h or "工号" in h or "workcode" in h:
+            mapped.setdefault("emp_no", idx)
+        elif "dept_code" in h or "机构编码" in h or "部门编码" in h:
+            mapped.setdefault("dept_code", idx)
+        elif "job_title" in h or "jobtitlename" in h or "job" in h or "岗位" in h or "职务" in h:
+            mapped.setdefault("job_title", idx)
+        elif "department" in h or "所属部门" in h or "部门" in h:
+            mapped.setdefault("department", idx)
+        elif "phone" in h or "手机" in h:
+            mapped.setdefault("phone_last4", idx)
+        elif "姓名" in h or h in ("name", "lastname") or ("name" in h and "dept" not in h and "job" not in h):
+            mapped.setdefault("name", idx)
+
+    if "emp_no" not in mapped or "name" not in mapped:
+        return {
+            "emp_no": 0,
+            "name": 1,
+            "department": 2,
+            "phone_last4": 3,
+            "dept_code": 4,
+            "job_title": 5,
+        }
+    return mapped
+
+
+@router.post("/sync-oa", summary="手动触发 OA 人员组织增量同步")
+async def trigger_oa_sync(
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    api_url = get_oa_user_sync_api(db)
+    if not api_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="尚未配置 OA 人员同步接口地址 (oa_user_sync_api)，请先在系统设置中保存配置",
+        )
+    try:
+        result = await sync_employees_from_oa(db=db)
+        return {
+            "success": True,
+            "message": f"OA 同步完成：拉取 {result['fetched']} 条，更新 {result['updated']} 人，停用 {result['deactivated']} 人",
+            "data": result,
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"OA 人员同步失败: {str(e)}",
+        )

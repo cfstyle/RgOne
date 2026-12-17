@@ -405,13 +405,20 @@ def seed_demo_employees(db: Session):
 def init_database():
     """初始化数据库表与基础种子数据（生产安全：仅建表、默认管理员与基础配置，不污染员工白名单）"""
     Base.metadata.create_all(bind=engine)
-    # 平滑增量列迁移：兼容旧库补充 employees.hub_sync_status 与 workbench_tiles 共享/点赞/统计字段
+    # 平滑增量列迁移：兼容旧库补充 employees 字段与 workbench_tiles 共享/点赞/统计字段
     with engine.begin() as conn:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(employees)").fetchall()}
-        if cols and "hub_sync_status" not in cols:
-            conn.exec_driver_sql(
-                "ALTER TABLE employees ADD COLUMN hub_sync_status VARCHAR(32) NOT NULL DEFAULT 'synced'"
+        if cols:
+            emp_migrations = (
+                ("hub_sync_status", "ALTER TABLE employees ADD COLUMN hub_sync_status VARCHAR(32) NOT NULL DEFAULT 'synced'"),
+                ("dept_code", "ALTER TABLE employees ADD COLUMN dept_code VARCHAR(32)"),
+                ("job_title", "ALTER TABLE employees ADD COLUMN job_title VARCHAR(128)"),
+                ("seclevel", "ALTER TABLE employees ADD COLUMN seclevel VARCHAR(16)"),
             )
+            for col_name, ddl in emp_migrations:
+                if col_name not in cols:
+                    conn.exec_driver_sql(ddl)
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_employees_dept_code ON employees (dept_code)")
         tile_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(workbench_tiles)").fetchall()}
         if tile_cols:
             tile_migrations = (

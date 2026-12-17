@@ -9,6 +9,7 @@ import {
   Trash2,
   AlertCircle,
   RotateCcw,
+  RefreshCw,
   Shield,
 } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdDrawer, MdSwitch, useToast } from '@/components/m3'
@@ -27,6 +28,9 @@ interface EmployeeItem {
   emp_no: string
   name: string
   department: string
+  dept_code?: string | null
+  job_title?: string | null
+  seclevel?: string | null
   phone_last4?: string | null
   is_active: boolean
   hub_sync_status?: string | null
@@ -41,6 +45,8 @@ interface EmployeeEditForm {
   emp_no: string
   name: string
   department: string
+  dept_code: string
+  job_title: string
   phone_last4: string
   is_active: boolean
 }
@@ -67,9 +73,12 @@ const editForm = ref<EmployeeEditForm>({
   emp_no: '',
   name: '',
   department: '',
+  dept_code: '',
+  job_title: '',
   phone_last4: '',
   is_active: true,
 })
+const syncingOa = ref(false)
 
 // 批量导入弹窗
 const showImportModal = ref(false)
@@ -97,6 +106,8 @@ function openAddModal() {
     emp_no: '',
     name: '',
     department: '金融科技部',
+    dept_code: '',
+    job_title: '',
     phone_last4: '',
     is_active: true,
   }
@@ -110,6 +121,8 @@ function openEditModal(emp: EmployeeItem) {
     emp_no: emp.emp_no,
     name: emp.name,
     department: emp.department,
+    dept_code: emp.dept_code || '',
+    job_title: emp.job_title || '',
     phone_last4: emp.phone_last4 || '',
     is_active: emp.is_active,
   }
@@ -127,17 +140,50 @@ async function handleSaveEmployee() {
       await api.updateEmployee(editForm.value.id, {
         name: editForm.value.name,
         department: editForm.value.department,
+        dept_code: editForm.value.dept_code.trim() || null,
+        job_title: editForm.value.job_title.trim() || null,
         phone_last4: editForm.value.phone_last4 || null,
         is_active: editForm.value.is_active,
       })
     } else {
-      await api.createEmployee(editForm.value as unknown as Record<string, unknown>)
+      await api.createEmployee({
+        emp_no: editForm.value.emp_no,
+        name: editForm.value.name,
+        department: editForm.value.department,
+        dept_code: editForm.value.dept_code.trim() || null,
+        job_title: editForm.value.job_title.trim() || null,
+        phone_last4: editForm.value.phone_last4 || null,
+        is_active: editForm.value.is_active,
+      })
     }
     showEditModal.value = false
     loadList()
   } catch (e: unknown) {
     const err = e as { message?: string }
     alert(err.message || '保存失败')
+  }
+}
+
+async function handleSyncOa() {
+  if (syncingOa.value) return
+  syncingOa.value = true
+  try {
+    const res = await api.syncOaEmployees()
+    const d = res.data
+    const summary = d
+      ? `OA 同步完成：更新 ${d.updated} 人，停用 ${d.deactivated} 人`
+      : (res.message || 'OA 同步完成')
+    if (d?.warnings?.length) {
+      toast.warning(`${summary}（存在 ${d.warnings.length} 条告警）`)
+    } else {
+      toast.success(summary)
+    }
+    await loadList()
+  } catch (e: unknown) {
+    const err = e as { message?: string }
+    toast.error(err.message || 'OA 同步失败')
+  } finally {
+    syncingOa.value = false
   }
 }
 
@@ -292,6 +338,10 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
       </div>
 
       <div class="top-actions">
+        <button class="action-btn outline md-state-layer" :disabled="syncingOa" @click="handleSyncOa">
+          <RefreshCw :size="16" :class="{ rotating: syncingOa }" />
+          <span>{{ syncingOa ? '同步中...' : '同步 OA 组织' }}</span>
+        </button>
         <a :href="api.getEmployeeTemplateUrl()" class="action-btn outline md-state-layer">
           <Download :size="16" />
           <span>下载导入模板</span>
@@ -315,7 +365,7 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
           v-model="keyword"
           type="text"
           class="s-input"
-          placeholder="搜索工号、姓名或部门..."
+          placeholder="搜索工号、姓名、部门、机构编码或岗位..."
           @keyup.enter="page = 1; loadList()"
         />
       </div>
@@ -332,6 +382,8 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
             <th>工号</th>
             <th>姓名</th>
             <th>所属部门</th>
+            <th>机构编码</th>
+            <th>岗位</th>
             <th>手机尾号</th>
             <th>白名单状态</th>
             <th>是否已领 Key</th>
@@ -341,12 +393,14 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
         </thead>
         <tbody>
           <tr v-if="employees.length === 0">
-            <td colspan="8" class="empty-cell">未找到员工名单数据</td>
+            <td colspan="10" class="empty-cell">未找到员工名单数据</td>
           </tr>
           <tr v-for="emp in employees" :key="emp.id">
             <td class="mono font-bold">{{ emp.emp_no }}</td>
             <td>{{ emp.name }}</td>
             <td>{{ emp.department }}</td>
+            <td class="mono">{{ emp.dept_code || '-' }}</td>
+            <td>{{ emp.job_title || '-' }}</td>
             <td class="mono">{{ emp.phone_last4 || '-' }}</td>
             <td>
               <span class="status-pill" :class="{ active: emp.is_active }">
@@ -449,6 +503,28 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
         </div>
 
         <div class="f-group">
+          <label class="f-label">机构编码 (可选)</label>
+          <input
+            v-model="editForm.dept_code"
+            type="text"
+            class="m3-modal-input"
+            placeholder="例如：320622044"
+            maxlength="32"
+          />
+        </div>
+
+        <div class="f-group">
+          <label class="f-label">岗位名称 (可选)</label>
+          <input
+            v-model="editForm.job_title"
+            type="text"
+            class="m3-modal-input"
+            placeholder="例如：授信调查经理"
+            maxlength="128"
+          />
+        </div>
+
+        <div class="f-group">
           <label class="f-label">手机后4位 (可选)</label>
           <input
             v-model="editForm.phone_last4"
@@ -482,7 +558,7 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
     >
       <div class="import-modal-body">
         <p class="import-tip">
-          请上传包含 <strong>工号、姓名、所属部门、手机后4位</strong> 的 Excel (<code>.xlsx</code>) 或 CSV 文件。已有工号将自动覆盖更新。
+          请上传包含 <strong>工号、姓名、所属部门</strong>（及可选的 <strong>手机后4位、机构编码、岗位</strong>）的 Excel (<code>.xlsx</code>) 或 CSV 文件。已有工号将自动覆盖更新。
         </p>
 
         <div class="file-drop-area">
@@ -1052,5 +1128,14 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
 .mcp-op-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.rotating {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>

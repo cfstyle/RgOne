@@ -355,6 +355,25 @@ export const api = {
       },
       true
     ),
+  syncOaEmployees: () =>
+    request<{
+      success: boolean
+      message: string
+      data?: {
+        fetched: number
+        updated: number
+        deactivated: number
+        skipped: number
+        snapshot_date: string
+        warnings?: string[]
+      }
+    }>(
+      '/admin/employees/sync-oa',
+      {
+        method: 'POST',
+      },
+      true
+    ),
 
   // Token 管理
   getAdminTokens: (page: number = 1, keyword?: string, status_filter?: string) => {

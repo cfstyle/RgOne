@@ -244,17 +244,42 @@ class InternalIntrospectRequest(BaseModel):
     token: str
 
 
+def _verify_internal_secret(x_internal_secret: Optional[str]) -> None:
+    expected = (settings.CAPABILITY_HUB_INTERNAL_SECRET or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="未配置 CAPABILITY_HUB_INTERNAL_SECRET")
+    if not x_internal_secret or not compare_digest(x_internal_secret.strip(), expected):
+        raise HTTPException(status_code=403, detail="内部鉴权密钥无效")
+
+
+@router.get("/internal/employees/{emp_no}", summary="内部服务调用：查询员工组织画像（供 ACH 网关透传上下文）")
+def internal_get_employee_context(
+    emp_no: str,
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
+    db: Session = Depends(get_db),
+):
+    _verify_internal_secret(x_internal_secret)
+    emp = db.query(Employee).filter(Employee.emp_no == emp_no.strip()).first()
+    if not emp:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="员工记录未找到")
+    return {
+        "user_id": emp.emp_no or "",
+        "name": emp.name or "",
+        "dept_code": emp.dept_code or "",
+        "dept_name": emp.department or "",
+        "role": emp.job_title or "",
+        "seclevel": emp.seclevel or "",
+        "is_active": bool(emp.is_active),
+    }
+
+
 @router.post("/internal/introspect", summary="内部服务调用：核验 JWT 及员工/管理员当前实时有效状态")
 def internal_introspect(
     req: InternalIntrospectRequest,
     x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
     db: Session = Depends(get_db),
 ):
-    expected = (settings.CAPABILITY_HUB_INTERNAL_SECRET or "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="未配置 CAPABILITY_HUB_INTERNAL_SECRET")
-    if not x_internal_secret or not compare_digest(x_internal_secret.strip(), expected):
-        raise HTTPException(status_code=403, detail="内部鉴权密钥无效")
+    _verify_internal_secret(x_internal_secret)
 
     payload = decode_access_token(req.token)
     if not payload:

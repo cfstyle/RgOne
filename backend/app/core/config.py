@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     MOCK_XIAOMISHU_OTP: bool = False  # 仅限非生产环境本地开发联调模拟验证码，生产环境强制忽略
     MOCK_XIAOMISHU_CODE: str = "123456"
 
+    # OA 人员组织同步接口配置
+    OA_USER_SYNC_API: Optional[str] = ""
+
     # 频率控制（连续输错锁定）
     AUTH_MAX_FAILURES: int = 5
     AUTH_LOCKOUT_MINUTES: int = 10

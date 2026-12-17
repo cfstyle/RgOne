@@ -19,6 +19,7 @@ from backend.app.core.database import Base, get_db
 import backend.app.core.database as core_db
 import backend.app.services.init_db as init_db_mod
 import backend.app.services.log_sync as log_sync_mod
+import backend.app.services.oa_user_sync_service as oa_user_sync_mod
 from backend.app.main import app
 from fastapi.testclient import TestClient
 
@@ -60,6 +61,7 @@ def test_setup():
     init_db_mod.engine = test_engine
     init_db_mod.SessionLocal = TestSessionLocal
     log_sync_mod.SessionLocal = TestSessionLocal
+    oa_user_sync_mod.SessionLocal = TestSessionLocal
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestSessionLocal()
