@@ -15,9 +15,11 @@ import {
   Blocks,
   Puzzle,
   MessageSquarePlus,
+  History,
 } from 'lucide-vue-next'
 import { useThemeStore } from '@/stores/theme'
 import { useAuthStore } from '@/stores/auth'
+import { PLATFORM_CURRENT_VERSION } from '@/constants/platformReleases'
 import LoginModal from '@/components/LoginModal.vue'
 import FeedbackModal from '@/components/FeedbackModal.vue'
 import OneLogo from '@/components/OneLogo.vue'
@@ -28,6 +30,15 @@ const themeStore = useThemeStore()
 const authStore = useAuthStore()
 
 const showFeedbackModal = ref(false)
+const hasUnseenRelease = ref(false)
+
+function syncReleaseSeenState() {
+  try {
+    hasUnseenRelease.value = localStorage.getItem('rgone_seen_release') !== PLATFORM_CURRENT_VERSION
+  } catch {
+    hasUnseenRelease.value = false
+  }
+}
 
 function openFeedback() {
   if (!authStore.isEmployeeLoggedIn) {
@@ -61,11 +72,14 @@ function handleGlobalOpenLogin(event: Event) {
 }
 
 onMounted(() => {
+  syncReleaseSeenState()
   window.addEventListener('rgone:open-login', handleGlobalOpenLogin)
+  window.addEventListener('rgone:release-seen', syncReleaseSeenState)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('rgone:open-login', handleGlobalOpenLogin)
+  window.removeEventListener('rgone:release-seen', syncReleaseSeenState)
 })
 </script>
 
@@ -103,6 +117,19 @@ onBeforeUnmount(() => {
 
         <!-- 右侧操作栏 -->
         <div class="header-actions">
+          <!-- 更新日志与平台关于（低调图标入口） -->
+          <button
+            type="button"
+            class="icon-action-btn subtle-about-btn md-state-layer"
+            :class="{ active: route.path === '/changelog' }"
+            :title="`更新日志 (v${PLATFORM_CURRENT_VERSION})`"
+            aria-label="更新日志"
+            @click="router.push('/changelog')"
+          >
+            <History :size="17" />
+            <span v-if="hasUnseenRelease" class="release-dot" />
+          </button>
+
           <!-- 深浅色切换 -->
           <button
             type="button"
@@ -190,7 +217,13 @@ onBeforeUnmount(() => {
 
     <!-- 底部简要版权 -->
     <footer class="portal-footer">
-      <p>如皋农商行 信息科技部</p>
+      <p>
+        <span>如皋农商行 信息科技部</span>
+        <span class="footer-sep">·</span>
+        <button type="button" class="footer-link" @click="router.push('/changelog')">
+          更新日志 (v{{ PLATFORM_CURRENT_VERSION }})
+        </button>
+      </p>
     </footer>
 
     <!-- 全局统一登录弹窗 -->
@@ -340,6 +373,30 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-on-surface);
 }
 
+.subtle-about-btn {
+  position: relative;
+  background-color: transparent;
+  color: var(--md-sys-color-outline);
+  opacity: 0.78;
+}
+
+.subtle-about-btn:hover,
+.subtle-about-btn.active {
+  opacity: 1;
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-surface);
+}
+
+.release-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--md-sys-color-primary);
+}
+
 .emp-badge {
   display: flex;
   align-items: center;
@@ -428,6 +485,21 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-outline);
   border-top: 1px solid var(--md-sys-color-outline-variant);
   background-color: var(--md-sys-color-surface-container-lowest);
+}
+
+.footer-sep {
+  margin: 0 8px;
+}
+
+.footer-link {
+  color: var(--md-sys-color-outline);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.18s ease;
+}
+
+.footer-link:hover {
+  color: var(--md-sys-color-on-surface);
 }
 
 @media (max-width: 1240px) {

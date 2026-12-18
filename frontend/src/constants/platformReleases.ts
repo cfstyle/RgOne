@@ -1,0 +1,382 @@
+export type ReleaseProject = 'rgone' | 'ach' | 'plugins'
+export type ChangeKind = 'feat' | 'improve' | 'fix'
+
+export interface ReleaseEntry {
+  kind: ChangeKind
+  project: ReleaseProject
+  title: string
+  detail?: string
+}
+
+export interface ReleaseMilestone {
+  id: string
+  date: string
+  version: string
+  title: string
+  summary: string
+  highlight?: boolean
+  entries: ReleaseEntry[]
+}
+
+export const PLATFORM_CURRENT_VERSION = '2026.12.17'
+
+export const PLATFORM_ORIGIN_INFO = {
+  achCreatedDate: '2026-11-12',
+  rgoneCreatedDate: '2026-11-23',
+  gitBaselineDate: '2026-11-25',
+  maintainer: '如皋农商行 信息科技部',
+  summary:
+    'One 平台由「One 工作台门户 (RgOne)」、「AI 能力网关 (AI Capability Hub)」与「DeepSeek Harness 生态插件」协同构成，面向行内员工提供零门槛大模型接入、安全合规的 MCP 工具调度、分析成果沉淀分享及全生命周期管理能力。',
+}
+
+export const PROJECT_META: Record<ReleaseProject, { label: string; shortLabel: string }> = {
+  rgone: { label: 'One 门户 (RgOne)', shortLabel: 'RgOne' },
+  ach: { label: '能力网关 (ACH)', shortLabel: 'ACH' },
+  plugins: { label: 'DSH 生态插件', shortLabel: 'DSH 插件' },
+}
+
+export const KIND_META: Record<ChangeKind, { label: string }> = {
+  feat: { label: '新增' },
+  improve: { label: '优化' },
+  fix: { label: '修复' },
+}
+
+export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
+  {
+    id: '2026.12.17',
+    date: '2026-12-17',
+    version: 'v2026.12.17',
+    title: '员工组织画像、OA 每日同步与网关上下文审计',
+    summary: '打通员工组织信息自动同步、离职安全吊销联动与 MCP 网关调用上下文审计链路。',
+    highlight: true,
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '员工组织字段扩充与平滑迁移',
+        detail: '员工白名单新增机构编码、岗位名称与密级字段，支持存量数据库启动自动无损补齐及管理端列表/弹窗维护、Excel 导入模板兼容扩展。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'OA 人员组织每日自动同步与安全熔断',
+        detail: '支持每日 07:30 自动同步及管理后台手动触发，仅更新白名单内人员信息，离职自动吊销网关与能力中心凭证；手工停用不自动恢复，异常或空列表自动熔断。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '内网员工画像协同查询与平台版本时间线',
+        detail: '向能力网关开放受控内网员工组织画像接口，并在门户右上角新增「版本说明与关于」独立时间线页面。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: 'MCP 网关请求上下文透明注入与插件包静态门禁',
+        detail: '网关统一透明注入用户提问上下文用于全链路审计，并在插件打包阶段执行 AST 静态安全校验。',
+      },
+    ],
+  },
+  {
+    id: '2026.12.15',
+    date: '2026-12-15',
+    version: 'v2026.12.15',
+    title: '企微动态卡片分享、离线二维码与全端移动适配',
+    summary: 'AI 分析分享链接支持企业微信富媒体卡片预览、独立分享域名解耦及手机端流畅浏览。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '企微 SSR 元信息与动态浅色封面图生成',
+        detail: '分享页面自动为企微与社交爬虫注入标题摘要元信息，并按内容实时渲染 Studio Minimal 浅色封面图（支持更新时自动刷新缓存）。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '离线可扫码分享二维码与分享域解耦',
+        detail: '内置纯离线二维码生成弹窗，支持配置独立外网分享入口地址而不影响后台安全边界。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '门户与管理后台移动端响应式适配',
+        detail: '优化 720px 以下窄屏设备的导航栏横向滚动、卡片栅格与表格展示体验。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '修复长图导出指标白名单与桌面端图例边界溢出',
+        detail: '过滤冗余指标胶囊并约束图表图例与网格安全边距，防止大尺寸图表在长图导出时被截断。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: 'MCP 分享直发企微卡片支持动态封面',
+        detail: '门户分享服务 (rgone-portal v1.0.5) 与小秘书服务 (xiaomishu v1.1.1) 支持携带动态封面推送个人企微分析卡片。',
+      },
+    ],
+  },
+  {
+    id: '2026.12.14',
+    date: '2026-12-14',
+    version: 'v2026.12.14',
+    title: 'AI 分析成果分享闭环、长效凭证与插件离线打包体系',
+    summary: '在客户端实现“一键分享成果 → 短链/长图 → AI 润色投稿案例广场”全流程闭环。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'plugins',
+        title: 'DSH 对话「分享成果」快捷入口与多轮精确采集',
+        detail: '@rgone/workbench (v1.0.17 ~ v1.0.23) 支持识别实机对话节点与隐藏思考块过滤，按轮次准确采集提问、正文、ECharts 图表与所用 MCP 服务。',
+      },
+      {
+        kind: 'fix',
+        project: 'plugins',
+        title: '图表指纹+语义双层去重与长图体积压缩',
+        detail: '消除工具调用图表与正文代码块重复渲染，导出高清长图自动压缩至 1.85MB 以内并修复剪贴板与下载权限拦截；@rgone/echarts-renderer (v1.2.2) 消除双标题问题。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'AI 分析短链、智能润色与一键投稿案例广场',
+        detail: '工作台支持生成行内分享短链、导出 2 倍高清长图、使用大模型智能润色并保留交互图表占位标记直接投稿至案例广场。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '客户端长效 MCP 凭证永久有效与分享 MCP 工具上线',
+        detail: 'ide-client 凭证默认调整为永久有效并兼容老凭证平滑续期；新增 create_analysis_share 与 send_wecom_card_to_self 工具。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '标准化插件打包工具链与私有离线依赖安装',
+        detail: '推出标准 pack.py 打包脚手架、依赖差异检查及 .deps 私有目录离线安装能力，强化工具白名单、频控与异步返回校验。',
+      },
+    ],
+  },
+  {
+    id: '2026.12.11',
+    date: '2026-12-11',
+    version: 'v2026.12.11',
+    title: 'MCP 权限审批通知闭环、零重启热重载与债券业务扩展',
+    summary: '打通 MCP 工具权限申请小秘书提醒、管理员一键开通、客户端零重启热生效及资金业务 MCP 迭代。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '小秘书审批提醒回调与员工权限侧边抽屉',
+        detail: '员工提交工具权限申请自动小秘书通知审批人，审批结果即时回推本人；管理员可在员工列表抽屉直接开通或撤销单工具权限。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '周度 Token 用量趋势、额度限额与姓名还原字典',
+        detail: '新增按北京时间自然周统计的用量趋势图、员工 Token 自定义配额与强制重置保留额度能力，审计记录支持离职员工姓名还原。',
+      },
+      {
+        kind: 'feat',
+        project: 'plugins',
+        title: '工作台切换 MCP 服务零重启热重载',
+        detail: '与宿主 @deepseek-ai/dsh-mcp-manager 联动，在工作台开关 MCP 服务或获批新工具后无需重启客户端即可生效。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '修复静态入口缓存与角标同步问题',
+        detail: '禁用 index.html 强缓存确保发版即时生效，修复已授权列表覆盖新工具提示角标及审计日志重复姓名筛选问题。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: 'ticm-query v1.2.x 升级与插件上下文静态检查',
+        detail: '支持 L2 债券交易导入、29 列业务字段显式覆盖与防重复台账；上传插件包强制校验 FastMCP 请求头上下文规范，policy-query 升级至 v2.0.3。',
+      },
+    ],
+  },
+  {
+    id: '2026.12.08',
+    date: '2026-12-08',
+    version: 'v2026.12.08',
+    title: '影院式门户首页焕新、企业全景图谱与智能问数飞轮',
+    summary: '门户首页全面重构为 Studio Minimal 视觉体验，并密集上线四大核心业务 MCP 服务。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'Studio Minimal 影院式首页与实时模型监控',
+        detail: '上线自动播放剧场级宣传视频、实时拉取网关模型可用率、20 槽位健康条、平均延迟与吞吐 TPS 指标，统一浏览器图标与品牌标题。',
+      },
+      {
+        kind: 'feat',
+        project: 'plugins',
+        title: 'ECharts 插件支持企业关系图谱与全屏交互',
+        detail: '@rgone/echarts-renderer (v1.1.0 ~ v1.2.1) 按需引入关系图、股权树、桑基图、漏斗/仪表/热力图，新增全屏/重置工具栏并修复全屏白屏问题。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '上线四大银行业务 MCP 服务与黄金 SQL 飞轮',
+        detail: '连续推出 ruyicha（企业全景与股权图谱）、ticm-query（资金交易市场）、policy-query（行内规章与职责检索）、daas-hr（人事问数），daas-query 新增黄金 SQL 检索。',
+      },
+      {
+        kind: 'fix',
+        project: 'ach',
+        title: '修复脱敏边界、时区口径与网关延迟统计偏差',
+        detail: '修正对公企业名称误脱敏问题，审计日志与日统计统一对齐上海时区，修复模型耗时单位偏差并加固工具参数 JSON 强校验。',
+      },
+    ],
+  },
+  {
+    id: '2026.12.04',
+    date: '2026-12-04',
+    version: 'v2026.12.04',
+    title: '极简离线增量升级体系与双端渲染稳定性加固',
+    summary: '确立单镜像/纯代码双轨离线升级链路，并彻底解决工作台白屏与图表排版遮挡顽疾。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'MCP 权限真值统一与双端一致配置指引',
+        detail: '重构门户与工作台授权状态机并支持原地申请弹窗，推出共享 McpQuickstartGuide 组件；patch 补丁默认走全内网 /npm 源。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '离线增量发版与旧版网关模板自动平滑升级',
+        detail: '支持 install.sh 自更新、SQLite 自动备份及老版本配置特征识别升级，补齐审计详情脱敏响应摘要展示。',
+      },
+      {
+        kind: 'fix',
+        project: 'plugins',
+        title: '工作台保活防偏航与 ECharts 防撞字护栏',
+        detail: '@rgone/workbench (v1.0.13 ~ v1.0.15) 修复磁贴侧边栏白屏与保活统计不更新；@rgone/echarts-renderer (v1.0.2 ~ v1.0.5) 支持 JSON 围栏图表并根治标题/坐标轴重叠。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '服务 QUICKSTART 规范检查与超轻量纯代码热升级',
+        detail: '新增 <200KB 纯代码增量升级通道，发布服务时自动校验 QUICKSTART 文档与工具路由注释。',
+      },
+      {
+        kind: 'fix',
+        project: 'ach',
+        title: '修复审计日志假成功记录与自动放行统计遗漏',
+        detail: '准确识别工具业务异常避免误判成功，个人 MCP 汇总同步纳入自动放行的基础 L0 服务。',
+      },
+    ],
+  },
+  {
+    id: '2026.12.02',
+    date: '2026-12-02',
+    version: 'v2026.12.02',
+    title: 'One 工作台正式成型、20 个银行场景磁贴与 90 天长效会话',
+    summary: '内嵌客户端工作台完成三标签重构与银行预设体系搭建，支持标准 npm 与外部依赖插件离线分发。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'One 工作台双视图与 20 个银行预设效率磁贴',
+        detail: '推出「常用指令 / 工具 / 分享」工作台及右侧边栏独立磁贴模式，内置覆盖办公、开发、合规、信贷、营销五大条线的 20 个银行预设磁贴，支持公开广场、点赞与使用统计。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '90 天员工免重登、意见反馈与案例投稿审核',
+        detail: '延长员工登录有效期至 90 天，上线全局意见需求反馈、案例投稿审核流程与两步式「快速上手」配置引导。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '标准 npm 包兼容与离线插件依赖补传',
+        detail: '插件市场支持标准 npm 包结构、带离线依赖的内置插件同步及管理员直传补包，加固 SQLite WAL 并发锁与热备脚本。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '上线 daas-query 智能问数与 rgone-portal 案例投稿服务',
+        detail: '内置智能问数核心服务与门户投稿 MCP 能力，新增个人 MCP 用量查询接口与 SQLite WAL 并发优化。',
+      },
+    ],
+  },
+  {
+    id: '2026.11.30',
+    date: '2026-11-30',
+    version: 'v2026.11.30',
+    title: '双系统深度融通：统一鉴权、能力中心与插件市场上线',
+    summary: 'RgOne 与 ACH 彻底打通统一身份认证、权限治理与离线插件生态，形成一体化平台基座。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '融合 MCP 能力中心、离线插件市场与四合一配置补丁',
+        detail: '引入 Verdaccio 离线插件市场、门户能力自助开关、管理后台 MCP 审计/权限/环境变量配置，并一键生成四合一 cordis.patch.yml 补丁。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '小秘书动态验证码登录与 M3 界面组件标准化',
+        detail: '接入行内小秘书推送 6 位登录动态验证码，统一 Material Design 3 弹窗、抽屉、开关与下拉组件规范。',
+      },
+      {
+        kind: 'feat',
+        project: 'plugins',
+        title: '孵化 @rgone/workbench 与 @rgone/echarts-renderer 插件',
+        detail: '初步上线内嵌客户端 One 工作台与对话内 ECharts 可视化图表渲染能力。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '统一门户 JWT 实时核验与无状态 MCP HTTP 网关',
+        detail: '对接 RgOne 身份核验与离职吊销联动，支持无状态 Streamable HTTP、个人服务开关、客户端源 IP 审计，并上线 xiaomishu 与 echarts-viz 服务。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '修复作用域包 %2f 编码透传与弹窗层级遮挡',
+        detail: '修正 Nginx 反代对 @scope/pkg 编码字符的解码问题，解决抽屉与弹窗层级冲突及开发态模拟验证码双锁隔离。',
+      },
+    ],
+  },
+  {
+    id: '2026.11.25',
+    date: '2026-11-23 ~ 11-25',
+    version: 'v1.0.0',
+    title: 'RgOne 门户项目立项与双仓库基线发布',
+    summary: 'RgOne 项目目录于 2026-11-23 创建，11-25 完成 RgOne 与 ACH 首批 Git 基线提交与离线构建打通。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'One 自助接入与管理门户初始建成（2026-11-23 立项）',
+        detail: '搭建 FastAPI + SQLite + Vue 3 门户基座，实现员工白名单管理、工号查验、自动申领/重置专属大模型 API Key、明细用量看板、安装包下载与案例文章中心。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '完成网关分页同步修复与离线镜像构建',
+        detail: '适配 new-api 分页日志与消费同步逻辑，支持本地基础镜像与国内依赖镜像离线打包。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: 'AI Capability Hub 纳入统一容器基线（2026-11-25 首次提交）',
+        detail: '统一 Python 3.11 共享 mcp-runner 运行底座，修复镜像源参数与基础 MCP 服务启动依赖。',
+      },
+    ],
+  },
+  {
+    id: '2026.11.12',
+    date: '2026-11-12',
+    version: 'v0.1.0 · Origin',
+    title: 'AI Capability Hub (ACH) 独立孵化立项',
+    summary: '平台最早起点：2026-11-12 创建 ai-capability-hub 项目目录，启动行内 MCP 能力网关原型研发。',
+    entries: [
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '启动 MCP 能力注册中心与安全网关原型设计（2026-11-12 立项）',
+        detail: '在引入 Git 基线管理前，完成能力注册表、服务进程沙箱托管、工具级权限模型及初期业务 MCP 原型的本地孵化。',
+      },
+    ],
+  },
+]

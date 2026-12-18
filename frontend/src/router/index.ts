@@ -71,6 +71,15 @@ const router = createRouter({
           name: 'articles',
           component: () => import('@/views/portal/ArticlesView.vue'),
         },
+        {
+          path: 'changelog',
+          name: 'changelog',
+          component: () => import('@/views/portal/ChangelogView.vue'),
+        },
+        {
+          path: 'about',
+          redirect: '/changelog',
+        },
       ],
     },
     // 后台管理体系 (Admin Track)
