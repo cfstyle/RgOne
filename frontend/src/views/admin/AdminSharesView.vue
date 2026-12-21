@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Ban, ExternalLink, Eye, Heart, Link2, RefreshCw, RotateCcw, Search, TrendingUp } from 'lucide-vue-next'
-import { AdaptiveModal, MdButton, MdCard, MdSelect, useToast } from '@/components/m3'
+import { AdaptiveModal, MdButton, MdSelect, useToast } from '@/components/m3'
 import EmployeeAnalyticsDrawer from '@/views/admin/EmployeeAnalyticsDrawer.vue'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -168,48 +168,65 @@ onMounted(() => {
       </MdButton>
     </div>
 
-    <!-- 4 张 M3 克制 KPI 卡 -->
+    <!-- 4 张 KPI 卡片（对齐 AdminDashboardView 竖向两段式规范） -->
     <div class="kpi-grid">
-      <MdCard variant="elevated">
-        <div class="kpi-body">
-          <div class="kpi-icon"><Link2 :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ numFmt.format(summary.total_count) }}</div>
-            <div class="kpi-label">有效 {{ summary.active_count }} · 下架 {{ summary.revoked_count }}</div>
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><Link2 :size="20" /></div>
+          <span class="status-pill neutral">有效 {{ summary.active_count }} · 下架 {{ summary.revoked_count }}</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">全行短链总数</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ numFmt.format(summary.total_count) }}</span>
+            <span class="kpi-unit">条</span>
           </div>
         </div>
-      </MdCard>
-      <MdCard variant="elevated">
-        <div class="kpi-body">
-          <div class="kpi-icon"><Eye :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ numFmt.format(summary.total_views) }}</div>
-            <div class="kpi-label">累计浏览量</div>
+      </div>
+
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><Eye :size="20" /></div>
+          <span class="status-pill neutral">全行累计</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">累计浏览量</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ numFmt.format(summary.total_views) }}</span>
+            <span class="kpi-unit">次</span>
           </div>
         </div>
-      </MdCard>
-      <MdCard variant="elevated">
-        <div class="kpi-body">
-          <div class="kpi-icon"><Heart :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ numFmt.format(summary.total_likes) }}</div>
-            <div class="kpi-label">累计点赞量</div>
+      </div>
+
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><Heart :size="20" /></div>
+          <span class="status-pill success">全行互动</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">累计点赞量</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ numFmt.format(summary.total_likes) }}</span>
+            <span class="kpi-unit">次</span>
           </div>
         </div>
-      </MdCard>
-      <MdCard variant="elevated">
-        <div class="kpi-body">
-          <div class="kpi-icon"><TrendingUp :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value top-title" :title="summary.top_title || '暂无'">
-              {{ summary.top_title || '暂无' }}
-            </div>
-            <div class="kpi-label">
-              {{ summary.top_short_code ? `热门 Top1 · ${numFmt.format(summary.top_views)} 次浏览` : '暂无热门短链' }}
-            </div>
+      </div>
+
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><TrendingUp :size="20" /></div>
+          <span class="status-pill neutral">热度 Top 1</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label kpi-label-ellipsis" :title="summary.top_title || '暂无热门短链'">
+            {{ summary.top_title || '暂无热门短链' }}
+          </span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ summary.top_short_code ? numFmt.format(summary.top_views) : '0' }}</span>
+            <span class="kpi-unit">次浏览</span>
           </div>
         </div>
-      </MdCard>
+      </div>
     </div>
 
     <!-- 筛选栏 -->
@@ -386,53 +403,74 @@ onMounted(() => {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px;
 }
 
-.kpi-body {
+.kpi-elevated-card {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  min-width: 0;
+}
+
+.kpi-card-top {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.kpi-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface-variant);
-  display: inline-flex;
+.kpi-icon-base {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background-color: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.kpi-text {
+.kpi-card-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 
-.kpi-value {
-  font-size: 20px;
+.kpi-label {
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.kpi-label-ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-number-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.kpi-number {
+  font-size: 28px;
   font-weight: 700;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
   color: var(--md-sys-color-on-surface);
-  white-space: nowrap;
+  font-family: "Plus Jakarta Sans", sans-serif;
 }
 
-.kpi-value.top-title {
-  font-size: 15px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.kpi-label {
-  font-size: 12px;
-  color: var(--md-sys-color-on-surface-variant);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.kpi-unit {
+  font-size: 13px;
+  color: var(--md-sys-color-outline);
 }
 
 .filter-bar {

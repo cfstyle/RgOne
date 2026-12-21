@@ -80,3 +80,39 @@ const layout = computed(() => {
     </section>
   </div>
 </template>
+
+<style scoped>
+.share-doc-rich :deep(.share-doc-markdown .md-h1),
+.share-doc-rich :deep(.share-doc-markdown .md-h2) {
+  margin-top: 28px;
+  margin-bottom: 12px;
+}
+
+.share-doc-rich :deep(.share-doc-markdown .md-h3),
+.share-doc-rich :deep(.share-doc-markdown .md-h4) {
+  margin-top: 22px;
+  margin-bottom: 8px;
+}
+
+.share-doc-rich :deep(.share-doc-markdown > :first-child) {
+  margin-top: 0;
+}
+
+.share-doc-rich :deep(.share-doc-markdown .md-p) {
+  margin: 12px 0;
+  line-height: 1.75;
+}
+
+.share-doc-rich :deep(.share-doc-markdown .md-table-wrap) {
+  margin: 20px 0 28px;
+}
+
+.share-doc-rich :deep(.share-doc-markdown .md-table th),
+.share-doc-rich :deep(.share-doc-markdown .md-table td) {
+  font-variant-numeric: tabular-nums;
+}
+
+.share-doc-rich :deep(.share-doc-markdown .md-table th) {
+  white-space: nowrap;
+}
+</style>

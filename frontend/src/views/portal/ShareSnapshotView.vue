@@ -280,8 +280,9 @@ onMounted(() => {
             <h1 class="snapshot-title">{{ detail.title }}</h1>
             <div class="snapshot-author-row">
               <p class="snapshot-author">
-                由 <strong>{{ detail.emp_name || detail.emp_no }}</strong>
-                <span v-if="primaryDepartment">（{{ primaryDepartment }}）</span>
+                <strong>{{ detail.emp_name || detail.emp_no }}</strong>
+                <span v-if="primaryDepartment" class="snapshot-meta-sep"> · {{ primaryDepartment }}</span>
+                <span v-if="formattedCreatedAt" class="snapshot-meta-time tabular-nums"> · {{ formattedCreatedAt }}</span>
               </p>
               <div class="snapshot-head-metrics" data-export-hide>
                 <span class="head-metric-chip tabular-nums" title="浏览次数">
@@ -300,7 +301,6 @@ onMounted(() => {
                 </button>
               </div>
             </div>
-            <p v-if="formattedCreatedAt" class="snapshot-time tabular-nums">{{ formattedCreatedAt }}</p>
             <div v-if="detail.description" class="snapshot-desc">{{ detail.description }}</div>
           </header>
 
@@ -411,6 +411,18 @@ onMounted(() => {
   justify-content: center;
 }
 
+.share-doc-card.snapshot-card {
+  padding: 40px 48px;
+}
+
+.snapshot-head .snapshot-title {
+  margin-bottom: 10px;
+}
+
+.snapshot-meta-time {
+  color: #64748b;
+}
+
 .snapshot-author-row {
   display: flex;
   align-items: center;
@@ -471,6 +483,10 @@ onMounted(() => {
 }
 
 @media (max-width: 640px) {
+  .share-doc-card.snapshot-card {
+    padding: 16px 14px;
+  }
+
   .topbar-inner {
     padding: 8px 12px;
   }

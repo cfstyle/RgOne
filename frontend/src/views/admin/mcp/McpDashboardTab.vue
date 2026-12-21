@@ -324,69 +324,95 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 6 个 M3 克制单色 KPI 卡 -->
+    <!-- 6 个 KPI 卡片（对齐 AdminDashboardView 竖向两段式规范） -->
     <div class="kpi-grid-6">
-      <MdCard variant="elevated" class="kpi-card">
-        <div class="kpi-card-body">
-          <div class="kpi-icon"><Activity :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ loading ? '—' : numFmt.format(analytics?.summary.total_calls ?? 0) }}</div>
-            <div class="kpi-label">总调用次数</div>
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><Activity :size="19" /></div>
+          <span class="status-pill neutral">{{ range === 'today' ? '今日' : range === '7d' ? '近 7 天' : '近 30 天' }}</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">总调用次数</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ loading ? '—' : numFmt.format(analytics?.summary.total_calls ?? 0) }}</span>
+            <span class="kpi-unit">次</span>
           </div>
         </div>
-      </MdCard>
+      </div>
 
-      <MdCard variant="elevated" class="kpi-card">
-        <div class="kpi-card-body">
-          <div class="kpi-icon"><Users :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ loading ? '—' : numFmt.format(analytics?.summary.active_users ?? 0) }}</div>
-            <div class="kpi-label">活跃人数</div>
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><Users :size="19" /></div>
+          <span class="status-pill neutral">独立工号</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">活跃人数</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ loading ? '—' : numFmt.format(analytics?.summary.active_users ?? 0) }}</span>
+            <span class="kpi-unit">人</span>
           </div>
         </div>
-      </MdCard>
+      </div>
 
-      <MdCard variant="elevated" class="kpi-card">
-        <div class="kpi-card-body">
-          <div class="kpi-icon"><Wrench :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ loading ? '—' : numFmt.format(analytics?.summary.active_tools ?? 0) }}</div>
-            <div class="kpi-label">活跃工具 · 共 {{ summary?.tools_total ?? 0 }}</div>
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><Wrench :size="19" /></div>
+          <span class="status-pill neutral">共 {{ summary?.tools_total ?? 0 }} 个</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">活跃工具数</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ loading ? '—' : numFmt.format(analytics?.summary.active_tools ?? 0) }}</span>
+            <span class="kpi-unit">个</span>
           </div>
         </div>
-      </MdCard>
+      </div>
 
-      <MdCard variant="elevated" class="kpi-card">
-        <div class="kpi-card-body">
-          <div class="kpi-icon"><CheckCircle2 :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ loading ? '—' : `${analytics?.summary.success_rate ?? 0}%` }}</div>
-            <div class="kpi-label">调用成功率</div>
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><CheckCircle2 :size="19" /></div>
+          <span class="status-pill success">正常 {{ loading ? '—' : numFmt.format(analytics?.summary.success_calls ?? 0) }}</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">调用成功率</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ loading ? '—' : `${analytics?.summary.success_rate ?? 0}` }}</span>
+            <span class="kpi-unit">%</span>
           </div>
         </div>
-      </MdCard>
+      </div>
 
-      <MdCard variant="elevated" class="kpi-card">
-        <div class="kpi-card-body">
-          <div class="kpi-icon"><AlertTriangle :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value" :class="{ 'val-error': totalAnomalyCount > 0 }">
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><AlertTriangle :size="19" /></div>
+          <span class="status-pill" :class="(analytics?.summary.rejected_calls ?? 0) > 0 ? 'danger' : 'neutral'">
+            被拒 {{ loading ? '—' : numFmt.format(analytics?.summary.rejected_calls ?? 0) }}
+          </span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">失败 / 异常次数</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums" :class="{ 'val-error': totalAnomalyCount > 0 }">
               {{ loading ? '—' : numFmt.format(totalAnomalyCount) }}
-            </div>
-            <div class="kpi-label">异常 · 被拒 {{ numFmt.format(analytics?.summary.rejected_calls ?? 0) }}</div>
+            </span>
+            <span class="kpi-unit">次</span>
           </div>
         </div>
-      </MdCard>
+      </div>
 
-      <MdCard variant="elevated" class="kpi-card">
-        <div class="kpi-card-body">
-          <div class="kpi-icon"><Clock :size="17" /></div>
-          <div class="kpi-text">
-            <div class="kpi-value">{{ loading ? '—' : `${analytics?.summary.avg_latency_ms ?? 0}` }}</div>
-            <div class="kpi-label">平均耗时 (ms)</div>
+      <div class="kpi-elevated-card studio-elevated-card">
+        <div class="kpi-card-top">
+          <div class="kpi-icon-base"><Clock :size="19" /></div>
+          <span class="status-pill neutral">平均延迟</span>
+        </div>
+        <div class="kpi-card-bottom">
+          <span class="kpi-label">平均响应耗时</span>
+          <div class="kpi-number-row">
+            <span class="kpi-number tabular-nums">{{ loading ? '—' : `${analytics?.summary.avg_latency_ms ?? 0}` }}</span>
+            <span class="kpi-unit">ms</span>
           </div>
         </div>
-      </MdCard>
+      </div>
     </div>
 
     <!-- ECharts 6 趋势图 + 异常状态进度条列表 -->
@@ -665,62 +691,78 @@ onBeforeUnmount(() => {
 .kpi-grid-6 {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
   align-items: stretch;
 }
 
-.kpi-card {
+.kpi-elevated-card {
+  padding: 20px;
   display: flex;
-  height: 100%;
-}
-
-.kpi-card-body {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  width: 100%;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
   min-width: 0;
 }
 
-.kpi-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  display: inline-flex;
+.kpi-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kpi-icon-base {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.kpi-text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.kpi-value {
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.2;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  background-color: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
 }
 
-.kpi-value.val-error {
-  color: #d9534f;
+.kpi-card-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
 
 .kpi-label {
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--md-sys-color-on-surface-variant);
+}
+
+.kpi-number-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.kpi-number {
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface);
+  font-family: "Plus Jakarta Sans", sans-serif;
+}
+
+.kpi-number.val-error {
+  color: #d9534f;
+}
+
+.kpi-unit {
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--md-sys-color-outline);
 }
 
 .dashboard-split {
