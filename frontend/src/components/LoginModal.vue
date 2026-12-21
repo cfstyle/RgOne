@@ -218,6 +218,9 @@ async function handleLogin() {
           res.admin_role || '',
           res.admin_display_name || res.name || acc
         )
+      } else {
+        // 无后台权限的员工登录后清理残留旧管理会话，防止公用浏览器串号
+        authStore.logoutAdmin()
       }
       emit('update:modelValue', false)
       emit('success', 'employee')

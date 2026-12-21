@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
+from backend.app.models.admin_user import AdminUser, normalize_admin_role
 from backend.app.models.employee import Employee
 from backend.app.models.setting import SystemSetting
 from backend.app.services.audit_service import AuditService, resolve_client_ip
@@ -102,13 +103,31 @@ async def handle_mcp_notify(
             notified = reviewers
     elif payload.event == "permission_reviewed":
         reviewer_id = (payload.reviewer or "").strip() or "unknown"
+        reviewer_adm = (
+            db.query(AdminUser)
+            .filter((AdminUser.emp_no == reviewer_id) | (AdminUser.username == reviewer_id))
+            .first()
+            if reviewer_id != "unknown"
+            else None
+        )
+        reviewer_emp = (
+            db.query(Employee).filter(Employee.emp_no == reviewer_id).first()
+            if reviewer_id != "unknown"
+            else None
+        )
+        reviewer_name = (
+            (reviewer_emp.name if reviewer_emp and reviewer_emp.name else None)
+            or (reviewer_adm.display_name if reviewer_adm and reviewer_adm.display_name else None)
+            or reviewer_id
+        )
+        reviewer_role = normalize_admin_role(reviewer_adm.role) if reviewer_adm else "admin"
         approved = (payload.status or "").lower() == "approved"
         review_note = (payload.comment or payload.review_comment or "").strip()
         AuditService.record_detached(
             actor_type="hub_callback",
             actor_id=reviewer_id,
-            actor_name=reviewer_id,
-            actor_role="admin",
+            actor_name=reviewer_name,
+            actor_role=reviewer_role,
             action="mcp.permission.approve" if approved else "mcp.permission.reject",
             category="approval",
             result="success",

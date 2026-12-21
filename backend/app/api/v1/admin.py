@@ -1,7 +1,9 @@
 from __future__ import annotations
-from typing import Any, Dict, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.security import encrypt_secret, decrypt_secret
@@ -110,6 +112,127 @@ def get_admin_weekly_usage_trend(
     db: Session = Depends(get_db),
 ):
     return {"success": True, "data": LogSyncService.get_weekly_usage_trend(db, weeks=weeks)}
+
+
+_BJ_TZ = timezone(timedelta(hours=8))
+
+
+@router.get("/employees/{emp_no}/analytics", summary="管理员查看单员工 Token 全景统计（三类管理员角色只读）")
+def get_admin_employee_analytics(
+    emp_no: str,
+    range_key: Literal["7d", "30d", "90d"] = Query("30d", alias="range"),
+    _admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    cleaned_emp_no = emp_no.strip()
+    emp = db.query(Employee).filter(Employee.emp_no == cleaned_emp_no).first()
+    adm = db.query(AdminUser).filter(AdminUser.emp_no == cleaned_emp_no, AdminUser.is_active.is_(True)).first()
+    tok = db.query(UserToken).filter(UserToken.emp_no == cleaned_emp_no).first()
+
+    days = 7 if range_key == "7d" else (90 if range_key == "90d" else 30)
+    now_bj = datetime.now(_BJ_TZ)
+    start_day = now_bj.date() - timedelta(days=days - 1)
+    start_dt_bj = datetime(start_day.year, start_day.month, start_day.day, tzinfo=_BJ_TZ)
+    start_ts = int(start_dt_bj.timestamp())
+    date_list = [(start_day + timedelta(days=i)).isoformat() for i in range(days)]
+
+    # 复用索引 ix_usage_emp_time(emp_no, created_at)
+    logs = (
+        db.query(
+            UsageLogCache.created_at,
+            UsageLogCache.model_name,
+            UsageLogCache.prompt_tokens,
+            UsageLogCache.completion_tokens,
+            UsageLogCache.use_time,
+        )
+        .filter(
+            UsageLogCache.emp_no == cleaned_emp_no,
+            UsageLogCache.created_at >= start_ts,
+        )
+        .all()
+    )
+
+    total_prompt = 0
+    total_completion = 0
+    total_requests = 0
+    total_latency = 0
+    daily_map: Dict[str, Dict[str, int]] = {
+        d: {"prompt_tokens": 0, "completion_tokens": 0, "request_count": 0}
+        for d in date_list
+    }
+    model_map: Dict[str, Dict[str, int]] = {}
+
+    for created_at, model_name, p_tok, c_tok, use_time in logs:
+        p = int(p_tok or 0)
+        c = int(c_tok or 0)
+        total_prompt += p
+        total_completion += c
+        total_requests += 1
+        total_latency += int(use_time or 0)
+
+        day_key = datetime.fromtimestamp(int(created_at), tz=_BJ_TZ).date().isoformat()
+        if day_key in daily_map:
+            daily_map[day_key]["prompt_tokens"] += p
+            daily_map[day_key]["completion_tokens"] += c
+            daily_map[day_key]["request_count"] += 1
+
+        m_key = (model_name or "unknown").strip() or "unknown"
+        bucket = model_map.setdefault(m_key, {"total_tokens": 0, "request_count": 0})
+        bucket["total_tokens"] += p + c
+        bucket["request_count"] += 1
+
+    total_tokens = total_prompt + total_completion
+    daily_trend: List[Dict[str, Any]] = []
+    for d in date_list:
+        b = daily_map[d]
+        daily_trend.append({
+            "date": d,
+            "total_tokens": b["prompt_tokens"] + b["completion_tokens"],
+            "prompt_tokens": b["prompt_tokens"],
+            "completion_tokens": b["completion_tokens"],
+            "request_count": b["request_count"],
+        })
+
+    model_breakdown = [
+        {
+            "model_name": m_name,
+            "total_tokens": stats["total_tokens"],
+            "request_count": stats["request_count"],
+            "share_pct": round(stats["total_tokens"] / total_tokens * 100, 1) if total_tokens > 0 else 0.0,
+        }
+        for m_name, stats in sorted(model_map.items(), key=lambda kv: (-kv[1]["total_tokens"], kv[0]))
+    ]
+
+    return {
+        "success": True,
+        "data": {
+            "range": range_key,
+            "employee": {
+                "emp_no": emp.emp_no if emp else cleaned_emp_no,
+                "name": emp.name if emp else cleaned_emp_no,
+                "department": emp.department if emp else "",
+                "job_title": emp.job_title if emp else None,
+                "is_active": bool(emp.is_active) if emp else False,
+                "admin_role": normalize_admin_role(adm.role) if adm else None,
+                "found": emp is not None,
+            },
+            "token": {
+                "has_token": tok is not None,
+                "status": tok.status if tok else None,
+                "unlimited_quota": bool(tok.unlimited_quota) if (tok and tok.unlimited_quota is not None) else True,
+                "token_quota": tok.token_quota if tok else None,
+            },
+            "summary": {
+                "total_tokens": total_tokens,
+                "prompt_tokens": total_prompt,
+                "completion_tokens": total_completion,
+                "request_count": total_requests,
+                "avg_latency_ms": round(total_latency / total_requests, 1) if total_requests > 0 else 0.0,
+            },
+            "daily_trend": daily_trend,
+            "model_breakdown": model_breakdown,
+        },
+    }
 
 
 @router.post("/logs/sync", summary="管理员触发网关日志增量同步")

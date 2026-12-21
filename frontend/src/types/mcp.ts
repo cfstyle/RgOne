@@ -593,3 +593,122 @@ export interface UserMcpPermissionsResponse {
   services: UserMcpServicePermissions[]
 }
 
+export type McpAnalyticsRange = 'today' | '7d' | '30d'
+export type McpUserAnalyticsRange = '7d' | '30d' | '90d'
+
+export interface McpAnalyticsSummary {
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  rejected_calls: number
+  active_users: number
+  active_tools: number
+  success_rate: number
+  avg_latency_ms: number
+}
+
+export interface McpAnalyticsDailyPoint {
+  date: string
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  rejected_calls: number
+}
+
+export interface McpAnalyticsToolTopUser {
+  user_id: string
+  calls: number
+}
+
+export interface McpAnalyticsTopTool {
+  service_id: string
+  tool_name: string
+  risk_level: string
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  success_rate: number
+  unique_users: number
+  avg_latency_ms: number
+  last_called_at?: string | null
+  top_users: McpAnalyticsToolTopUser[]
+}
+
+export interface McpAnalyticsTopUser {
+  user_id: string
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  rejected_calls: number
+  distinct_tools: number
+  last_called_at?: string | null
+}
+
+export interface McpAnalyticsErrorBreakdown {
+  status: string
+  count: number
+}
+
+export interface McpAnalyticsResponse {
+  range: McpAnalyticsRange
+  start_at: string
+  end_at: string
+  summary: McpAnalyticsSummary
+  daily_trend: McpAnalyticsDailyPoint[]
+  top_tools: McpAnalyticsTopTool[]
+  top_users: McpAnalyticsTopUser[]
+  error_breakdown: McpAnalyticsErrorBreakdown[]
+}
+
+export interface McpUserSummaryStats {
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  rejected_calls: number
+  high_risk_calls: number
+  distinct_tools: number
+  avg_latency_ms: number
+  last_called_at?: string | null
+  recent_ips: string[]
+}
+
+export interface McpUserDailyPoint {
+  date: string
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+}
+
+export interface McpUserTopTool {
+  service_id: string
+  tool_name: string
+  risk_level: string
+  total_calls: number
+  failed_calls: number
+  avg_latency_ms: number
+  last_called_at?: string | null
+}
+
+export interface McpUserAnomalyItem {
+  id: number | string
+  timestamp: string
+  service_id: string
+  tool_name: string
+  risk_level: string
+  result_status: string
+  duration_ms: number
+  user_question: string
+  client_ip: string
+}
+
+export interface McpUserAnalyticsSummaryResponse {
+  user_id: string
+  range: McpUserAnalyticsRange
+  start_at: string
+  end_at: string
+  summary: McpUserSummaryStats
+  daily_trend: McpUserDailyPoint[]
+  top_tools: McpUserTopTool[]
+  recent_anomalies: McpUserAnomalyItem[]
+}
+

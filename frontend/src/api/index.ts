@@ -269,6 +269,52 @@ export const api = {
     ),
   getAdminEmployeeNameMap: (signal?: AbortSignal) =>
     request<Record<string, string>>('/admin/employees/name-map', { signal }, true),
+  getAdminEmployeeAnalytics: (
+    empNo: string,
+    range: '7d' | '30d' | '90d' = '30d',
+    signal?: AbortSignal
+  ) =>
+    request<{
+      success: boolean
+      data: {
+        range: '7d' | '30d' | '90d'
+        employee: {
+          emp_no: string
+          name: string
+          department: string
+          job_title: string | null
+          is_active: boolean
+          admin_role: 'super_admin' | 'operator' | 'auditor' | null
+          found: boolean
+        }
+        token: {
+          has_token: boolean
+          status: string | null
+          unlimited_quota: boolean
+          token_quota: number | null
+        }
+        summary: {
+          total_tokens: number
+          prompt_tokens: number
+          completion_tokens: number
+          request_count: number
+          avg_latency_ms: number
+        }
+        daily_trend: Array<{
+          date: string
+          total_tokens: number
+          prompt_tokens: number
+          completion_tokens: number
+          request_count: number
+        }>
+        model_breakdown: Array<{
+          model_name: string
+          total_tokens: number
+          request_count: number
+          share_pct: number
+        }>
+      }
+    }>(`/admin/employees/${encodeURIComponent(empNo)}/analytics?range=${range}`, { signal }, true),
   adminSyncLogs: () =>
     request(
       '/admin/logs/sync',

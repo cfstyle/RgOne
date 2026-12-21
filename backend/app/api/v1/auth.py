@@ -46,8 +46,8 @@ def _is_local_break_glass_account(db: Session, account: str) -> Optional[AdminUs
 
 def _build_admin_jwt(admin: AdminUser) -> tuple[str, int, str]:
     normalized_role = normalize_admin_role(admin.role)
-    # auditor 绝不授予 hub:admin 权限作用域
-    scopes = [] if normalized_role == "auditor" else ["hub:admin"]
+    # auditor 仅授予 hub:audit 只读审计作用域，绝不授予 hub:admin
+    scopes = ["hub:audit"] if normalized_role == "auditor" else ["hub:admin"]
     payload = {
         "sub": admin.username,
         "role": "admin",
@@ -506,14 +506,14 @@ def internal_introspect(
         if not is_admin_record_effective(db, adm):
             return {"active": False, "reason": "admin_inactive"}
         admin_role = normalize_admin_role(adm.role)
-        # 严格隔离 auditor：不授予 hub:admin，避免跨服务调 Hub 写接口
+        # 严格隔离 auditor：仅授予 hub:audit 只读作用域，不授予 hub:admin
         if admin_role == "auditor":
             return {
                 "active": True,
                 "role": "auditor",
                 "admin_role": "auditor",
                 "hub_admin": False,
-                "scopes": [],
+                "scopes": ["hub:audit"],
                 "sub": adm.username,
                 "name": adm.display_name or adm.username,
             }

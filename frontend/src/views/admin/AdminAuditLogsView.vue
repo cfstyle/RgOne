@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Download, Eye, RefreshCw, Search } from 'lucide-vue-next'
 import { AdaptiveModal, useToast } from '@/components/m3'
 import { api } from '@/api'
@@ -26,6 +27,7 @@ interface AuditLogItem {
   error_reason: string | null
 }
 
+const route = useRoute()
 const toast = useToast()
 const items = ref<AuditLogItem[]>([])
 const total = ref(0)
@@ -136,7 +138,28 @@ async function handleExport() {
   }
 }
 
+function applyQueryFilters() {
+  const qActor = typeof route.query.actor_id === 'string' ? route.query.actor_id.trim() : ''
+  const qCategory = typeof route.query.category === 'string' ? route.query.category.trim() : ''
+  const qResult = typeof route.query.result === 'string' ? route.query.result.trim() : ''
+  const qKeyword = typeof route.query.keyword === 'string' ? route.query.keyword.trim() : ''
+  if (qActor) filters.value.actor_id = qActor
+  if (qCategory) filters.value.category = qCategory
+  if (qResult) filters.value.result = qResult
+  if (qKeyword) filters.value.keyword = qKeyword
+}
+
+watch(
+  () => [route.query.actor_id, route.query.category, route.query.result, route.query.keyword],
+  () => {
+    applyQueryFilters()
+    page.value = 1
+    void loadLogs()
+  }
+)
+
 onMounted(() => {
+  applyQueryFilters()
   void loadLogs()
 })
 </script>

@@ -11,8 +11,10 @@ import {
   RotateCcw,
   RefreshCw,
   Shield,
+  BarChart3,
 } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdDrawer, MdSwitch, useToast } from '@/components/m3'
+import EmployeeAnalyticsDrawer from '@/views/admin/EmployeeAnalyticsDrawer.vue'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { formatBeijingTime } from '@/utils/datetime'
@@ -259,6 +261,13 @@ onMounted(() => {
 const toast = useToast()
 const authStore = useAuthStore()
 const roleUpdatingEmpId = ref<number | null>(null)
+const analyticsDrawerVisible = ref(false)
+const analyticsEmpNo = ref('')
+
+function openAnalyticsDrawer(emp: EmployeeItem) {
+  analyticsEmpNo.value = emp.emp_no
+  analyticsDrawerVisible.value = true
+}
 
 function getAdminRoleLabel(role?: string | null): string {
   if (role === 'super_admin') return 'super_admin'
@@ -428,7 +437,16 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
           </tr>
           <tr v-for="emp in employees" :key="emp.id">
             <td class="mono font-bold">{{ emp.emp_no }}</td>
-            <td>{{ emp.name }}</td>
+            <td>
+              <button
+                type="button"
+                class="emp-name-link"
+                :title="`查看 ${emp.name} 用量全景`"
+                @click="openAnalyticsDrawer(emp)"
+              >
+                {{ emp.name }}
+              </button>
+            </td>
             <td>{{ emp.department }}</td>
             <td class="mono">{{ emp.dept_code || '-' }}</td>
             <td>{{ emp.job_title || '-' }}</td>
@@ -489,6 +507,9 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
                 >
                   <RotateCcw :size="15" />
                 </button>
+                <button class="row-btn" title="用量全景" @click="openAnalyticsDrawer(emp)">
+                  <BarChart3 :size="15" />
+                </button>
                 <button class="row-btn" title="MCP 权限" @click="openMcpDrawer(emp)">
                   <Shield :size="15" />
                 </button>
@@ -511,6 +532,11 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
         <button class="p-btn md-state-layer" :disabled="page >= Math.ceil(total / 15)" @click="page++; loadList()">下一页</button>
       </div>
     </div>
+
+    <EmployeeAnalyticsDrawer
+      v-model:visible="analyticsDrawerVisible"
+      :emp-no="analyticsEmpNo"
+    />
 
     <!-- 单条编辑/新增弹窗 -->
     <AdaptiveModal
@@ -1218,6 +1244,20 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
 .role-select:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.emp-name-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.emp-name-link:hover {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
 }
 
 @keyframes spin {

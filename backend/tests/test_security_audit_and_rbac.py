@@ -14,6 +14,7 @@ from backend.app.models.article import Article
 from backend.app.models.audit_log import AuditLog
 from backend.app.models.auth_lockout import AuthLockout
 from backend.app.models.employee import Employee
+from backend.app.models.log_cache import UsageLogCache
 from backend.app.models.plugin import Plugin, PluginVersion
 from backend.app.models.setting import SystemSetting
 from backend.app.models.token import UserToken
@@ -341,7 +342,7 @@ def test_full_rbac_permission_matrix_and_settings_masking(client, db_session, mo
         is None
     )
 
-    # 2. internal_introspect：auditor 不授予 hub:admin，operator/super_admin 正常
+    # 2. internal_introspect：auditor 仅授予 hub:audit，绝不授予 hub:admin；operator/super_admin 正常
     intro_aud = client.post(
         "/api/v1/auth/internal/introspect",
         json={"token": _make_admin_jwt("900002", "auditor")},
@@ -349,7 +350,7 @@ def test_full_rbac_permission_matrix_and_settings_masking(client, db_session, mo
     ).json()
     assert intro_aud["active"] is True
     assert intro_aud["hub_admin"] is False
-    assert intro_aud["scopes"] == []
+    assert intro_aud["scopes"] == ["hub:audit"]
     assert intro_aud["role"] == "auditor"
 
     intro_op = client.post(
@@ -489,6 +490,8 @@ def test_full_rbac_permission_matrix_and_settings_masking(client, db_session, mo
     )
     assert mcp_audit is not None
     assert mcp_audit.actor_id == "900003"
+    assert mcp_audit.actor_name == "运维审批员"
+    assert mcp_audit.actor_role == "operator"
     assert mcp_audit.ip == "10.99.88.77"
 
     # 9. 审计日志查询与 CSV 导出（防公式注入）：仅 super_admin / auditor 允许
@@ -528,3 +531,87 @@ def test_full_rbac_permission_matrix_and_settings_masking(client, db_session, mo
     assert booted is not None
     assert booted.role == "super_admin"
     assert booted.is_active is True
+
+
+def test_last_super_admin_guard_when_password_login_disabled(client, db_session, monkeypatch):
+    """关闭密码登录后，本地应急 admin 不计入活跃超管，防止误撤销最后一个工号超管。"""
+    _seed_rbac_actors(db_session)
+    # 只保留 900004 一个绑定工号的 super_admin + 本地应急 admin
+    for row in db_session.query(AdminUser).filter(AdminUser.emp_no.isnot(None)).all():
+        if row.emp_no != "900004":
+            row.role = "operator"
+    db_session.commit()
+
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD_LOGIN_ENABLED", False)
+    hdr_super = {"Authorization": f"Bearer {_make_admin_jwt('900004', 'super_admin')}"}
+    emp_super = db_session.query(Employee).filter(Employee.emp_no == "900004").first()
+
+    resp = client.put(
+        f"/api/v1/admin/employees/{emp_super.id}/admin-role",
+        json={"role": "operator"},
+        headers=hdr_super,
+    )
+    assert resp.status_code == 400
+    assert "最后一个" in resp.json()["detail"]
+
+
+def test_employee_analytics_endpoint_and_auditor_readonly(client, db_session):
+    """单员工 Token 全景统计接口：三类角色只读可访问、连续日期补齐与模型占比聚合正确。"""
+    _seed_rbac_actors(db_session)
+    now_ts = int(datetime.utcnow().timestamp())
+    db_session.query(UsageLogCache).filter(UsageLogCache.new_api_log_id.in_([990001, 990002])).delete(synchronize_session=False)
+    db_session.add_all(
+        [
+            UsageLogCache(
+                new_api_log_id=990001,
+                token_name="tk-900001",
+                emp_no="900001",
+                model_name="DeepSeek-V4-Flash",
+                prompt_tokens=600,
+                completion_tokens=400,
+                quota=10,
+                use_time=200,
+                is_stream=True,
+                created_at=now_ts - 60,
+            ),
+            UsageLogCache(
+                new_api_log_id=990002,
+                token_name="tk-900001",
+                emp_no="900001",
+                model_name="Qwen-Max",
+                prompt_tokens=300,
+                completion_tokens=200,
+                quota=5,
+                use_time=400,
+                is_stream=False,
+                created_at=now_ts - 86400,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    hdr_emp = {"Authorization": f"Bearer {_make_emp_jwt('900001')}"}
+    hdr_auditor = {"Authorization": f"Bearer {_make_admin_jwt('900002', 'auditor')}"}
+    hdr_operator = {"Authorization": f"Bearer {_make_admin_jwt('900003', 'operator')}"}
+    hdr_super = {"Authorization": f"Bearer {_make_admin_jwt('900004', 'super_admin')}"}
+
+    assert client.get("/api/v1/admin/employees/900001/analytics?range=7d", headers=hdr_emp).status_code == 403
+    assert client.get("/api/v1/admin/employees/900001/analytics?range=7d", headers=hdr_operator).status_code == 200
+    assert client.get("/api/v1/admin/employees/900001/analytics?range=7d", headers=hdr_super).status_code == 200
+
+    res = client.get("/api/v1/admin/employees/900001/analytics?range=7d", headers=hdr_auditor)
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["range"] == "7d"
+    assert data["employee"]["emp_no"] == "900001"
+    assert data["employee"]["name"] == "普通员工"
+    assert data["summary"]["total_tokens"] == 1500
+    assert data["summary"]["prompt_tokens"] == 900
+    assert data["summary"]["completion_tokens"] == 600
+    assert data["summary"]["request_count"] == 2
+    assert data["summary"]["avg_latency_ms"] == 300.0
+    assert len(data["daily_trend"]) == 7
+    assert data["model_breakdown"][0]["model_name"] == "DeepSeek-V4-Flash"
+    assert data["model_breakdown"][0]["share_pct"] == 66.7
+    assert data["model_breakdown"][1]["model_name"] == "Qwen-Max"
+    assert data["model_breakdown"][1]["share_pct"] == 33.3

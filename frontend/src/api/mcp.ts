@@ -10,9 +10,13 @@ import type {
   DashboardSummary,
   DeveloperGuideResponse,
   McpBindingResponse,
+  McpAnalyticsRange,
+  McpAnalyticsResponse,
   McpService,
   McpToggleResponse,
   McpUsageStatsResponse,
+  McpUserAnalyticsRange,
+  McpUserAnalyticsSummaryResponse,
   PermissionRequest,
   PermissionRequestCreate,
   PermissionRequestReview,
@@ -707,4 +711,30 @@ export async function getMcpUsageStats(
     if (err instanceof DOMException && err.name === 'AbortError') throw err
     return { days, by_service: {}, by_tool: {} }
   }
+}
+
+export function getMcpAnalytics(
+  range: McpAnalyticsRange = '7d',
+  limit: number = 20,
+  signal?: AbortSignal
+): Promise<McpAnalyticsResponse> {
+  return mcpFetch<McpAnalyticsResponse>('admin', '/stats/analytics', {
+    params: { range, limit },
+    signal,
+  })
+}
+
+export function getUserMcpSummary(
+  empNo: string,
+  range: McpUserAnalyticsRange = '30d',
+  signal?: AbortSignal
+): Promise<McpUserAnalyticsSummaryResponse> {
+  return mcpFetch<McpUserAnalyticsSummaryResponse>(
+    'admin',
+    `/stats/users/${encodeURIComponent(empNo)}/summary`,
+    {
+      params: { range },
+      signal,
+    }
+  )
 }

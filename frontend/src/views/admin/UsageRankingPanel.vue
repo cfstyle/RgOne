@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { api, type UsageRankingDimension, type UsageRankingRange } from '@/api'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdTable, { type MdTableColumn } from '@/components/m3/MdTable.vue'
+import EmployeeAnalyticsDrawer from '@/views/admin/EmployeeAnalyticsDrawer.vue'
 
 type RankingRow = {
   key: string
@@ -30,6 +31,14 @@ const rows = ref<RankingRow[]>([])
 const loading = ref(false)
 const error = ref(false)
 const retry = ref(0)
+const drawerVisible = ref(false)
+const drawerEmpNo = ref('')
+
+function openUserAnalytics(empNo: string) {
+  if (dimension.value !== 'user' || !empNo) return
+  drawerEmpNo.value = empNo
+  drawerVisible.value = true
+}
 const columns = computed<MdTableColumn<RankingRow>[]>(() => [
   { key: 'rank', title: '排名', width: '4.5rem', align: 'center', numeric: true },
   { key: 'name', title: dimension.value === 'user' ? '用户' : '模型' },
@@ -132,10 +141,19 @@ watch([dimension, range, () => props.revision, retry], async ([type, period], _,
       >
         <template #cell-rank="{ index }">{{ index + 1 }}</template>
         <template #cell-name="{ row }">
-          <strong class="ranking-name">{{ row.name }}</strong>
-          <span v-if="dimension === 'user'" class="ranking-meta">
-            工号 {{ row.key }}<template v-if="row.department"> · {{ row.department }}</template>
-          </span>
+          <button
+            v-if="dimension === 'user'"
+            type="button"
+            class="ranking-user-btn"
+            :title="`查看 ${row.name} (${row.key}) 360° 全景画像`"
+            @click="openUserAnalytics(row.key)"
+          >
+            <strong class="ranking-name">{{ row.name }}</strong>
+            <span class="ranking-meta">
+              工号 {{ row.key }}<template v-if="row.department"> · {{ row.department }}</template>
+            </span>
+          </button>
+          <strong v-else class="ranking-name">{{ row.name }}</strong>
         </template>
         <template #cell-total_tokens="{ row }">
           <strong>{{ formatNumber.format(row.total_tokens) }}</strong>
@@ -146,6 +164,11 @@ watch([dimension, range, () => props.revision, retry], async ([type, period], _,
         </template>
       </MdTable>
     </div>
+
+    <EmployeeAnalyticsDrawer
+      v-model:visible="drawerVisible"
+      :emp-no="drawerEmpNo"
+    />
   </section>
 </template>
 
@@ -206,6 +229,22 @@ watch([dimension, range, () => props.revision, retry], async ([type, period], _,
 
 .ranking-meta {
   margin-top: 2px;
+}
+
+.ranking-user-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ranking-user-btn:hover .ranking-name {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
 }
 
 @media (max-width: 600px) {

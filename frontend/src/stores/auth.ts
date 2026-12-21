@@ -50,12 +50,17 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logoutEmployee() {
+    const currentEmp = empNo.value
     empToken.value = ''
     empNo.value = ''
     empName.value = ''
     localStorage.removeItem('rgone_emp_token')
     localStorage.removeItem('rgone_emp_no')
     localStorage.removeItem('rgone_emp_name')
+    // 同一工号退出时同步清理管理会话，防止公用浏览器残留旧 Token
+    if (currentEmp && adminUsername.value === currentEmp) {
+      logoutAdmin()
+    }
   }
 
   function handleSessionExpired() {

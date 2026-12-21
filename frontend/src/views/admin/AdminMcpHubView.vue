@@ -81,9 +81,13 @@ function switchTab(tab: McpAdminTabKey) {
   void router.replace({ query: { ...route.query, tab } })
 }
 
-function handleNavigate(payload: { tab: McpAdminTabKey; action?: string; serviceId?: string }) {
+function handleNavigate(payload: { tab: McpAdminTabKey; action?: string; serviceId?: string; status?: string }) {
   pendingServerAction.value = payload.action
   pendingServerId.value = payload.serviceId
+  if (payload.tab === 'audit') {
+    auditServiceId.value = payload.serviceId
+    auditStatus.value = payload.status
+  }
   switchTab(payload.tab)
 }
 

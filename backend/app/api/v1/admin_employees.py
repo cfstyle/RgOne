@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 import openpyxl
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.datetime_utils import to_utc_iso
 from backend.app.api.deps import (
@@ -70,6 +71,9 @@ def _count_effective_super_admins(db: Session, exclude_emp_no: Optional[str] = N
     count = 0
     for row in rows:
         if normalize_admin_role(row.role) != "super_admin":
+            continue
+        # 关闭密码登录时，本地应急账号不可登录，不计入可兜底超管
+        if not settings.ADMIN_PASSWORD_LOGIN_ENABLED and not row.emp_no:
             continue
         if exclude_emp_no and row.emp_no == exclude_emp_no:
             continue
