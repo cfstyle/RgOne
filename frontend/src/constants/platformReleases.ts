@@ -18,7 +18,7 @@ export interface ReleaseMilestone {
   entries: ReleaseEntry[]
 }
 
-export const PLATFORM_CURRENT_VERSION = '2026.12.17'
+export const PLATFORM_CURRENT_VERSION = '2026.12.21'
 
 export const PLATFORM_ORIGIN_INFO = {
   achCreatedDate: '2026-11-12',
@@ -43,12 +43,51 @@ export const KIND_META: Record<ChangeKind, { label: string }> = {
 
 export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
   {
+    id: '2026.12.21',
+    date: '2026-12-21',
+    version: 'v2026.12.21',
+    title: '安全审计与 RBAC 体系、全景分析看板与部门 MCP 排行',
+    summary: '补齐后台三权分立权限与安全审计闭环，上线分享内容治理、员工/工具 360° 全景抽屉及部门维度 MCP 渗透率统计排行。',
+    highlight: true,
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '后台三权分立 RBAC、安全审计日志与敏感配置脱敏',
+        detail: '新增超级管理员、运维与审计三类角色权限守卫及员工列表角色筛选，上线安全审计日志检索与导出、管理员 OTP 登录及系统设置密钥掩码回显。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'MCP 全景看板与部门用量渗透率排行',
+        detail: 'MCP 看板新增「部门用量排行」Tab，按部门汇总调用总量、活跃/在职人数、部门渗透率、人均调用、成功率与异常被拒数，自动归类未匹配白名单的系统账号并支持行内展开活跃员工明细。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '员工 360° 与工具 360° 全景下钻抽屉',
+        detail: '支持从热门工具、活跃人员、部门排行明细等入口一键查看员工 Token + MCP 联动画像与工具调用分布，打通工具与员工全景抽屉双向跳转。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '管理后台分享内容治理中心',
+        detail: '新增全行分享管理页面，汇总分享总量、活跃/撤回与浏览点赞数据，支持关键词与状态筛选以及管理员强制撤回与恢复。',
+      },
+      {
+        kind: 'improve',
+        project: 'rgone',
+        title: '图表体系与页面视觉节奏优化',
+        detail: '升级 ECharts 6 渲染风格并优化工作台 MCP 用量图表与审计表格布局；统一 KPI 卡片规范与分享快照页排版节奏，加宽 360° 画像抽屉视野。',
+      },
+    ],
+  },
+  {
     id: '2026.12.17',
     date: '2026-12-17',
     version: 'v2026.12.17',
     title: '员工组织画像、OA 每日同步与网关上下文审计',
     summary: '打通员工组织信息自动同步、离职安全吊销联动与 MCP 网关调用上下文审计链路。',
-    highlight: true,
     entries: [
       {
         kind: 'feat',
