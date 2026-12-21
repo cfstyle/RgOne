@@ -14,6 +14,7 @@ from backend.app.models.token import UserToken
 from backend.app.models.setting import SystemSetting
 from backend.app.models.log_cache import UsageLogCache
 from backend.app.services.audit_service import AuditService, mask_secret_display, secret_fingerprint
+from backend.app.services.hub_client import CapabilityHubClient
 from backend.app.services.new_api_client import new_api_client, NewApiClient
 from backend.app.services.log_sync import LogSyncService, UsageRankingDimension, UsageRankingRange
 
@@ -115,6 +116,194 @@ def get_admin_weekly_usage_trend(
 
 
 _BJ_TZ = timezone(timedelta(hours=8))
+_OTHER_MCP_DEPT = "其他 / 系统账号"
+
+
+def _extract_hub_users_usage_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    for key in ("users", "items"):
+        val = payload.get(key)
+        if isinstance(val, list):
+            return [r for r in val if isinstance(r, dict)]
+    data = payload.get("data")
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict):
+        for key in ("users", "items"):
+            val = data.get(key)
+            if isinstance(val, list):
+                return [r for r in val if isinstance(r, dict)]
+    return []
+
+
+@router.get("/mcp/department-ranking", summary="管理员查看部门 MCP 用量统计排行（三类管理员角色只读）")
+async def get_admin_mcp_department_ranking(
+    request: Request,
+    range_key: Literal["today", "7d", "30d", "90d"] = Query("30d", alias="range"),
+    _admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    authorization = request.headers.get("authorization", "")
+    ok, payload, err_msg = await CapabilityHubClient.fetch_users_usage(range_key, authorization)
+    if not ok or payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"获取 MCP 部门用量排行失败：{err_msg}",
+        )
+
+    usage_rows = _extract_hub_users_usage_rows(payload)
+
+    # 全量员工索引（离职员工历史调用仍归属原部门/姓名，但在职总数仅统计 is_active=True）
+    employees = db.query(Employee.emp_no, Employee.name, Employee.department, Employee.is_active).all()
+    emp_by_no: Dict[str, Dict[str, Any]] = {}
+    dept_buckets: Dict[str, Dict[str, Any]] = {}
+    total_active_employees = 0
+
+    for emp_no, name, department, is_active in employees:
+        key_no = (emp_no or "").strip()
+        if not key_no:
+            continue
+        dept_name = (department or "").strip() or "未分配部门"
+        emp_by_no[key_no] = {
+            "name": (name or "").strip() or key_no,
+            "department": dept_name,
+        }
+        if is_active:
+            total_active_employees += 1
+            bucket = dept_buckets.setdefault(
+                dept_name,
+                {
+                    "department": dept_name,
+                    "total_calls": 0,
+                    "success_calls": 0,
+                    "failed_calls": 0,
+                    "rejected_calls": 0,
+                    "total_employees": 0,
+                    "users_map": {},
+                },
+            )
+            bucket["total_employees"] += 1
+
+    for row in usage_rows:
+        user_id = str(row.get("user_id") or row.get("emp_no") or "").strip()
+        if not user_id:
+            continue
+        total_calls = int(row.get("total_calls") or 0)
+        failed_calls = int(row.get("failed_calls") or 0)
+        rejected_calls = int(row.get("rejected_calls") or 0)
+        if "success_calls" in row and row.get("success_calls") is not None:
+            success_calls = int(row.get("success_calls") or 0)
+        else:
+            success_calls = max(total_calls - failed_calls, 0)
+        distinct_tools = int(row.get("distinct_tools") or 0)
+        last_called_at = row.get("last_called_at")
+
+        if total_calls <= 0:
+            continue
+
+        emp_info = emp_by_no.get(user_id)
+        if emp_info:
+            dept_name = emp_info["department"]
+            display_name = emp_info["name"]
+        else:
+            dept_name = _OTHER_MCP_DEPT
+            display_name = user_id
+
+        bucket = dept_buckets.setdefault(
+            dept_name,
+            {
+                "department": dept_name,
+                "total_calls": 0,
+                "success_calls": 0,
+                "failed_calls": 0,
+                "rejected_calls": 0,
+                "total_employees": 0,
+                "users_map": {},
+            },
+        )
+        bucket["total_calls"] += total_calls
+        bucket["success_calls"] += success_calls
+        bucket["failed_calls"] += failed_calls
+        bucket["rejected_calls"] += rejected_calls
+
+        existing_user = bucket["users_map"].get(user_id)
+        if existing_user is None:
+            bucket["users_map"][user_id] = {
+                "emp_no": user_id,
+                "name": display_name,
+                "total_calls": total_calls,
+                "failed_calls": failed_calls,
+                "rejected_calls": rejected_calls,
+                "distinct_tools": distinct_tools,
+                "last_called_at": last_called_at,
+            }
+        else:
+            existing_user["total_calls"] += total_calls
+            existing_user["failed_calls"] += failed_calls
+            existing_user["rejected_calls"] += rejected_calls
+            existing_user["distinct_tools"] = max(existing_user["distinct_tools"], distinct_tools)
+            if last_called_at and (
+                not existing_user["last_called_at"] or str(last_called_at) > str(existing_user["last_called_at"])
+            ):
+                existing_user["last_called_at"] = last_called_at
+
+    departments: List[Dict[str, Any]] = []
+    grand_total_calls = 0
+    total_active_users = 0
+    matched_active_users = 0
+
+    for bucket in dept_buckets.values():
+        users = sorted(
+            bucket["users_map"].values(),
+            key=lambda u: (-u["total_calls"], -u["failed_calls"], u["emp_no"]),
+        )
+        total_calls = bucket["total_calls"]
+        success_calls = bucket["success_calls"]
+        active_users = len(users)
+        total_employees = bucket["total_employees"]
+
+        grand_total_calls += total_calls
+        total_active_users += active_users
+        if bucket["department"] != _OTHER_MCP_DEPT:
+            matched_active_users += active_users
+
+        departments.append({
+            "department": bucket["department"],
+            "total_calls": total_calls,
+            "success_calls": success_calls,
+            "failed_calls": bucket["failed_calls"],
+            "rejected_calls": bucket["rejected_calls"],
+            "success_rate": round((success_calls / total_calls) * 100, 1) if total_calls > 0 else 0.0,
+            "active_users": active_users,
+            "total_employees": total_employees,
+            "adoption_rate": round((active_users / total_employees) * 100, 1) if total_employees > 0 else None,
+            "avg_calls_per_user": round(total_calls / active_users, 1) if active_users > 0 else 0.0,
+            "users": users,
+        })
+
+    departments.sort(
+        key=lambda d: (-d["total_calls"], -d["active_users"], -d["total_employees"], d["department"])
+    )
+
+    return {
+        "success": True,
+        "data": {
+            "range": range_key,
+            "start_at": payload.get("start_at"),
+            "end_at": payload.get("end_at"),
+            "departments": departments,
+            "summary": {
+                "total_departments": len(departments),
+                "total_employees": total_active_employees,
+                "active_users": total_active_users,
+                "total_calls": grand_total_calls,
+                "adoption_rate": (
+                    round((matched_active_users / total_active_employees) * 100, 1)
+                    if total_active_employees > 0
+                    else None
+                ),
+            },
+        },
+    }
 
 
 @router.get("/employees/{emp_no}/analytics", summary="管理员查看单员工 Token 全景统计（三类管理员角色只读）")

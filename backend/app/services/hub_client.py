@@ -1,6 +1,6 @@
 from __future__ import annotations
 import logging
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 import httpx
 from backend.app.core.config import settings
 
@@ -90,3 +90,46 @@ class CapabilityHubClient:
         except Exception as exc:
             logger.warning("向 Capability Hub 换取员工 %s MCP Token 失败: %s", emp_no, exc)
             return False, None, None, str(exc)
+
+    @classmethod
+    async def fetch_users_usage(
+        cls,
+        range_key: str,
+        authorization: str,
+    ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+        """
+        拉取 Capability Hub 全量用户 MCP 用量聚合数据。
+        透传当前管理员 Authorization 请求头，超时 8 秒且禁用系统代理。
+        """
+        base_url = (settings.CAPABILITY_HUB_BASE_URL or "").strip().rstrip("/")
+        if not base_url:
+            return False, None, "未配置 CAPABILITY_HUB_BASE_URL，无法连接 MCP 能力中心"
+
+        url = f"{base_url}/api/v1/stats/users-usage"
+        headers: Dict[str, str] = {}
+        auth_val = (authorization or "").strip()
+        if auth_val:
+            headers["Authorization"] = auth_val
+
+        try:
+            async with httpx.AsyncClient(timeout=8.0, trust_env=False) as client:
+                resp = await client.get(url, params={"range": range_key}, headers=headers)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        return True, payload, "ok"
+                    if isinstance(payload, list):
+                        return True, {"items": payload}, "ok"
+                    return False, None, "MCP 能力中心返回的数据格式无效"
+                detail: Optional[str] = None
+                try:
+                    detail = resp.json().get("detail")
+                except Exception:
+                    detail = resp.text[:200]
+                return False, None, f"HTTP {resp.status_code}: {detail or 'MCP 能力中心拒绝请求'}"
+        except httpx.TimeoutException:
+            logger.warning("拉取 Capability Hub 用户用量超时 (range=%s)", range_key)
+            return False, None, "连接 MCP 能力中心超时（8s），请稍后重试"
+        except Exception as exc:
+            logger.warning("拉取 Capability Hub 用户用量失败 (range=%s): %s", range_key, exc)
+            return False, None, f"MCP 能力中心暂不可用: {exc}"

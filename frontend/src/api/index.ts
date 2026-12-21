@@ -15,6 +15,45 @@ export interface ApiResult<T = unknown> {
 
 export type UsageRankingDimension = 'user' | 'model'
 export type UsageRankingRange = 'today' | '7d' | '30d' | 'all'
+export type McpDepartmentRankingRange = 'today' | '7d' | '30d' | '90d'
+
+export interface McpDepartmentRankingUser {
+  emp_no: string
+  name: string
+  total_calls: number
+  failed_calls: number
+  rejected_calls: number
+  distinct_tools: number
+  last_called_at?: string | null
+}
+
+export interface McpDepartmentRankingItem {
+  department: string
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  rejected_calls: number
+  success_rate: number
+  active_users: number
+  total_employees: number
+  adoption_rate: number | null
+  avg_calls_per_user: number
+  users: McpDepartmentRankingUser[]
+}
+
+export interface McpDepartmentRankingResponse {
+  range: McpDepartmentRankingRange
+  start_at?: string | null
+  end_at?: string | null
+  departments: McpDepartmentRankingItem[]
+  summary: {
+    total_departments: number
+    total_employees: number
+    active_users: number
+    total_calls: number
+    adoption_rate: number | null
+  }
+}
 
 export interface WeeklyUsagePoint {
   week_key: string
@@ -261,6 +300,15 @@ export const api = {
   getAdminOverview: () => request('/admin/overview', {}, true),
   getAdminUsageRanking: (dimension: UsageRankingDimension, range: UsageRankingRange, signal: AbortSignal) =>
     request<ApiResult<unknown>>(`/admin/usage/ranking?dimension=${dimension}&range=${range}`, { signal }, true),
+  getAdminMcpDepartmentRanking: (
+    range: McpDepartmentRankingRange = '30d',
+    signal?: AbortSignal
+  ) =>
+    request<{ success: boolean; data: McpDepartmentRankingResponse }>(
+      `/admin/mcp/department-ranking?range=${range}`,
+      { signal },
+      true
+    ),
   getAdminWeeklyUsageTrend: (weeks: number = 12, signal?: AbortSignal) =>
     request<{ success: boolean; data: WeeklyUsagePoint[] }>(
       `/admin/usage/weekly-trend?weeks=${weeks}`,

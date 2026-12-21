@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Layers,
   PlayCircle,
@@ -18,7 +20,7 @@ import MdCard from '@/components/m3/MdCard.vue'
 import { init as initChart } from '@/components/workbench/usageCharts'
 import EmployeeAnalyticsDrawer from '@/views/admin/EmployeeAnalyticsDrawer.vue'
 import ToolAnalyticsDrawer from '@/views/admin/ToolAnalyticsDrawer.vue'
-import { api } from '@/api'
+import { api, type McpDepartmentRankingItem, type McpDepartmentRankingResponse } from '@/api'
 import {
   getDashboardSummary,
   getMcpAnalytics,
@@ -70,7 +72,46 @@ const drawerEmpNo = ref('')
 const toolDrawerVisible = ref(false)
 const toolDrawerServiceId = ref('')
 const toolDrawerToolName = ref('')
-const rankTab = ref<'tools' | 'users'>('tools')
+const rankTab = ref<'tools' | 'users' | 'departments'>('tools')
+
+const deptRanking = ref<McpDepartmentRankingResponse | null>(null)
+const deptLoading = ref(false)
+const deptError = ref('')
+const expandedDepts = ref<Set<string>>(new Set())
+
+const maxDeptCalls = computed(() =>
+  Math.max(...(deptRanking.value?.departments || []).map((d) => d.total_calls), 1)
+)
+
+function toggleDeptExpand(department: string) {
+  const next = new Set(expandedDepts.value)
+  if (next.has(department)) {
+    next.delete(department)
+  } else {
+    next.add(department)
+  }
+  expandedDepts.value = next
+}
+
+function isDeptExpanded(department: string): boolean {
+  return expandedDepts.value.has(department)
+}
+
+function deptBarWidth(calls: number): string {
+  if (calls <= 0) return '0%'
+  return `${Math.max(Math.round((calls / maxDeptCalls.value) * 100), 4)}%`
+}
+
+function adoptionTone(rate: number | null): string {
+  if (rate === null) return 'muted'
+  if (rate >= 60) return 'adopt-high'
+  if (rate >= 25) return 'adopt-mid'
+  return 'adopt-low'
+}
+
+function isOtherDept(dept: McpDepartmentRankingItem): boolean {
+  return dept.total_employees === 0 && dept.department === '其他 / 系统账号'
+}
 
 function openToolDrawer(serviceId: string, toolName: string) {
   if (!serviceId || !toolName) return
@@ -244,17 +285,33 @@ async function loadData() {
   const { signal } = abortController
 
   loading.value = true
+  deptLoading.value = true
+  deptError.value = ''
   try {
-    const [anaRes, sumRes, svcRes, mapRes] = await Promise.all([
+    const [anaRes, sumRes, svcRes, mapRes, deptRes] = await Promise.all([
       getMcpAnalytics(range.value, 20, signal),
       getDashboardSummary(signal).catch(() => null),
       getServices(undefined, signal).catch(() => []),
       api.getAdminEmployeeNameMap(signal).catch(() => ({})),
+      api
+        .getAdminMcpDepartmentRanking(range.value, signal)
+        .then((res) => ({ ok: true as const, data: res.data }))
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') throw err
+          return { ok: false as const, error: getMcpErrorMessage(err, '获取部门用量排行失败') }
+        }),
     ])
     analytics.value = anaRes
     if (sumRes) summary.value = sumRes
     services.value = svcRes
     nameMap.value = mapRes || {}
+    if (deptRes.ok) {
+      deptRanking.value = deptRes.data
+      deptError.value = ''
+    } else {
+      deptRanking.value = null
+      deptError.value = deptRes.error
+    }
     await nextTick()
     renderTrendChart()
   } catch (err: unknown) {
@@ -265,6 +322,7 @@ async function loadData() {
     }
   } finally {
     loading.value = false
+    deptLoading.value = false
   }
 }
 
@@ -471,7 +529,7 @@ onBeforeUnmount(() => {
       </MdCard>
     </div>
 
-    <!-- 合并排行榜卡片：热门工具 / 活跃人员 Tab 切换 -->
+    <!-- 合并排行榜卡片：热门工具 / 活跃人员 / 部门用量 Tab 切换 -->
     <MdCard variant="elevated">
       <div class="panel-header rank-panel-header">
         <div class="rank-tabs" role="tablist" aria-label="排行榜切换">
@@ -493,9 +551,24 @@ onBeforeUnmount(() => {
           >
             活跃人员排行
           </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="rankTab === 'departments'"
+            :class="['rank-tab-btn', { active: rankTab === 'departments' }]"
+            @click="rankTab = 'departments'"
+          >
+            部门用量排行
+          </button>
         </div>
         <p class="panel-sub">
-          {{ rankTab === 'tools' ? '点击工具名或「工具全景」下钻调用与人员分布' : '点击整行或「全景」按钮查看员工 Token + MCP 联动画像' }}
+          {{
+            rankTab === 'tools'
+              ? '点击工具名或「工具全景」下钻调用与人员分布'
+              : rankTab === 'users'
+                ? '点击整行或「全景」按钮查看员工 Token + MCP 联动画像'
+                : '点击任意部门行展开活跃员工明细，点击员工姓名直达 360° 全景画像'
+          }}
         </p>
       </div>
 
@@ -566,7 +639,7 @@ onBeforeUnmount(() => {
         </table>
       </div>
 
-      <div v-else class="table-scroll">
+      <div v-else-if="rankTab === 'users'" class="table-scroll">
         <table class="data-table">
           <thead>
             <tr>
@@ -610,6 +683,108 @@ onBeforeUnmount(() => {
                 </button>
               </td>
             </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-else class="table-scroll">
+        <div v-if="deptError && !deptLoading" class="dept-error-banner">
+          <AlertTriangle :size="15" />
+          <span>{{ deptError }}</span>
+          <button type="button" class="dept-retry-btn" @click="loadData">重试</button>
+        </div>
+        <table v-else class="data-table dept-data-table">
+          <thead>
+            <tr>
+              <th style="width: 58px">排名</th>
+              <th>部门名称</th>
+              <th style="min-width: 190px">总调用次数</th>
+              <th class="num">活跃 / 总人数</th>
+              <th class="num">部门渗透率</th>
+              <th class="num">人均调用</th>
+              <th class="num">成功率</th>
+              <th class="num">异常/被拒</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="!deptLoading && !(deptRanking?.departments?.length)">
+              <td colspan="8" class="empty-cell">当前周期暂无部门用量统计数据</td>
+            </tr>
+            <template v-for="(dept, idx) in deptRanking?.departments || []" :key="dept.department">
+              <tr
+                class="clickable-row dept-row"
+                :class="{ expanded: isDeptExpanded(dept.department) }"
+                :aria-expanded="isDeptExpanded(dept.department)"
+                @click="toggleDeptExpand(dept.department)"
+              >
+                <td class="mono muted nowrap">
+                  <span class="dept-rank-num" :class="{ top3: idx < 3 && dept.total_calls > 0 }">{{ idx + 1 }}</span>
+                </td>
+                <td class="nowrap">
+                  <div class="dept-name-cell">
+                    <component
+                      :is="isDeptExpanded(dept.department) ? ChevronDown : ChevronRight"
+                      :size="15"
+                      class="dept-chevron"
+                    />
+                    <strong>{{ dept.department }}</strong>
+                    <span v-if="isOtherDept(dept)" class="dept-tag-other">未匹配白名单</span>
+                  </div>
+                </td>
+                <td>
+                  <div class="dept-calls-cell">
+                    <span class="mono strong tabular-nums dept-calls-val">{{ numFmt.format(dept.total_calls) }}</span>
+                    <div class="dept-calls-track">
+                      <div class="dept-calls-fill" :style="{ width: deptBarWidth(dept.total_calls) }" />
+                    </div>
+                  </div>
+                </td>
+                <td class="num mono">
+                  <strong>{{ numFmt.format(dept.active_users) }}</strong>
+                  <span class="muted"> / {{ dept.total_employees > 0 ? numFmt.format(dept.total_employees) : '-' }} 人</span>
+                </td>
+                <td class="num mono">
+                  <span v-if="dept.adoption_rate !== null" class="adoption-pill" :class="adoptionTone(dept.adoption_rate)">
+                    {{ dept.adoption_rate.toFixed(1) }}%
+                  </span>
+                  <span v-else class="muted">-</span>
+                </td>
+                <td class="num mono">
+                  {{ dept.active_users > 0 ? `${dept.avg_calls_per_user.toFixed(1)} 次` : '-' }}
+                </td>
+                <td class="num mono">
+                  {{ dept.total_calls > 0 ? `${dept.success_rate.toFixed(1)}%` : '-' }}
+                </td>
+                <td class="num mono">
+                  <span :class="{ 'err-num': dept.failed_calls > 0 }">{{ numFmt.format(dept.failed_calls) }}</span>
+                  <span class="muted"> / {{ numFmt.format(dept.rejected_calls) }}</span>
+                </td>
+              </tr>
+              <tr v-if="isDeptExpanded(dept.department)" class="dept-expand-row">
+                <td colspan="8" class="dept-expand-cell">
+                  <div v-if="!dept.users.length" class="dept-expand-empty">
+                    当前周期该部门暂无活跃调用员工
+                  </div>
+                  <div v-else class="dept-users-panel">
+                    <span class="dept-users-label">活跃员工（{{ dept.users.length }} 人，按调用降序）：</span>
+                    <div class="dept-user-chips">
+                      <button
+                        v-for="u in dept.users"
+                        :key="u.emp_no"
+                        type="button"
+                        class="dept-user-chip"
+                        :title="`查看 ${u.name} (${u.emp_no}) 360° 全景画像`"
+                        @click.stop="openEmployeeDrawer(u.emp_no)"
+                      >
+                        <strong class="dept-user-name">{{ u.name }}</strong>
+                        <span class="mono dept-user-calls">{{ numFmt.format(u.total_calls) }}次</span>
+                        <span v-if="u.failed_calls > 0" class="mono dept-user-err">异常{{ u.failed_calls }}</span>
+                      </button>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -1056,6 +1231,183 @@ onBeforeUnmount(() => {
 .muted { color: var(--md-sys-color-on-surface-variant); }
 .empty-cell { text-align: center !important; padding: 28px !important; color: var(--md-sys-color-on-surface-variant); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+.dept-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #d9534f 10%, transparent);
+  color: #b42318;
+  font-size: 13px;
+}
+
+.dept-retry-btn {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dept-row.expanded {
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.dept-rank-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dept-rank-num.top3 {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
+  color: var(--md-sys-color-primary);
+}
+
+.dept-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dept-chevron {
+  color: var(--md-sys-color-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.dept-tag-other {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.dept-calls-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 150px;
+}
+
+.dept-calls-val {
+  min-width: 48px;
+  text-align: right;
+}
+
+.dept-calls-track {
+  flex: 1;
+  min-width: 72px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-high);
+  overflow: hidden;
+}
+
+.dept-calls-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 72%, transparent);
+  transition: width 0.25s ease;
+}
+
+.adoption-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.adoption-pill.adopt-high {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #15803d;
+}
+
+.adoption-pill.adopt-mid {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 13%, transparent);
+  color: var(--md-sys-color-primary);
+}
+
+.adoption-pill.adopt-low {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.dept-expand-row td {
+  background: var(--md-sys-color-surface-container-low);
+  padding: 12px 16px 14px 44px;
+}
+
+.dept-expand-empty {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.dept-users-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dept-users-label {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.dept-user-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dept-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.dept-user-chip:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+
+.dept-user-name {
+  font-weight: 600;
+}
+
+.dept-user-calls {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.dept-user-err {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #d9534f 12%, transparent);
+  color: #b42318;
+  font-size: 11px;
+  font-weight: 600;
+}
 
 .is-spinning {
   animation: mcp-dash-spin 1s linear infinite;
