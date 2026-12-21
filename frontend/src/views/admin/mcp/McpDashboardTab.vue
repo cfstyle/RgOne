@@ -17,6 +17,7 @@ import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
 import { init as initChart } from '@/components/workbench/usageCharts'
 import EmployeeAnalyticsDrawer from '@/views/admin/EmployeeAnalyticsDrawer.vue'
+import ToolAnalyticsDrawer from '@/views/admin/ToolAnalyticsDrawer.vue'
 import { api } from '@/api'
 import {
   getDashboardSummary,
@@ -65,6 +66,23 @@ const nameMap = ref<Record<string, string>>({})
 
 const drawerVisible = ref(false)
 const drawerEmpNo = ref('')
+
+const toolDrawerVisible = ref(false)
+const toolDrawerServiceId = ref('')
+const toolDrawerToolName = ref('')
+const rankTab = ref<'tools' | 'users'>('tools')
+
+function openToolDrawer(serviceId: string, toolName: string) {
+  if (!serviceId || !toolName) return
+  toolDrawerServiceId.value = serviceId
+  toolDrawerToolName.value = toolName
+  toolDrawerVisible.value = true
+}
+
+function handleSwitchToEmployee(empNo: string) {
+  toolDrawerVisible.value = false
+  openEmployeeDrawer(empNo)
+}
 
 const trendChartEl = ref<HTMLElement | null>(null)
 let chartInstance: ReturnType<typeof initChart> | null = null
@@ -427,15 +445,35 @@ onBeforeUnmount(() => {
       </MdCard>
     </div>
 
-    <!-- 热门工具排行表 -->
+    <!-- 合并排行榜卡片：热门工具 / 活跃人员 Tab 切换 -->
     <MdCard variant="elevated">
-      <div class="panel-header">
-        <div>
-          <h3>热门工具排行</h3>
-          <p class="panel-sub">点击「主要使用人」姓名标签直接打开单员工 360° 全景抽屉</p>
+      <div class="panel-header rank-panel-header">
+        <div class="rank-tabs" role="tablist" aria-label="排行榜切换">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="rankTab === 'tools'"
+            :class="['rank-tab-btn', { active: rankTab === 'tools' }]"
+            @click="rankTab = 'tools'"
+          >
+            热门工具排行
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="rankTab === 'users'"
+            :class="['rank-tab-btn', { active: rankTab === 'users' }]"
+            @click="rankTab = 'users'"
+          >
+            活跃人员排行
+          </button>
         </div>
+        <p class="panel-sub">
+          {{ rankTab === 'tools' ? '点击工具名或「工具全景」下钻调用与人员分布' : '点击整行或「全景」按钮查看员工 Token + MCP 联动画像' }}
+        </p>
       </div>
-      <div class="table-scroll">
+
+      <div v-if="rankTab === 'tools'" class="table-scroll">
         <table class="data-table">
           <thead>
             <tr>
@@ -447,15 +485,24 @@ onBeforeUnmount(() => {
               <th class="num">成功率</th>
               <th class="num">平均耗时</th>
               <th>主要使用人</th>
+              <th style="text-align: right">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!loading && !(analytics?.top_tools?.length)">
-              <td colspan="8" class="empty-cell">当前周期暂无工具调用记录</td>
+              <td colspan="9" class="empty-cell">当前周期暂无工具调用记录</td>
             </tr>
             <tr v-for="t in analytics?.top_tools || []" :key="`${t.service_id}:${t.tool_name}`">
               <td class="nowrap">{{ serviceLabel(t.service_id) }}</td>
-              <td class="mono strong nowrap">{{ t.tool_name }}</td>
+              <td class="mono strong nowrap">
+                <button
+                  type="button"
+                  class="tool-name-link"
+                  @click="openToolDrawer(t.service_id, t.tool_name)"
+                >
+                  {{ t.tool_name }}
+                </button>
+              </td>
               <td class="nowrap">
                 <span v-if="t.risk_level" class="risk-badge" :class="riskTone(t.risk_level)">{{ t.risk_level }}</span>
                 <span v-else class="muted">-</span>
@@ -478,21 +525,22 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
               </td>
+              <td style="text-align: right">
+                <button
+                  type="button"
+                  class="u360-btn"
+                  @click="openToolDrawer(t.service_id, t.tool_name)"
+                >
+                  <BarChart3 :size="13" />
+                  <span>工具全景</span>
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
-    </MdCard>
 
-    <!-- 活跃人员排行表 -->
-    <MdCard variant="elevated">
-      <div class="panel-header">
-        <div>
-          <h3>活跃人员排行</h3>
-          <p class="panel-sub">点击整行或「全景」按钮查看员工 Token + MCP 联动画像</p>
-        </div>
-      </div>
-      <div class="table-scroll">
+      <div v-else class="table-scroll">
         <table class="data-table">
           <thead>
             <tr>
@@ -544,6 +592,14 @@ onBeforeUnmount(() => {
     <EmployeeAnalyticsDrawer
       v-model:visible="drawerVisible"
       :emp-no="drawerEmpNo"
+    />
+
+    <ToolAnalyticsDrawer
+      v-model:visible="toolDrawerVisible"
+      :service-id="toolDrawerServiceId"
+      :tool-name="toolDrawerToolName"
+      :service-name="serviceLabel(toolDrawerServiceId)"
+      @open-employee="handleSwitchToEmployee"
     />
   </div>
 </template>
@@ -660,7 +716,7 @@ onBeforeUnmount(() => {
 }
 
 .kpi-label {
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -868,7 +924,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -876,6 +932,49 @@ onBeforeUnmount(() => {
 .user-chip:hover {
   border-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-primary);
+}
+
+.rank-panel-header {
+  align-items: center;
+}
+
+.rank-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.rank-tab-btn {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rank-tab-btn.active {
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.tool-name-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tool-name-link:hover {
+  text-decoration: underline;
 }
 
 .user-chip span {
@@ -901,7 +1000,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   padding: 1px 6px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
 }
 

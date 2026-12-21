@@ -615,3 +615,119 @@ def test_employee_analytics_endpoint_and_auditor_readonly(client, db_session):
     assert data["model_breakdown"][0]["share_pct"] == 66.7
     assert data["model_breakdown"][1]["model_name"] == "Qwen-Max"
     assert data["model_breakdown"][1]["share_pct"] == 33.3
+
+
+def test_employees_filter_by_admin_role(client, db_session):
+    """员工列表按 admin_role 筛选：all / any_admin / super_admin / operator / auditor / none。"""
+    _seed_rbac_actors(db_session)
+    # 清理前一用例 ADMIN_BOOTSTRAP_EMP_NOS 对 900001 留下的超管记录
+    leftover = db_session.query(AdminUser).filter(AdminUser.emp_no == "900001").first()
+    if leftover:
+        leftover.is_active = False
+        db_session.commit()
+    hdr_super = {"Authorization": f"Bearer {_make_admin_jwt('900004', 'super_admin')}"}
+
+    def _emp_nos(role_param: str) -> set[str]:
+        r = client.get(f"/api/v1/admin/employees?page=1&page_size=100&admin_role={role_param}", headers=hdr_super)
+        assert r.status_code == 200
+        return {item["emp_no"] for item in r.json()["items"]}
+
+    all_set = _emp_nos("all")
+    any_admin_set = _emp_nos("any_admin")
+    super_set = _emp_nos("super_admin")
+    op_set = _emp_nos("operator")
+    aud_set = _emp_nos("auditor")
+    none_set = _emp_nos("none")
+
+    assert {"900002", "900003", "900004"}.issubset(any_admin_set)
+    assert "900001" not in any_admin_set
+    assert "900004" in super_set
+    assert "900003" in op_set
+    assert "900002" in aud_set
+    assert "900001" in none_set
+    assert "900004" not in none_set
+    assert any_admin_set.isdisjoint(none_set)
+    assert any_admin_set.issubset(all_set)
+
+
+def test_admin_shares_list_sort_revoke_restore_and_audit(client, db_session):
+    """全行短链治理接口：列表/筛选/排序、auditor 只读、强制下架与恢复同事务写审计。"""
+    from backend.app.models.shared_snapshot import SharedSnapshot
+
+    _seed_rbac_actors(db_session)
+    db_session.query(SharedSnapshot).filter(SharedSnapshot.short_code.in_(["sh_t1", "sh_t2"])).delete(synchronize_session=False)
+    s1 = SharedSnapshot(
+        short_code="sh_t1",
+        emp_no="900001",
+        emp_name="普通员工",
+        department="金融科技部",
+        title="高浏览报告",
+        description="desc1",
+        payload_json="{}",
+        access_scope="intranet",
+        view_count=50,
+        like_count=2,
+        is_revoked=False,
+    )
+    s2 = SharedSnapshot(
+        short_code="sh_t2",
+        emp_no="900003",
+        emp_name="运维审批员",
+        department="金融科技部",
+        title="高点赞报告",
+        description="desc2",
+        payload_json="{}",
+        access_scope="login",
+        view_count=10,
+        like_count=99,
+        is_revoked=False,
+    )
+    db_session.add_all([s1, s2])
+    db_session.commit()
+    db_session.refresh(s1)
+    db_session.refresh(s2)
+
+    hdr_emp = {"Authorization": f"Bearer {_make_emp_jwt('900001')}"}
+    hdr_auditor = {"Authorization": f"Bearer {_make_admin_jwt('900002', 'auditor')}"}
+    hdr_operator = {"Authorization": f"Bearer {_make_admin_jwt('900003', 'operator')}"}
+
+    # 1. 列表与排序（auditor 只读可查；employee 403）
+    assert client.get("/api/v1/admin/shares", headers=hdr_emp).status_code == 403
+    r_views = client.get("/api/v1/admin/shares?sort_by=views&keyword=sh_t", headers=hdr_auditor)
+    assert r_views.status_code == 200
+    body_v = r_views.json()
+    assert body_v["summary"]["total_count"] >= 2
+    assert body_v["items"][0]["short_code"] == "sh_t1"
+
+    r_likes = client.get("/api/v1/admin/shares?sort_by=likes&keyword=sh_t", headers=hdr_auditor)
+    assert r_likes.json()["items"][0]["short_code"] == "sh_t2"
+
+    r_scope = client.get("/api/v1/admin/shares?access_scope=login&keyword=sh_t", headers=hdr_auditor)
+    assert {x["short_code"] for x in r_scope.json()["items"]} == {"sh_t2"}
+
+    # 2. 强制下架：auditor 403，operator 成功并写审计
+    assert client.post(f"/api/v1/admin/shares/{s1.id}/revoke", json={"reason": "x"}, headers=hdr_auditor).status_code == 403
+    rev_res = client.post(f"/api/v1/admin/shares/{s1.id}/revoke", json={"reason": "合规下架"}, headers=hdr_operator)
+    assert rev_res.status_code == 200
+    assert rev_res.json()["item"]["is_revoked"] is True
+
+    rev_audit = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.action == "share.force_revoke", AuditLog.target_id == str(s1.id))
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    assert rev_audit is not None
+    assert "合规下架" in rev_audit.detail_json
+
+    # 3. 恢复上架并写审计
+    res_res = client.post(f"/api/v1/admin/shares/{s1.id}/restore", headers=hdr_operator)
+    assert res_res.status_code == 200
+    assert res_res.json()["item"]["is_revoked"] is False
+    res_audit = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.action == "share.restore", AuditLog.target_id == str(s1.id))
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    assert res_audit is not None

@@ -132,6 +132,11 @@ const router = createRouter({
           component: () => import('@/views/admin/AdminPluginsView.vue'),
         },
         {
+          path: 'shares',
+          name: 'admin-shares',
+          component: () => import('@/views/admin/AdminSharesView.vue'),
+        },
+        {
           path: 'feedback',
           name: 'admin-feedback',
           component: () => import('@/views/admin/AdminFeedbackView.vue'),

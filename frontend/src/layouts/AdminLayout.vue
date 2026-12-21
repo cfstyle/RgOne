@@ -16,6 +16,7 @@ import {
   Moon,
   Blocks,
   Puzzle,
+  Share2,
   MessageSquarePlus,
   Menu,
   X,
@@ -40,17 +41,18 @@ const pendingFeedbackCount = ref(0)
 const pendingArticleCount = ref(0)
 
 const allMenuItems = [
-  { label: '总览仪表盘', path: '/admin/dashboard', icon: LayoutDashboard },
-  { label: '员工名单管理', path: '/admin/employees', icon: Users },
-  { label: 'API Key 管理', path: '/admin/tokens', icon: KeyRound },
-  { label: '资料与安装包', path: '/admin/files', icon: Download },
-  { label: '案例文章管理', path: '/admin/articles', icon: BookOpen },
-  { label: 'MCP 能力治理', path: '/admin/mcp-hub', icon: Blocks },
-  { label: '工作台磁贴', path: '/admin/workbench', icon: LayoutDashboard },
-  { label: '插件市场治理', path: '/admin/plugins', icon: Puzzle },
+  { label: '运行总览', path: '/admin/dashboard', icon: LayoutDashboard },
+  { label: '员工管理', path: '/admin/employees', icon: Users },
+  { label: '密钥管理', path: '/admin/tokens', icon: KeyRound },
+  { label: '资料下载', path: '/admin/files', icon: Download },
+  { label: '案例文章', path: '/admin/articles', icon: BookOpen },
+  { label: 'MCP 治理', path: '/admin/mcp-hub', icon: Blocks },
+  { label: '磁贴管理', path: '/admin/workbench', icon: LayoutDashboard },
+  { label: '插件市场', path: '/admin/plugins', icon: Puzzle },
+  { label: '短链分享', path: '/admin/shares', icon: Share2 },
   { label: '员工反馈', path: '/admin/feedback', icon: MessageSquarePlus },
   { label: '安全审计', path: '/admin/audit-logs', icon: ShieldCheck },
-  { label: '系统与网关配置', path: '/admin/settings', icon: Settings },
+  { label: '系统配置', path: '/admin/settings', icon: Settings },
 ]
 
 const menuItems = computed(() =>
@@ -231,7 +233,7 @@ function handleLogout() {
             <Menu :size="18" />
           </button>
           <div class="topbar-title">
-            <span>One 运营管理控制台</span>
+            <span>One 控制台</span>
           </div>
         </div>
 

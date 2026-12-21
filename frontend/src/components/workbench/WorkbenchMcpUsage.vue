@@ -1,27 +1,34 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { Activity, CheckCircle2, RefreshCw } from 'lucide-vue-next'
+import type { EChartsType } from 'echarts/core'
+import { init as initChart } from './usageCharts'
 import { getPortalMyUsage } from '@/api/mcp'
 import { MdButton, MdCard } from '@/components/m3'
 import { useAuthStore } from '@/stores/auth'
+import { useThemeStore } from '@/stores/theme'
 import type { UserMcpUsageSummary } from '@/types/mcp'
 
 defineProps<{ embed?: boolean }>()
 
 const auth = useAuthStore()
+const themeStore = useThemeStore()
 const loading = ref(false)
 const unavailable = ref(false)
 const usage = ref<UserMcpUsageSummary | null>(null)
+const trendChartEl = ref<HTMLElement | null>(null)
+
 let session = new AbortController()
+let chartInstance: EChartsType | null = null
+let resizeObserver: ResizeObserver | null = null
 
-const maxDailyCalls = computed(() => {
-  const list = usage.value?.daily_trends ?? []
-  return Math.max(...list.map(item => item.calls), 1)
-})
+const hasAnyTrendCalls = computed(() =>
+  (usage.value?.daily_trends ?? []).some((item) => item.calls > 0)
+)
 
-function barHeight(calls: number): number {
-  if (!usage.value || calls <= 0) return 6
-  return Math.max(Math.round((calls / maxDailyCalls.value) * 100), 10)
+function readCssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
 }
 
 function shortDay(dateStr: string): string {
@@ -29,12 +36,92 @@ function shortDay(dateStr: string): string {
   return parts.length >= 3 ? `${parts[1]}/${parts[2]}` : dateStr
 }
 
+function disposeChart() {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  chartInstance?.dispose()
+  chartInstance = null
+}
+
+function renderTrendChart() {
+  const el = trendChartEl.value
+  const list = usage.value?.daily_trends ?? []
+  if (!el || !list.length) return
+  if (!chartInstance) {
+    chartInstance = initChart(el)
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => chartInstance?.resize())
+      resizeObserver.observe(el)
+    }
+  }
+
+  const isDark = themeStore.isDark
+  const primaryColor = readCssVar('--md-sys-color-primary', isDark ? '#93B4FF' : '#3B5998')
+  const textColor = readCssVar('--md-sys-color-on-surface-variant', isDark ? '#A8B0BD' : '#5F6368')
+  const surfaceColor = readCssVar('--md-sys-color-surface', isDark ? '#1E2024' : '#FFFFFF')
+  const borderColor = readCssVar('--md-sys-color-outline-variant', isDark ? '#343840' : '#E2E5EB')
+  const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)'
+  const maxVal = Math.max(...list.map((d) => d.calls), 0)
+
+  chartInstance.setOption(
+    {
+      animationDuration: 260,
+      grid: { left: 32, right: 10, top: 12, bottom: 24 },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: surfaceColor,
+        borderColor,
+        borderWidth: 1,
+        textStyle: { color: readCssVar('--md-sys-color-on-surface', isDark ? '#E6E9EE' : '#1F2329'), fontSize: 12 },
+        formatter(params: unknown) {
+          const first = Array.isArray(params) ? (params[0] as { dataIndex?: number } | undefined) : undefined
+          const pt = list[first?.dataIndex ?? 0]
+          if (!pt) return ''
+          return `<div style="font-weight:600;margin-bottom:4px;">${pt.date}</div><div>调用 <b>${pt.calls}</b> 次（成功 <b>${pt.success_calls}</b> 次）</div>`
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: list.map((d) => shortDay(d.date)),
+        axisLine: { lineStyle: { color: borderColor } },
+        axisTick: { show: false },
+        axisLabel: { color: textColor, fontSize: 12, hideOverlap: true },
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        max: maxVal === 0 ? 4 : undefined,
+        splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
+        axisLabel: { color: textColor, fontSize: 12 },
+      },
+      series: [
+        {
+          type: 'bar',
+          barMaxWidth: 20,
+          itemStyle: {
+            color: primaryColor,
+            opacity: isDark ? 0.85 : 0.88,
+            borderRadius: [4, 4, 0, 0],
+          },
+          data: list.map((d) => d.calls),
+        },
+      ],
+    },
+    true
+  )
+}
+
 async function load(signal = session.signal) {
   loading.value = true
   unavailable.value = false
   try {
     const data = await getPortalMyUsage(signal, true)
-    if (!signal.aborted) usage.value = data
+    if (!signal.aborted) {
+      usage.value = data
+      await nextTick()
+      renderTrendChart()
+    }
   } catch {
     if (!signal.aborted) unavailable.value = true
   } finally {
@@ -42,14 +129,31 @@ async function load(signal = session.signal) {
   }
 }
 
-watch(() => auth.empToken, token => {
-  session.abort()
-  session = new AbortController()
-  if (token) void load(session.signal)
-  else usage.value = null
-}, { immediate: true })
+watch(
+  () => auth.empToken,
+  (token) => {
+    session.abort()
+    session = new AbortController()
+    if (token) void load(session.signal)
+    else {
+      usage.value = null
+      disposeChart()
+    }
+  },
+  { immediate: true }
+)
 
-onScopeDispose(() => session.abort())
+watch(
+  () => themeStore.isDark,
+  () => {
+    if (usage.value) void nextTick(() => renderTrendChart())
+  }
+)
+
+onScopeDispose(() => {
+  session.abort()
+  disposeChart()
+})
 
 defineExpose({
   refresh: () => (auth.empToken ? load(session.signal) : Promise.resolve()),
@@ -120,20 +224,11 @@ defineExpose({
         </MdCard>
 
         <MdCard variant="elevated">
-          <h3 class="mcp-usage__sub">近 7 天活跃趋势</h3>
-          <div class="mcp-usage__bars">
-            <div
-              v-for="item in usage.daily_trends"
-              :key="item.date"
-              class="mcp-usage__bar-col"
-              :title="`${item.date}: ${item.calls} 次 (成功 ${item.success_calls} 次)`"
-            >
-              <div class="mcp-usage__bar-track">
-                <div class="mcp-usage__bar-fill" :style="{ height: `${barHeight(item.calls)}%` }" />
-              </div>
-              <span class="mcp-usage__bar-day">{{ shortDay(item.date) }}</span>
-            </div>
+          <div class="mcp-usage__chart-head">
+            <h3 class="mcp-usage__sub" style="margin: 0">近 7 天活跃趋势</h3>
+            <span v-if="!hasAnyTrendCalls" class="mcp-usage__zero-hint">近 7 天暂无调用</span>
           </div>
+          <div ref="trendChartEl" class="mcp-usage__echart" />
         </MdCard>
       </div>
     </template>
@@ -242,6 +337,24 @@ defineExpose({
   color: var(--md-sys-color-on-surface-variant);
 }
 
+.mcp-usage__chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.mcp-usage__zero-hint {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mcp-usage__echart {
+  width: 100%;
+  height: 132px;
+}
+
 .mcp-usage__top-list {
   list-style: none;
   margin: 0;
@@ -285,55 +398,12 @@ defineExpose({
   color: var(--sys-status-success-text);
 }
 
-.mcp-usage__bars {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
-  align-items: end;
-  height: 92px;
-  padding-top: 8px;
-}
-
-.mcp-usage__bar-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  height: 100%;
-}
-
-.mcp-usage__bar-track {
-  flex: 1;
-  width: 100%;
-  max-width: 20px;
-  display: flex;
-  align-items: flex-end;
-  border-radius: 6px;
-  background-color: var(--md-sys-color-surface-container-high);
-  overflow: hidden;
-}
-
-.mcp-usage__bar-fill {
-  width: 100%;
-  border-radius: 6px;
-  background: linear-gradient(
-    180deg,
-    var(--md-chart-series-1) 0%,
-    color-mix(in srgb, var(--md-chart-series-1) 68%, var(--md-chart-series-2)) 100%
-  );
-  transition: height 0.2s ease;
-}
-
-.mcp-usage__bar-day {
-  font-size: 11px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
 .is-spinning {
   animation: mcp-usage-spin 0.9s linear infinite;
 }
 
 @keyframes mcp-usage-spin {
+  from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 </style>

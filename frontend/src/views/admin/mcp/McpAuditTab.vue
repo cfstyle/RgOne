@@ -533,7 +533,7 @@ onBeforeUnmount(() => {
 }
 
 .sub-text {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -542,7 +542,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   padding: 2px 8px;
   border-radius: var(--md-sys-shape-corner-full);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background-color: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
@@ -615,7 +615,7 @@ onBeforeUnmount(() => {
 }
 
 .kv-label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 

@@ -721,7 +721,7 @@ onBeforeUnmount(() => {
 }
 
 .sub-id {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -735,7 +735,7 @@ onBeforeUnmount(() => {
 .status-pill {
   padding: 2px 8px;
   border-radius: var(--md-sys-shape-corner-full);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -901,7 +901,7 @@ onBeforeUnmount(() => {
 }
 
 .risk-tag {
-  font-size: 10px;
+  font-size: 12px;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--md-sys-color-surface-container);

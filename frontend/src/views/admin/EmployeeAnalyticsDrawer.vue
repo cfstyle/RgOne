@@ -561,7 +561,7 @@ onBeforeUnmount(() => {
 }
 
 .u360-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   padding: 1px 8px;
   border-radius: 999px;
@@ -651,7 +651,7 @@ onBeforeUnmount(() => {
 }
 
 .kpi-label {
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -668,7 +668,7 @@ onBeforeUnmount(() => {
 .kpi-val.warn { color: #b45309; }
 
 .u360-kpi small {
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -755,7 +755,7 @@ onBeforeUnmount(() => {
 
 .svc-sub,
 .tool-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -768,7 +768,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   padding: 1px 6px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -790,12 +790,12 @@ onBeforeUnmount(() => {
 }
 
 .ip-label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
 .ip-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 6px;
   background: var(--md-sys-color-surface-container-high);

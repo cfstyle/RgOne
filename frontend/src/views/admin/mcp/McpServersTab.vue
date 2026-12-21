@@ -1018,7 +1018,7 @@ onBeforeUnmount(() => {
 }
 
 .sub-id {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -1033,7 +1033,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   padding: 2px 8px;
   border-radius: var(--md-sys-shape-corner-full);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background-color: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
@@ -1283,7 +1283,7 @@ onBeforeUnmount(() => {
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1314,7 +1314,7 @@ onBeforeUnmount(() => {
   background-color: #FFEDD5;
   color: #C2410C;
   border: 1px solid #FDBA74;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1324,7 +1324,7 @@ onBeforeUnmount(() => {
   border: 1px solid #EA580C;
   background-color: #EA580C;
   color: #FFFFFF;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }

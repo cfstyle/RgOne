@@ -15,8 +15,8 @@ from backend.app.api.v1.workbench import router as workbench_router
 from backend.app.api.v1.feedback import admin_router as admin_feedback_router
 from backend.app.api.v1.feedback import router as feedback_router
 from backend.app.api.v1.internal_mcp import router as internal_mcp_router
-from backend.app.api.v1.shares import admin_router as admin_shares_router
 from backend.app.api.v1.shares import router as shares_router
+from backend.app.api.v1.admin_shares import router as admin_shares_router
 from backend.app.api.v1.audit_logs import router as audit_logs_router
 
 api_router = APIRouter(prefix="/v1")

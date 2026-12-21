@@ -13,7 +13,7 @@ import {
   Shield,
   BarChart3,
 } from 'lucide-vue-next'
-import { AdaptiveModal, MdButton, MdDrawer, MdSwitch, useToast } from '@/components/m3'
+import { AdaptiveModal, MdButton, MdDrawer, MdSelect, MdSwitch, useToast } from '@/components/m3'
 import EmployeeAnalyticsDrawer from '@/views/admin/EmployeeAnalyticsDrawer.vue'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -68,7 +68,24 @@ const employees = ref<EmployeeItem[]>([])
 const total = ref(0)
 const page = ref(1)
 const keyword = ref('')
+const adminRoleFilter = ref('all')
 const loading = ref(false)
+
+const roleFilterOptions = [
+  { label: '全部角色', value: 'all' },
+  { label: '全部管理员', value: 'any_admin' },
+  { label: '超级管理员', value: 'super_admin' },
+  { label: '运维审批员', value: 'operator' },
+  { label: '只读审计员', value: 'auditor' },
+  { label: '普通员工', value: 'none' },
+]
+
+const roleAssignOptions = [
+  { label: '无后台权限', value: 'none' },
+  { label: '只读审计员', value: 'auditor' },
+  { label: '运维审批员', value: 'operator' },
+  { label: '超级管理员', value: 'super_admin' },
+]
 
 // 单条编辑/新增弹窗
 const showEditModal = ref(false)
@@ -94,7 +111,11 @@ const importReport = ref<ImportReport | null>(null)
 async function loadList() {
   loading.value = true
   try {
-    const res = await api.getAdminEmployees(page.value, keyword.value || undefined) as { items?: EmployeeItem[]; total?: number }
+    const res = await api.getAdminEmployees(
+      page.value,
+      keyword.value || undefined,
+      adminRoleFilter.value
+    ) as { items?: EmployeeItem[]; total?: number }
     employees.value = res.items || []
     total.value = res.total || 0
   } catch (e) {
@@ -408,6 +429,13 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
           @keyup.enter="page = 1; loadList()"
         />
       </div>
+      <MdSelect
+        v-model="adminRoleFilter"
+        :options="roleFilterOptions"
+        size="sm"
+        class="role-filter-select"
+        @change="page = 1; loadList()"
+      />
       <button class="filter-btn md-state-layer" @click="page = 1; loadList()">
         查询
       </button>
@@ -457,19 +485,15 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
               </span>
             </td>
             <td>
-              <select
+              <MdSelect
                 v-if="authStore.isSuperAdmin"
-                class="role-select"
-                :class="`role-${emp.admin_role || 'none'}`"
-                :value="emp.admin_role || 'none'"
+                :model-value="emp.admin_role || 'none'"
+                :options="roleAssignOptions"
+                size="sm"
+                class="role-assign-select"
                 :disabled="roleUpdatingEmpId === emp.id || (!emp.is_active && !emp.admin_role)"
-                @change="handleChangeAdminRole(emp, ($event.target as HTMLSelectElement).value)"
-              >
-                <option value="none">无后台权限</option>
-                <option value="auditor">auditor（只读审计）</option>
-                <option value="operator">operator（运维审批）</option>
-                <option value="super_admin">super_admin（超管）</option>
-              </select>
+                @change="(val) => handleChangeAdminRole(emp, String(val))"
+              />
               <span v-else class="status-pill" :class="{ active: !!emp.admin_role }">
                 {{ getAdminRoleLabel(emp.admin_role) }}
               </span>
@@ -1244,6 +1268,14 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
 .role-select:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.role-filter-select {
+  min-width: 140px;
+}
+
+.role-assign-select {
+  min-width: 126px;
 }
 
 .emp-name-link {

@@ -344,10 +344,13 @@ export const api = {
     ),
 
   // 员工管理
-  getAdminEmployees: (page: number = 1, keyword?: string) => {
-    let q = `/admin/employees?page=${page}&page_size=15`
-    if (keyword) q += `&keyword=${encodeURIComponent(keyword)}`
-    return request(q, {}, true)
+  getAdminEmployees: (page: number = 1, keyword?: string, adminRole?: string) => {
+    const search = new URLSearchParams()
+    search.set('page', String(page))
+    search.set('page_size', '15')
+    if (keyword) search.set('keyword', keyword)
+    if (adminRole && adminRole !== 'all') search.set('admin_role', adminRole)
+    return request(`/admin/employees?${search.toString()}`, {}, true)
   },
   createEmployee: (data: Record<string, unknown>) =>
     request(
@@ -623,6 +626,71 @@ export const api = {
       {
         method: 'PUT',
         body: JSON.stringify({ role }),
+      },
+      true
+    ),
+  getAdminShares: (params: {
+    page?: number
+    page_size?: number
+    keyword?: string
+    status?: string
+    access_scope?: string
+    sort_by?: string
+  }) => {
+    const search = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        search.set(k, String(v))
+      }
+    })
+    const qs = search.toString()
+    return request<{
+      success: boolean
+      summary: {
+        total_count: number
+        active_count: number
+        revoked_count: number
+        total_views: number
+        total_likes: number
+        top_title: string
+        top_short_code: string
+        top_views: number
+      }
+      total: number
+      page: number
+      page_size: number
+      items: Array<{
+        id: number
+        short_code: string
+        title: string
+        description: string
+        emp_no: string
+        emp_name: string
+        department: string
+        access_scope: string
+        view_count: number
+        like_count: number
+        is_revoked: boolean
+        is_expired: boolean
+        expires_at: string | null
+        created_at: string
+      }>
+    }>(`/admin/shares${qs ? `?${qs}` : ''}`, {}, true)
+  },
+  forceRevokeAdminShare: (shareId: number, reason?: string) =>
+    request<{ success: boolean; message: string }>(
+      `/admin/shares/${shareId}/revoke`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason || '' }),
+      },
+      true
+    ),
+  restoreAdminShare: (shareId: number) =>
+    request<{ success: boolean; message: string }>(
+      `/admin/shares/${shareId}/restore`,
+      {
+        method: 'POST',
       },
       true
     ),

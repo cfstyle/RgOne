@@ -95,6 +95,7 @@ def list_employees(
     page_size: int = Query(15, ge=1, le=100),
     keyword: Optional[str] = Query(None),
     is_active: Optional[bool] = Query(None),
+    admin_role: Optional[str] = Query("all", description="all / any_admin / super_admin / operator / auditor / none"),
     admin: AdminUser = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
@@ -110,6 +111,29 @@ def list_employees(
         )
     if is_active is not None:
         query = query.filter(Employee.is_active == is_active)
+
+    role_filter = (admin_role or "all").strip().lower()
+    if role_filter and role_filter != "all":
+        active_admin_rows = db.query(AdminUser).filter(
+            AdminUser.emp_no.isnot(None),
+            AdminUser.is_active.is_(True),
+        ).all()
+        matched_emp_nos: List[str] = []
+        all_admin_emp_nos: List[str] = []
+        for adm_row in active_admin_rows:
+            if not adm_row.emp_no:
+                continue
+            all_admin_emp_nos.append(adm_row.emp_no)
+            if normalize_admin_role(adm_row.role) == role_filter:
+                matched_emp_nos.append(adm_row.emp_no)
+
+        if role_filter == "any_admin":
+            query = query.filter(Employee.emp_no.in_(all_admin_emp_nos)) if all_admin_emp_nos else query.filter(Employee.id == -1)
+        elif role_filter == "none":
+            if all_admin_emp_nos:
+                query = query.filter(~Employee.emp_no.in_(all_admin_emp_nos))
+        elif role_filter in ADMIN_ROLES:
+            query = query.filter(Employee.emp_no.in_(matched_emp_nos)) if matched_emp_nos else query.filter(Employee.id == -1)
 
     total = query.count()
     records = query.order_by(Employee.id.desc()).offset((page - 1) * page_size).limit(page_size).all()

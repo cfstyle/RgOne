@@ -712,3 +712,49 @@ export interface McpUserAnalyticsSummaryResponse {
   recent_anomalies: McpUserAnomalyItem[]
 }
 
+export interface McpToolSummaryStats {
+  total_calls: number
+  success_calls: number
+  failed_calls: number
+  rejected_calls: number
+  success_rate: number
+  unique_users: number
+  avg_latency_ms: number
+  max_response_bytes: number
+  avg_response_bytes: number
+  risk_level: string
+  last_called_at?: string | null
+}
+
+export interface McpToolTopUserItem {
+  user_id: string
+  total_calls: number
+  failed_calls: number
+  avg_latency_ms: number
+  last_called_at?: string | null
+}
+
+export interface McpToolRecentLogItem {
+  id: number | string
+  timestamp: string
+  user_id: string
+  client_ip: string
+  result_status: string
+  duration_ms: number
+  response_bytes: number
+  user_question: string
+}
+
+export interface McpToolAnalyticsSummaryResponse {
+  service_id: string
+  tool_name: string
+  range: McpUserAnalyticsRange
+  start_at: string
+  end_at: string
+  summary: McpToolSummaryStats
+  daily_trend: McpUserDailyPoint[]
+  top_users: McpToolTopUserItem[]
+  error_breakdown: McpAnalyticsErrorBreakdown[]
+  recent_logs: McpToolRecentLogItem[]
+}
+

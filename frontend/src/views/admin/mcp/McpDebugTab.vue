@@ -519,7 +519,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 2px 8px;
   border-radius: var(--md-sys-shape-corner-full);
-  font-size: 11px;
+  font-size: 12px;
   background-color: var(--md-sys-color-surface-container-high);
 }
 

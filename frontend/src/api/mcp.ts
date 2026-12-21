@@ -14,6 +14,7 @@ import type {
   McpAnalyticsResponse,
   McpService,
   McpToggleResponse,
+  McpToolAnalyticsSummaryResponse,
   McpUsageStatsResponse,
   McpUserAnalyticsRange,
   McpUserAnalyticsSummaryResponse,
@@ -732,6 +733,22 @@ export function getUserMcpSummary(
   return mcpFetch<McpUserAnalyticsSummaryResponse>(
     'admin',
     `/stats/users/${encodeURIComponent(empNo)}/summary`,
+    {
+      params: { range },
+      signal,
+    }
+  )
+}
+
+export function getToolMcpSummary(
+  serviceId: string,
+  toolName: string,
+  range: McpUserAnalyticsRange = '30d',
+  signal?: AbortSignal
+): Promise<McpToolAnalyticsSummaryResponse> {
+  return mcpFetch<McpToolAnalyticsSummaryResponse>(
+    'admin',
+    `/stats/tools/${encodeURIComponent(serviceId)}/${encodeURIComponent(toolName)}/summary`,
     {
       params: { range },
       signal,
