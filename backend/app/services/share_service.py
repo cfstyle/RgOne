@@ -135,7 +135,13 @@ def resolve_viewer(
         return ("employee", emp.emp_no) if emp else None
     if role == "admin":
         adm = db.query(AdminUser).filter(AdminUser.username == sub, AdminUser.is_active.is_(True)).first()
-        return ("admin", adm.username) if adm else None
+        if not adm:
+            return None
+        if adm.emp_no:
+            emp = db.query(Employee).filter(Employee.emp_no == adm.emp_no, Employee.is_active.is_(True)).first()
+            if not emp:
+                return None
+        return ("admin", adm.username)
     return None
 
 

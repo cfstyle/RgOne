@@ -569,4 +569,100 @@ export const api = {
       },
       true
     ),
+
+  // 员工后台角色授权与安全审计日志
+  updateEmployeeAdminRole: (empId: number, role: 'none' | 'auditor' | 'operator' | 'super_admin' | null) =>
+    request<{ success: boolean; message: string; emp_no: string; admin_role: string | null }>(
+      `/admin/employees/${empId}/admin-role`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ role }),
+      },
+      true
+    ),
+  getAdminAuditLogs: (params: {
+    page?: number
+    page_size?: number
+    start_time?: string
+    end_time?: string
+    actor_id?: string
+    category?: string
+    result?: string
+    action?: string
+    keyword?: string
+  }) => {
+    const search = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        search.set(k, String(v))
+      }
+    })
+    const qs = search.toString()
+    return request<{
+      success: boolean
+      total: number
+      page: number
+      page_size: number
+      items: Array<{
+        id: number
+        occurred_at: string
+        actor_type: string
+        actor_id: string
+        actor_name: string
+        actor_role: string
+        action: string
+        category: string
+        result: string
+        target_type: string | null
+        target_id: string | null
+        target_name: string | null
+        detail: Record<string, unknown>
+        detail_json: string
+        ip: string
+        user_agent: string
+        request_id: string
+        error_reason: string | null
+      }>
+    }>(`/admin/audit-logs${qs ? `?${qs}` : ''}`, {}, true)
+  },
+  exportAdminAuditLogsCsv: async (params: {
+    start_time?: string
+    end_time?: string
+    actor_id?: string
+    category?: string
+    result?: string
+    action?: string
+    keyword?: string
+  }): Promise<void> => {
+    const search = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        search.set(k, String(v))
+      }
+    })
+    const headers = new Headers()
+    const token = getAdminToken()
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+    const qs = search.toString()
+    const res = await fetch(`${API_BASE}/admin/audit-logs/export${qs ? `?${qs}` : ''}`, { headers })
+    if (res.status === 401) {
+      handleUnauthorizedResponse('/admin/audit-logs/export', true)
+    }
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}))
+      throw new Error(errData.detail || `导出失败 (${res.status})`)
+    }
+    const blob = await res.blob()
+    const disp = res.headers.get('Content-Disposition') || ''
+    const match = disp.match(/filename="?([^"]+)"?/)
+    const filename = match ? match[1] : `rgone_audit_logs.csv`
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  },
 }

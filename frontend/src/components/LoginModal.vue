@@ -187,18 +187,44 @@ async function handleLogin() {
       payload.code = verifyCode.value.trim()
     }
 
-    const res = await api.unifiedLogin(payload) as { user_type: string; access_token: string; username?: string; emp_no?: string; name?: string }
+    const res = await api.unifiedLogin(payload) as {
+      user_type: string
+      access_token: string
+      username?: string
+      emp_no?: string
+      name?: string
+      admin_access_token?: string | null
+      admin_username?: string | null
+      admin_role?: 'super_admin' | 'operator' | 'auditor' | '' | null
+      admin_display_name?: string | null
+    }
 
     if (res.user_type === 'admin') {
-      authStore.setAdminAuth(res.access_token, res.username || acc)
+      authStore.setAdminAuth(
+        res.access_token,
+        res.admin_username || res.username || acc,
+        res.admin_role || 'super_admin',
+        res.admin_display_name || res.username || acc
+      )
       emit('update:modelValue', false)
       emit('success', 'admin')
       router.push('/admin/dashboard')
     } else {
       authStore.setEmployeeAuth(res.access_token, res.emp_no || acc, res.name || '')
+      if (res.admin_access_token) {
+        authStore.setAdminAuth(
+          res.admin_access_token,
+          res.admin_username || res.emp_no || acc,
+          res.admin_role || '',
+          res.admin_display_name || res.name || acc
+        )
+      }
       emit('update:modelValue', false)
       emit('success', 'employee')
-      // 登录后留在原业务位置：首页继续配置，工作台继续查看个人信息
+      // 若从后台登录弹窗触发且具备管理员权限，直接刷新留在后台
+      if (res.admin_access_token && router.currentRoute.value.path.startsWith('/admin')) {
+        router.push('/admin/dashboard')
+      }
     }
   } catch (err: unknown) {
     const errorObj = err as { message?: string }

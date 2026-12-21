@@ -16,6 +16,7 @@ from backend.app.models.plugin import Plugin, PluginVersion
 from backend.app.models.feedback import UserFeedback
 from backend.app.models.workbench_tile import WorkbenchTile, WorkbenchTileStar, WorkbenchTileUsageLog
 from backend.app.models.shared_snapshot import SharedSnapshot
+from backend.app.models.audit_log import AuditLog
 
 logger = logging.getLogger("init_db")
 
@@ -378,6 +379,50 @@ def seed_workbench_tiles(db: Session):
             )
 
 
+def parse_bootstrap_admin_emp_nos() -> list[str]:
+    return [item.strip() for item in (settings.ADMIN_BOOTSTRAP_EMP_NOS or "").split(",") if item.strip()]
+
+
+def ensure_bootstrap_admins(db: Session, emp_no_only: str | None = None) -> None:
+    """确保 ADMIN_BOOTSTRAP_EMP_NOS 中的在职员工自动拥有 super_admin 权限（防锁死兜底）"""
+    targets = set(parse_bootstrap_admin_emp_nos())
+    if not targets:
+        return
+    if emp_no_only is not None:
+        if emp_no_only not in targets:
+            return
+        targets = {emp_no_only}
+
+    for emp_no in sorted(targets):
+        emp = db.query(Employee).filter(Employee.emp_no == emp_no, Employee.is_active.is_(True)).first()
+        if not emp:
+            continue
+        existing = db.query(AdminUser).filter(
+            (AdminUser.emp_no == emp_no) | (AdminUser.username == emp_no)
+        ).first()
+        if existing:
+            if existing.emp_no != emp_no:
+                existing.emp_no = emp_no
+            if existing.role != "super_admin":
+                existing.role = "super_admin"
+            if not existing.is_active:
+                existing.is_active = True
+            if not existing.display_name and emp.name:
+                existing.display_name = emp.name
+        else:
+            db.add(
+                AdminUser(
+                    username=emp_no,
+                    emp_no=emp_no,
+                    display_name=emp.name or emp_no,
+                    password_hash="",
+                    role="super_admin",
+                    is_active=True,
+                )
+            )
+    db.flush()
+
+
 def seed_demo_employees(db: Session):
     """
     仅在测试环境或显式演示模式下注入示范员工白名单。
@@ -449,19 +494,57 @@ def init_database():
             for col_name, ddl in token_migrations:
                 if col_name not in token_cols:
                     conn.exec_driver_sql(ddl)
+        article_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(articles)").fetchall()}
+        if article_cols and "reviewed_by" not in article_cols:
+            conn.exec_driver_sql("ALTER TABLE articles ADD COLUMN reviewed_by VARCHAR(64)")
+        admin_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(admin_users)").fetchall()}
+        if admin_cols:
+            if "emp_no" not in admin_cols:
+                conn.exec_driver_sql("ALTER TABLE admin_users ADD COLUMN emp_no VARCHAR(64)")
+            if "display_name" not in admin_cols:
+                conn.exec_driver_sql("ALTER TABLE admin_users ADD COLUMN display_name VARCHAR(64) NOT NULL DEFAULT ''")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_admin_users_emp_no ON admin_users (emp_no)")
+            # 存量管理员旧 role='admin' 平滑归一化为 'super_admin'
+            conn.exec_driver_sql("UPDATE admin_users SET role = 'super_admin' WHERE role = 'admin' OR role IS NULL OR role = ''")
+        # 审计日志表 append-only 防删改触发器（幂等创建）
+        audit_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(audit_logs)").fetchall()}
+        if audit_cols:
+            conn.exec_driver_sql(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_audit_logs_no_update
+                BEFORE UPDATE ON audit_logs
+                BEGIN
+                    SELECT RAISE(ABORT, 'audit_logs is append-only');
+                END
+                """
+            )
+            conn.exec_driver_sql(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_audit_logs_no_delete
+                BEFORE DELETE ON audit_logs
+                BEGIN
+                    SELECT RAISE(ABORT, 'audit_logs is append-only');
+                END
+                """
+            )
     db: Session = SessionLocal()
     try:
-        # 1. 初始化默认管理员
+        # 1. 初始化默认应急管理员（无 emp_no，break-glass 兜底）
         admin = db.query(AdminUser).filter(AdminUser.username == settings.INIT_ADMIN_USERNAME).first()
         if not admin:
             admin = AdminUser(
                 username=settings.INIT_ADMIN_USERNAME,
+                emp_no=None,
+                display_name="应急超级管理员",
                 password_hash=hash_password(settings.INIT_ADMIN_PASSWORD),
-                role="admin",
+                role="super_admin",
                 is_active=True
             )
             db.add(admin)
             logger.info(f"已创建默认超级管理员: {settings.INIT_ADMIN_USERNAME}")
+        elif admin.role == "admin" or not admin.role:
+            admin.role = "super_admin"
+        ensure_bootstrap_admins(db)
 
         # 2. 初始化核心系统设置
         default_settings = [

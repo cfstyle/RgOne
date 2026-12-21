@@ -2,7 +2,7 @@ from __future__ import annotations
 import hmac
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,7 @@ from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.models.employee import Employee
 from backend.app.models.setting import SystemSetting
+from backend.app.services.audit_service import AuditService, resolve_client_ip
 from backend.app.services.xiaomishu_service import XiaomishuService
 
 logger = logging.getLogger("internal_mcp")
@@ -31,6 +32,7 @@ class McpNotifyPayload(BaseModel):
     reason: Optional[str] = None
     status: Optional[str] = None
     reviewer: Optional[str] = None
+    reviewer_ip: Optional[str] = None
     comment: Optional[str] = None
     review_comment: Optional[str] = None
 
@@ -67,6 +69,7 @@ def _get_mcp_permission_reviewers(db: Session) -> List[str]:
 @router.post("/mcp-notify", summary="接收 ai-capability-hub 权限事件并推送小秘书通知")
 async def handle_mcp_notify(
     payload: McpNotifyPayload,
+    request: Request,
     x_internal_api_key: Optional[str] = Header(None, alias="X-Internal-Api-Key"),
     db: Session = Depends(get_db),
 ):
@@ -98,14 +101,40 @@ async def handle_mcp_notify(
             await XiaomishuService.notify_users(db, reviewers, lines)
             notified = reviewers
     elif payload.event == "permission_reviewed":
+        reviewer_id = (payload.reviewer or "").strip() or "unknown"
+        approved = (payload.status or "").lower() == "approved"
+        review_note = (payload.comment or payload.review_comment or "").strip()
+        AuditService.record_detached(
+            actor_type="hub_callback",
+            actor_id=reviewer_id,
+            actor_name=reviewer_id,
+            actor_role="admin",
+            action="mcp.permission.approve" if approved else "mcp.permission.reject",
+            category="approval",
+            result="success",
+            target_type="mcp_permission_request",
+            target_id=payload.request_id or f"{applicant_no}:{payload.service_id or ''}",
+            target_name=f"{service_label} ({applicant_name})",
+            detail={
+                "applicant_emp_no": applicant_no,
+                "applicant_name": applicant_name,
+                "service_id": payload.service_id,
+                "service_name": service_label,
+                "tools": tools_list,
+                "status": "approved" if approved else "rejected",
+                "comment": review_note,
+            },
+            ip=(payload.reviewer_ip or "").strip() or resolve_client_ip(request),
+            request_id=payload.request_id or "",
+        )
         if applicant_no:
-            status_text = "已通过" if (payload.status or "").lower() == "approved" else "已驳回"
+            status_text = "已通过" if approved else "已驳回"
             lines = [
                 f"【MCP 工具权限审批结果：{status_text}】",
                 f"目标服务: {service_label}",
                 f"申请工具: {tools_label}",
                 f"审批人: {(payload.reviewer or '').strip() or '管理员'}",
-                f"审批意见: {(payload.comment or payload.review_comment or '').strip() or '无'}",
+                f"审批意见: {review_note or '无'}",
             ]
             await XiaomishuService.notify_users(db, [applicant_no], lines)
             notified = [applicant_no]

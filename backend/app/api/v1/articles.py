@@ -4,13 +4,14 @@ import os
 import uuid
 from secrets import compare_digest
 from typing import Annotated, List, Literal, Optional
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.datetime_utils import to_utc_iso
-from backend.app.api.deps import get_current_admin
+from backend.app.api.deps import get_current_admin, require_operator_or_super
+from backend.app.services.audit_service import AuditService
 from backend.app.models.article import Article
 from backend.app.models.admin_user import AdminUser
 from backend.app.models.employee import Employee
@@ -248,25 +249,44 @@ def admin_get_article_detail(
 def admin_review_article(
     article_id: int,
     data: ArticleReviewRequest,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db),
 ):
     art = db.query(Article).filter(Article.id == article_id).first()
     if not art:
         raise HTTPException(status_code=404, detail="文章未找到")
+    old_status = art.review_status
     if data.action == "approve":
         art.review_status = "published"
         art.is_published = True
     else:
         art.review_status = "rejected"
         art.is_published = False
+    art.reviewed_by = admin.emp_no or admin.username
     art.review_comment = data.comment.strip() if data.comment else None
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="article.approve" if data.action == "approve" else "article.reject",
+        category="approval",
+        target_type="article",
+        target_id=str(art.id),
+        target_name=art.title,
+        detail={
+            "before_status": old_status,
+            "after_status": art.review_status,
+            "comment": art.review_comment,
+        },
+        request=request,
+    )
     db.commit()
     db.refresh(art)
     return {
         "success": True,
         "id": art.id,
         "review_status": art.review_status,
+        "reviewed_by": art.reviewed_by,
         "is_published": art.is_published,
         "review_comment": art.review_comment,
     }
@@ -275,7 +295,8 @@ def admin_review_article(
 @router.post("/admin/articles", summary="管理员发布/创建文章")
 def admin_create_article(
     data: ArticleCreateUpdate,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     new_art = Article(
@@ -288,8 +309,20 @@ def admin_create_article(
         is_pinned=data.is_pinned,
         is_published=data.is_published,
         review_status="published",
+        reviewed_by=admin.emp_no or admin.username,
     )
     db.add(new_art)
+    db.flush()
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="article.create",
+        category="content",
+        target_type="article",
+        target_id=str(new_art.id),
+        target_name=new_art.title,
+        request=request,
+    )
     db.commit()
     db.refresh(new_art)
     return {"success": True, "message": "文章已保存", "id": new_art.id}
@@ -299,7 +332,8 @@ def admin_create_article(
 def admin_update_article(
     article_id: int,
     data: ArticleCreateUpdate,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     art = db.query(Article).filter(Article.id == article_id).first()
@@ -317,6 +351,16 @@ def admin_update_article(
     if data.is_published:
         art.review_status = "published"
 
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="article.update",
+        category="content",
+        target_type="article",
+        target_id=str(art.id),
+        target_name=art.title,
+        request=request,
+    )
     db.commit()
     return {"success": True, "message": "文章已更新"}
 
@@ -324,14 +368,26 @@ def admin_update_article(
 @router.delete("/admin/articles/{article_id}", summary="管理员删除文章")
 def admin_delete_article(
     article_id: int,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     art = db.query(Article).filter(Article.id == article_id).first()
     if not art:
         raise HTTPException(status_code=404, detail="文章未找到")
 
+    title_snap = art.title
     db.delete(art)
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="article.delete",
+        category="content",
+        target_type="article",
+        target_id=str(article_id),
+        target_name=title_snap,
+        request=request,
+    )
     db.commit()
     return {"success": True, "message": "文章已删除"}
 
@@ -339,7 +395,7 @@ def admin_delete_article(
 @router.post("/admin/articles/upload-image", summary="上传案例文章配图 (本地持久化托管)")
 async def upload_article_image(
     file: UploadFile = File(...),
-    admin: AdminUser = Depends(get_current_admin)
+    admin: AdminUser = Depends(require_operator_or_super)
 ):
     """
     保存本地图片至 data/storage/images/

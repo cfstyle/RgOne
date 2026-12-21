@@ -137,6 +137,11 @@ const router = createRouter({
           component: () => import('@/views/admin/AdminFeedbackView.vue'),
         },
         {
+          path: 'audit-logs',
+          name: 'admin-audit-logs',
+          component: () => import('@/views/admin/AdminAuditLogsView.vue'),
+        },
+        {
           path: 'settings',
           name: 'admin-settings',
           component: () => import('@/views/admin/AdminSettingsView.vue'),

@@ -10,6 +10,7 @@ from backend.app.models.admin_user import AdminUser
 from backend.app.models.auth_lockout import AuthLockout
 from backend.app.models.verification_code import VerificationCode
 from backend.app.models.shared_snapshot import SharedSnapshot
+from backend.app.models.audit_log import AuditLog
 
 __all__ = [
     "Base",
@@ -23,4 +24,5 @@ __all__ = [
     "AuthLockout",
     "VerificationCode",
     "SharedSnapshot",
+    "AuditLog",
 ]

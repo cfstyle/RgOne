@@ -49,6 +49,11 @@ class TokenResponse(BaseModel):
     emp_no: Optional[str] = None
     name: Optional[str] = None
     username: Optional[str] = None
+    admin_access_token: Optional[str] = None
+    admin_expires_in: Optional[int] = None
+    admin_username: Optional[str] = None
+    admin_role: Optional[str] = None
+    admin_display_name: Optional[str] = None
 
 
 class EmpTokenDetailResponse(BaseModel):

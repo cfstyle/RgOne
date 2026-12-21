@@ -50,15 +50,25 @@ const saving = ref(false)
 const testing = ref(false)
 const testResult = ref<TestGatewayResult | null>(null)
 const saveSuccess = ref(false)
+const tokenConfigured = ref(false)
+const tokenMasked = ref('')
 
 async function loadSettings() {
   loading.value = true
   try {
-    const res = await api.getAdminSettings() as { data?: Partial<SystemSettingsForm> }
+    const res = await api.getAdminSettings() as {
+      data?: Partial<SystemSettingsForm> & {
+        new_api_access_token_configured?: boolean
+        new_api_access_token_masked?: string
+      }
+    }
     const d = res.data || {}
     if (d.new_api_base_url) form.value.new_api_base_url = d.new_api_base_url
     if (d.new_api_user_id) form.value.new_api_user_id = d.new_api_user_id
-    if (d.new_api_access_token) form.value.new_api_access_token = d.new_api_access_token
+    // 敏感令牌严禁回填明文，输入框始终默认留空，仅以 placeholder 提示当前已配置掩码
+    form.value.new_api_access_token = ''
+    tokenConfigured.value = Boolean(d.new_api_access_token_configured)
+    tokenMasked.value = d.new_api_access_token_masked || ''
     if (d.default_provider_id) form.value.default_provider_id = d.default_provider_id
     if (d.default_provider_name) form.value.default_provider_name = d.default_provider_name
     if (d.default_agent_model) form.value.default_agent_model = d.default_agent_model
@@ -80,7 +90,12 @@ async function handleSave() {
   saving.value = true
   saveSuccess.value = false
   try {
-    await api.updateAdminSettings(form.value as unknown as Record<string, unknown>)
+    const payload: Record<string, unknown> = { ...form.value }
+    if (!form.value.new_api_access_token.trim()) {
+      delete payload.new_api_access_token
+    }
+    await api.updateAdminSettings(payload)
+    await loadSettings()
     saveSuccess.value = true
     setTimeout(() => {
       saveSuccess.value = false
@@ -184,14 +199,17 @@ onMounted(() => {
           </div>
 
           <div class="f-item">
-            <label class="f-label">系统访问令牌 (Access Token)*</label>
+            <label class="f-label">系统访问令牌 (Access Token)</label>
             <input
               v-model="form.new_api_access_token"
               type="password"
+              autocomplete="new-password"
               class="m3-input"
-              placeholder="在 new-api 个人设置 -> 系统访问令牌中生成"
+              :placeholder="tokenConfigured ? `已配置 (${tokenMasked})，留空保持不变` : '在 new-api 个人设置 -> 系统访问令牌中生成'"
             />
-            <span class="f-hint">入库将使用 Fernet 对称算法加密存储，避免明文泄露</span>
+            <span class="f-hint">
+              {{ tokenConfigured ? '密钥已加密保存，页面不回显明文；留空保存或测试均沿用库内原值。' : '入库将使用 Fernet 对称算法加密存储，避免明文泄露。' }}
+            </span>
           </div>
         </div>
       </div>

@@ -7,13 +7,14 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from backend.app.api.deps import get_current_admin, get_current_employee
+from backend.app.api.deps import get_current_admin, get_current_employee, require_operator_or_super
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.datetime_utils import to_utc_iso
-from backend.app.models.admin_user import AdminUser
+from backend.app.models.admin_user import AdminUser, normalize_admin_role
 from backend.app.models.employee import Employee
 from backend.app.models.plugin import Plugin, PluginVersion
+from backend.app.services.audit_service import AuditService
 from backend.app.services.builtin_plugin_sync import _semver_key, sync_builtin_plugins
 from backend.app.services.plugin_validator import (
     PluginValidationError,
@@ -466,17 +467,29 @@ def admin_list_plugins(
 @admin_plugins_router.post("/sync-builtin", summary="同步官方内置 DSH 插件")
 async def admin_sync_builtin_plugins(
     request: Request,
-    _admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    return await sync_builtin_plugins(db, public_base=_resolve_public_base(request))
+    res = await sync_builtin_plugins(db, public_base=_resolve_public_base(request))
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="plugin.sync_builtin",
+        category="config",
+        target_type="plugin_builtin",
+        detail=res if isinstance(res, dict) else {"result": str(res)},
+        request=request,
+        detached=True,
+    )
+    return res
 
 
 @admin_plugins_router.post("/publish-dependency", summary="管理员补传单个依赖包并直推 Verdaccio")
 async def admin_publish_dependency(
     request: Request,
     file: UploadFile = File(...),
-    _admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
+    db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     raw_bytes = await file.read()
     try:
@@ -516,9 +529,26 @@ async def admin_publish_plugin(
     repo_url: str = Form(""),
     changelog: str = Form(""),
     allow_lifecycle_scripts: bool = Form(False),
-    admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    if allow_lifecycle_scripts and normalize_admin_role(admin.role) != "super_admin":
+        AuditService.record_admin_action(
+            db,
+            admin,
+            action="plugin.publish.allow_lifecycle_denied",
+            category="security",
+            result="denied",
+            target_type="plugin",
+            detail={"allow_lifecycle_scripts": True},
+            request=request,
+            error_reason="仅 super_admin 可放行生命周期脚本",
+            detached=True,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="权限不足：仅 super_admin 可放行包含生命周期脚本的插件",
+        )
     raw_bytes = await file.read()
     try:
         validated = validate_plugin_tgz(raw_bytes, allow_lifecycle_scripts=allow_lifecycle_scripts)
@@ -613,6 +643,21 @@ async def admin_publish_plugin(
     existing_plugin.status = "published"
     if is_latest:
         existing_plugin.latest_version = validated.version
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="plugin.publish",
+        category="content",
+        target_type="plugin_version",
+        target_id=f"{validated.name}@{validated.version}",
+        target_name=existing_plugin.display_name,
+        detail={
+            "allow_lifecycle_scripts": allow_lifecycle_scripts,
+            "has_lifecycle_scripts": validated.has_lifecycle_scripts,
+            "publish_status": msg,
+        },
+        request=request,
+    )
     db.commit()
     db.refresh(existing_plugin)
     db.refresh(pv)
@@ -630,7 +675,7 @@ async def admin_approve_plugin_version(
     version_id: int,
     body: ReviewApproveRequest,
     request: Request,
-    admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     pv = db.query(PluginVersion).filter(PluginVersion.id == version_id).first()
@@ -640,6 +685,26 @@ async def admin_approve_plugin_version(
     plugin = db.query(Plugin).filter(Plugin.id == pv.plugin_id).first()
     if not plugin:
         raise HTTPException(status_code=404, detail="插件主记录不存在")
+
+    if body.allow_lifecycle_scripts and normalize_admin_role(admin.role) != "super_admin":
+        AuditService.record_admin_action(
+            db,
+            admin,
+            action="plugin.version.approve_lifecycle_denied",
+            category="security",
+            result="denied",
+            target_type="plugin_version",
+            target_id=str(pv.id),
+            target_name=f"{plugin.name}@{pv.version}",
+            detail={"allow_lifecycle_scripts": True},
+            request=request,
+            error_reason="仅 super_admin 可放行生命周期脚本",
+            detached=True,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="权限不足：仅 super_admin 可放行包含生命周期脚本的插件",
+        )
 
     if pv.has_lifecycle_scripts and not body.allow_lifecycle_scripts:
         raise HTTPException(
@@ -677,6 +742,22 @@ async def admin_approve_plugin_version(
         pv.published_at = now
         plugin.status = "published"
         plugin.latest_version = pv.version
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="plugin.version.approve",
+        category="approval",
+        target_type="plugin_version",
+        target_id=str(pv.id),
+        target_name=f"{plugin.name}@{pv.version}",
+        detail={
+            "allow_lifecycle_scripts": body.allow_lifecycle_scripts,
+            "has_lifecycle_scripts": bool(pv.has_lifecycle_scripts),
+            "publish_status": publish_status,
+            "comment": pv.review_comment,
+        },
+        request=request,
+    )
     db.commit()
     db.refresh(plugin)
     db.refresh(pv)
@@ -701,7 +782,7 @@ async def admin_reject_plugin_version(
     version_id: int,
     body: ReviewRejectRequest,
     request: Request,
-    admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     pv = db.query(PluginVersion).filter(PluginVersion.id == version_id).first()
@@ -718,6 +799,17 @@ async def admin_reject_plugin_version(
     if not plugin.latest_version:
         plugin.status = "rejected"
 
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="plugin.version.reject",
+        category="approval",
+        target_type="plugin_version",
+        target_id=str(pv.id),
+        target_name=f"{plugin.name}@{pv.version}",
+        detail={"comment": pv.review_comment},
+        request=request,
+    )
     db.commit()
     db.refresh(plugin)
     db.refresh(pv)
@@ -741,14 +833,14 @@ def admin_update_plugin(
     plugin_id: int,
     body: AdminPluginUpdateRequest,
     request: Request,
-    admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    _ = admin
     plugin = db.query(Plugin).filter(Plugin.id == plugin_id).first()
     if not plugin:
         raise HTTPException(status_code=404, detail="插件不存在")
 
+    old_status = plugin.status
     if body.status is not None:
         if body.status not in ("published", "deprecated", "pending", "rejected"):
             raise HTTPException(status_code=400, detail="不支持的状态值")
@@ -760,6 +852,17 @@ def admin_update_plugin(
     if body.display_name is not None and body.display_name.strip():
         plugin.display_name = body.display_name.strip()
 
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="plugin.update",
+        category="content",
+        target_type="plugin",
+        target_id=str(plugin.id),
+        target_name=plugin.name,
+        detail={"before_status": old_status, "after_status": plugin.status, "updates": body.model_dump(exclude_unset=True)},
+        request=request,
+    )
     db.commit()
     db.refresh(plugin)
     return _serialize_plugin(plugin)

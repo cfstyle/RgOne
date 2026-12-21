@@ -1,12 +1,14 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import or_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import get_current_admin, get_current_employee
+from backend.app.api.deps import get_current_admin, get_current_employee, require_operator_or_super
+from backend.app.models.admin_user import AdminUser
+from backend.app.services.audit_service import AuditService
 from backend.app.core.database import get_db
 from backend.app.models.employee import Employee
 from backend.app.models.workbench_tile import WorkbenchTile, WorkbenchTileStar, WorkbenchTileUsageLog
@@ -255,20 +257,71 @@ def list_presets(db: Session = Depends(get_db)):
 
 
 @admin_router.post("/presets", response_model=TileRead, status_code=201)
-def add_preset(payload: TileWrite, db: Session = Depends(get_db)):
-    return _serialize_tile(create_tile(db, None, payload))
+def add_preset(
+    payload: TileWrite,
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
+    db: Session = Depends(get_db),
+):
+    tile = create_tile(db, None, payload)
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="workbench.preset.create",
+        category="content",
+        target_type="workbench_tile",
+        target_id=str(tile.id),
+        target_name=tile.title,
+        request=request,
+        detached=True,
+    )
+    return _serialize_tile(tile)
 
 
 @admin_router.patch("/presets/{tile_id}", response_model=TileRead)
-def edit_preset(tile_id: int, payload: TileUpdate, db: Session = Depends(get_db)):
-    return _serialize_tile(update_tile(db, find_tile(db, tile_id, None), payload))
+def edit_preset(
+    tile_id: int,
+    payload: TileUpdate,
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
+    db: Session = Depends(get_db),
+):
+    tile = update_tile(db, find_tile(db, tile_id, None), payload)
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="workbench.preset.update",
+        category="content",
+        target_type="workbench_tile",
+        target_id=str(tile.id),
+        target_name=tile.title,
+        request=request,
+        detached=True,
+    )
+    return _serialize_tile(tile)
 
 
 @admin_router.delete("/presets/{tile_id}", status_code=204)
-def delete_preset(tile_id: int, db: Session = Depends(get_db)):
+def delete_preset(
+    tile_id: int,
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
+    db: Session = Depends(get_db),
+):
     tile = find_tile(db, tile_id, None)
+    title_snap = tile.title
     db.query(WorkbenchTileStar).filter_by(tile_id=tile_id).delete(synchronize_session=False)
     db.query(WorkbenchTileUsageLog).filter_by(tile_id=tile_id).delete(synchronize_session=False)
     db.delete(tile)
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="workbench.preset.delete",
+        category="content",
+        target_type="workbench_tile",
+        target_id=str(tile_id),
+        target_name=title_snap,
+        request=request,
+    )
     db.commit()
     return Response(status_code=204)

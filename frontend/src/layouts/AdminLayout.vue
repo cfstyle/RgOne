@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
   LayoutDashboard,
@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   LogOut,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   Moon,
   Blocks,
@@ -38,7 +39,7 @@ const pendingPluginCount = ref(0)
 const pendingFeedbackCount = ref(0)
 const pendingArticleCount = ref(0)
 
-const menuItems = [
+const allMenuItems = [
   { label: '总览仪表盘', path: '/admin/dashboard', icon: LayoutDashboard },
   { label: '员工名单管理', path: '/admin/employees', icon: Users },
   { label: 'API Key 管理', path: '/admin/tokens', icon: KeyRound },
@@ -48,8 +49,38 @@ const menuItems = [
   { label: '工作台磁贴', path: '/admin/workbench', icon: LayoutDashboard },
   { label: '插件市场治理', path: '/admin/plugins', icon: Puzzle },
   { label: '员工反馈', path: '/admin/feedback', icon: MessageSquarePlus },
+  { label: '安全审计', path: '/admin/audit-logs', icon: ShieldCheck },
   { label: '系统与网关配置', path: '/admin/settings', icon: Settings },
 ]
+
+const menuItems = computed(() =>
+  allMenuItems.filter((item) => {
+    if (item.path === '/admin/audit-logs') return authStore.canViewAuditLogs
+    if (item.path === '/admin/settings') return !authStore.adminRole || authStore.isSuperAdmin
+    return true
+  })
+)
+
+const adminRoleLabel = computed(() => {
+  if (authStore.adminRole === 'super_admin') return '超级管理员'
+  if (authStore.adminRole === 'operator') return '运维审批员'
+  if (authStore.adminRole === 'auditor') return '只读审计员'
+  return '管理员'
+})
+
+async function syncAdminIdentity() {
+  if (!authStore.isAdminLoggedIn) return
+  try {
+    const res = await api.getAdminOverview() as {
+      data?: { admin_role?: 'super_admin' | 'operator' | 'auditor'; admin_display_name?: string }
+    }
+    if (res?.data?.admin_role) {
+      authStore.setAdminMeta(res.data.admin_role, res.data.admin_display_name || '')
+    }
+  } catch {
+    // 忽略概况接口失败
+  }
+}
 
 async function refreshPendingBadges() {
   if (!authStore.isAdminLoggedIn) {
@@ -89,6 +120,7 @@ watch(
   () => authStore.isAdminLoggedIn,
   (loggedIn) => {
     if (loggedIn) {
+      void syncAdminIdentity()
       void refreshPendingBadges()
     } else {
       pendingMcpCount.value = 0
@@ -100,6 +132,7 @@ watch(
 onMounted(() => {
   window.addEventListener('rgone:admin-badges-refresh', handleBadgesRefreshEvent)
   if (authStore.isAdminLoggedIn) {
+    void syncAdminIdentity()
     void refreshPendingBadges()
   }
 })
@@ -214,7 +247,7 @@ function handleLogout() {
           </button>
           <div class="admin-user-pill">
             <ShieldAlert :size="16" style="color: var(--md-sys-color-primary)" />
-            <span>超级管理员：{{ authStore.adminUsername || 'admin' }}</span>
+            <span>{{ adminRoleLabel }}：{{ authStore.adminDisplayName || authStore.adminUsername || 'admin' }}</span>
           </div>
           <button class="logout-btn md-state-layer" title="退出管理账号" @click="handleLogout">
             <LogOut :size="16" />

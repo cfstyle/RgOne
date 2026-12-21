@@ -19,6 +19,7 @@ class Article(Base):
     is_pinned = Column(Boolean, default=False, nullable=False, comment="是否置顶推荐")
     is_published = Column(Boolean, default=True, nullable=False, comment="是否正式发布")
     review_status = Column(String(32), default="published", nullable=False, comment="审核状态（pending/published/rejected）")
+    reviewed_by = Column(String(64), nullable=True, comment="审核人账号/工号")
     review_comment = Column(Text, nullable=True, comment="审核意见")
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

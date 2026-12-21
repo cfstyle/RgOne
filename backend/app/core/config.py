@@ -50,9 +50,12 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./data/app.db"
     DEPLOYMENT_DATA_DIR: Optional[Path] = None
 
-    # 初始化管理员
+    # 初始化管理员与后台安全配置
     INIT_ADMIN_USERNAME: str = "admin"
     INIT_ADMIN_PASSWORD: str = "Admin@RgOne2026"
+    ADMIN_BOOTSTRAP_EMP_NOS: str = ""  # 逗号分隔工号白名单，启动/登录时自动确保拥有 super_admin 权限
+    ADMIN_PASSWORD_LOGIN_ENABLED: bool = True  # 本地应急 admin 密码登录开关（break-glass）
+    TRUSTED_PROXY_IPS: str = "127.0.0.1,::1,172.16.0.0/12"  # 可信反代来源（支持 IP/CIDR）
 
     # new-api 网关配置
     NEW_API_BASE_URL: str = "http://30.20.4.144:3001"

@@ -14,6 +14,7 @@ import {
 } from 'lucide-vue-next'
 import { AdaptiveModal, MdButton, MdDrawer, MdSwitch, useToast } from '@/components/m3'
 import { api } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 import { formatBeijingTime } from '@/utils/datetime'
 import {
   createAdminGrant,
@@ -36,6 +37,8 @@ interface EmployeeItem {
   hub_sync_status?: string | null
   has_token?: boolean
   token_status?: string | null
+  admin_role?: 'super_admin' | 'operator' | 'auditor' | null
+  admin_is_active?: boolean
   created_at?: string
   updated_at?: string
 }
@@ -254,6 +257,33 @@ onMounted(() => {
 })
 
 const toast = useToast()
+const authStore = useAuthStore()
+const roleUpdatingEmpId = ref<number | null>(null)
+
+function getAdminRoleLabel(role?: string | null): string {
+  if (role === 'super_admin') return 'super_admin'
+  if (role === 'operator') return 'operator'
+  if (role === 'auditor') return 'auditor'
+  return '无权限'
+}
+
+async function handleChangeAdminRole(emp: EmployeeItem, nextValue: string) {
+  const targetRole = (nextValue || 'none') as 'none' | 'auditor' | 'operator' | 'super_admin'
+  roleUpdatingEmpId.value = emp.id
+  try {
+    const res = await api.updateEmployeeAdminRole(emp.id, targetRole)
+    emp.admin_role = (res.admin_role as EmployeeItem['admin_role']) || null
+    emp.admin_is_active = Boolean(res.admin_role)
+    toast.success(`已更新 ${emp.name} (${emp.emp_no}) 后台授权为：${getAdminRoleLabel(res.admin_role)}`)
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '更新后台授权失败'
+    toast.error(msg)
+    await loadList()
+  } finally {
+    roleUpdatingEmpId.value = null
+  }
+}
+
 const mcpDrawerVisible = ref(false)
 const mcpTargetEmployee = ref<EmployeeItem | null>(null)
 const mcpPermissions = ref<UserMcpPermissionsResponse | null>(null)
@@ -386,6 +416,7 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
             <th>岗位</th>
             <th>手机尾号</th>
             <th>白名单状态</th>
+            <th>后台授权</th>
             <th>是否已领 Key</th>
             <th>录入时间</th>
             <th style="text-align: right">操作</th>
@@ -393,7 +424,7 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
         </thead>
         <tbody>
           <tr v-if="employees.length === 0">
-            <td colspan="10" class="empty-cell">未找到员工名单数据</td>
+            <td colspan="11" class="empty-cell">未找到员工名单数据</td>
           </tr>
           <tr v-for="emp in employees" :key="emp.id">
             <td class="mono font-bold">{{ emp.emp_no }}</td>
@@ -405,6 +436,24 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
             <td>
               <span class="status-pill" :class="{ active: emp.is_active }">
                 {{ emp.is_active ? '有效' : '已停用' }}
+              </span>
+            </td>
+            <td>
+              <select
+                v-if="authStore.isSuperAdmin"
+                class="role-select"
+                :class="`role-${emp.admin_role || 'none'}`"
+                :value="emp.admin_role || 'none'"
+                :disabled="roleUpdatingEmpId === emp.id || (!emp.is_active && !emp.admin_role)"
+                @change="handleChangeAdminRole(emp, ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="none">无后台权限</option>
+                <option value="auditor">auditor（只读审计）</option>
+                <option value="operator">operator（运维审批）</option>
+                <option value="super_admin">super_admin（超管）</option>
+              </select>
+              <span v-else class="status-pill" :class="{ active: !!emp.admin_role }">
+                {{ getAdminRoleLabel(emp.admin_role) }}
               </span>
             </td>
             <td>
@@ -1132,6 +1181,43 @@ async function handleRevokeToolInDrawer(tool: UserMcpToolPermission) {
 
 .rotating {
   animation: spin 1s linear infinite;
+}
+
+.role-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.role-select.role-super_admin {
+  border-color: rgba(124, 58, 237, 0.45);
+  background: rgba(124, 58, 237, 0.1);
+  color: #6d28d9;
+  font-weight: 600;
+}
+
+.role-select.role-operator {
+  border-color: rgba(14, 165, 233, 0.45);
+  background: rgba(14, 165, 233, 0.1);
+  color: #0369a1;
+  font-weight: 600;
+}
+
+.role-select.role-auditor {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.1);
+  color: #047857;
+  font-weight: 600;
+}
+
+.role-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 @keyframes spin {

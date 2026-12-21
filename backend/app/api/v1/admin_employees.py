@@ -2,17 +2,23 @@ from __future__ import annotations
 import csv
 import io
 from typing import Dict, List, Optional
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 import openpyxl
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.datetime_utils import to_utc_iso
-from backend.app.api.deps import get_current_admin
+from backend.app.api.deps import (
+    get_current_admin,
+    is_admin_record_effective,
+    require_operator_or_super,
+    require_super_admin,
+)
 from backend.app.models.employee import Employee
-from backend.app.models.admin_user import AdminUser
+from backend.app.models.admin_user import ADMIN_ROLES, AdminUser, normalize_admin_role
 from backend.app.models.token import UserToken
+from backend.app.services.audit_service import AuditService
 from backend.app.services.hub_client import CapabilityHubClient
 from backend.app.services.new_api_client import new_api_client
 from backend.app.services.oa_user_sync_service import (
@@ -55,6 +61,23 @@ class EmployeeUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
+class EmployeeAdminRoleUpdate(BaseModel):
+    role: Optional[str] = Field(None, description="null/'none' 撤销后台权限，或 auditor / operator / super_admin")
+
+
+def _count_effective_super_admins(db: Session, exclude_emp_no: Optional[str] = None) -> int:
+    rows = db.query(AdminUser).filter(AdminUser.is_active.is_(True)).all()
+    count = 0
+    for row in rows:
+        if normalize_admin_role(row.role) != "super_admin":
+            continue
+        if exclude_emp_no and row.emp_no == exclude_emp_no:
+            continue
+        if is_admin_record_effective(db, row):
+            count += 1
+    return count
+
+
 def _normalize_optional_str(val: Optional[str]) -> Optional[str]:
     if val is None:
         return None
@@ -87,8 +110,16 @@ def list_employees(
     total = query.count()
     records = query.order_by(Employee.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
 
+    emp_nos = [r.emp_no for r in records if r.emp_no]
+    admin_map: Dict[str, AdminUser] = {}
+    if emp_nos:
+        for adm in db.query(AdminUser).filter(AdminUser.emp_no.in_(emp_nos)).all():
+            if adm.emp_no:
+                admin_map[adm.emp_no] = adm
+
     items = []
     for r in records:
+        adm = admin_map.get(r.emp_no)
         items.append({
             "id": r.id,
             "emp_no": r.emp_no,
@@ -103,6 +134,8 @@ def list_employees(
             "has_token": r.token is not None,
             "token_id": r.token.id if r.token else None,
             "token_status": r.token.status if r.token else None,
+            "admin_role": normalize_admin_role(adm.role) if (adm and adm.is_active) else None,
+            "admin_is_active": bool(adm.is_active) if adm else False,
             "created_at": to_utc_iso(r.created_at),
         })
 
@@ -118,7 +151,8 @@ def list_employees(
 @router.post("", summary="单条新增员工")
 def create_employee(
     emp_data: EmployeeCreate,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     emp_no = emp_data.emp_no.strip()
@@ -137,17 +171,115 @@ def create_employee(
         is_active=emp_data.is_active
     )
     db.add(new_emp)
+    db.flush()
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="employee.create",
+        category="config",
+        target_type="employee",
+        target_id=new_emp.emp_no,
+        target_name=new_emp.name,
+        detail={"department": new_emp.department, "is_active": new_emp.is_active},
+        request=request,
+    )
     db.commit()
     db.refresh(new_emp)
 
     return {"success": True, "message": "员工已新增", "id": new_emp.id}
 
 
+@router.put("/{emp_id}/admin-role", summary="一键授权/切换员工 One Console 后台角色（仅 super_admin）")
+def update_employee_admin_role(
+    emp_id: int,
+    body: EmployeeAdminRoleUpdate,
+    request: Request,
+    admin: AdminUser = Depends(require_super_admin),
+    db: Session = Depends(get_db),
+):
+    emp = db.query(Employee).filter(Employee.id == emp_id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="员工记录未找到")
+
+    raw_role = (body.role or "").strip().lower()
+    target_role: Optional[str] = None if raw_role in ("", "none", "null") else raw_role
+    if target_role is not None and target_role not in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"无效角色: {body.role}，仅允许 none / auditor / operator / super_admin",
+        )
+
+    if target_role is not None and not emp.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="已停用员工不可授予后台权限",
+        )
+
+    existing = db.query(AdminUser).filter(
+        (AdminUser.emp_no == emp.emp_no) | (AdminUser.username == emp.emp_no)
+    ).first()
+    before_role = normalize_admin_role(existing.role) if (existing and existing.is_active) else None
+
+    if (
+        before_role == "super_admin"
+        and target_role != "super_admin"
+        and _count_effective_super_admins(db, exclude_emp_no=emp.emp_no) == 0
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="不能撤销或降级最后一个活跃的 super_admin，以免后台锁死",
+        )
+
+    if target_role is None:
+        if existing:
+            existing.is_active = False
+    else:
+        if existing:
+            existing.username = emp.emp_no
+            existing.emp_no = emp.emp_no
+            existing.display_name = emp.name or emp.emp_no
+            existing.password_hash = ""
+            existing.role = target_role
+            existing.is_active = True
+        else:
+            db.add(
+                AdminUser(
+                    username=emp.emp_no,
+                    emp_no=emp.emp_no,
+                    display_name=emp.name or emp.emp_no,
+                    password_hash="",
+                    role=target_role,
+                    is_active=True,
+                )
+            )
+
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="admin_user.role.update",
+        category="security",
+        target_type="employee",
+        target_id=emp.emp_no,
+        target_name=emp.name,
+        detail={"before_role": before_role, "after_role": target_role},
+        request=request,
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "message": "后台授权已更新",
+        "emp_no": emp.emp_no,
+        "admin_role": target_role,
+    }
+
+
 @router.put("/{emp_id}", summary="修改员工信息")
 async def update_employee(
     emp_id: int,
     emp_data: EmployeeUpdate,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     emp = db.query(Employee).filter(Employee.id == emp_id).first()
@@ -156,8 +288,23 @@ async def update_employee(
 
     updates = emp_data.model_dump(exclude_unset=True)
     status_warning = ""
+    before_active = bool(emp.is_active)
 
-    # 状态变更与网关联动
+    if updates.get("is_active") is False and emp.is_active is True:
+        bound_admin = db.query(AdminUser).filter(
+            AdminUser.emp_no == emp.emp_no,
+            AdminUser.is_active.is_(True),
+        ).first()
+        if (
+            bound_admin
+            and normalize_admin_role(bound_admin.role) == "super_admin"
+            and _count_effective_super_admins(db, exclude_emp_no=emp.emp_no) == 0
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="不能停用最后一个活跃的 super_admin 对应员工",
+            )
+
     if "is_active" in updates:
         target_active = updates["is_active"]
         if target_active is False and emp.is_active is True:
@@ -165,14 +312,12 @@ async def update_employee(
             if cascade_warnings:
                 status_warning = "".join(f"；但{w}" for w in cascade_warnings)
         elif target_active is True and emp.is_active is False:
-            # 显式复职员工：联动恢复网关 Token
             if emp.token and emp.token.new_api_token_id and emp.token.status in ("disabled", "gateway_disable_pending"):
                 try:
                     await new_api_client.update_token_status(emp.token.new_api_token_id, 1)
                     emp.token.status = "active"
                 except Exception as e:
                     status_warning = f"；但网关恢复启用失败 ({str(e)})"
-            # 联动 Capability Hub 恢复员工身份状态
             hub_ok, hub_msg = await CapabilityHubClient.sync_employee_status(
                 emp.emp_no, is_active=True, reason="employee_restored"
             )
@@ -189,6 +334,17 @@ async def update_employee(
             v = v.strip()
         setattr(emp, k, v)
 
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="employee.update",
+        category="security" if ("is_active" in updates and updates["is_active"] != before_active) else "config",
+        target_type="employee",
+        target_id=emp.emp_no,
+        target_name=emp.name,
+        detail={"updates": updates, "before_is_active": before_active, "warning": status_warning},
+        request=request,
+    )
     db.commit()
     msg = "员工信息已修改" + status_warning
     return {"success": True, "message": msg}
@@ -197,7 +353,8 @@ async def update_employee(
 @router.post("/{emp_id}/retry-hub-sync", summary="重试同步员工状态至 Capability Hub")
 async def retry_hub_sync(
     emp_id: int,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     emp = db.query(Employee).filter(Employee.id == emp_id).first()
@@ -213,6 +370,17 @@ async def retry_hub_sync(
         raise HTTPException(status_code=502, detail=f"能力中心同步失败: {hub_msg}")
 
     emp.hub_sync_status = "synced"
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="employee.retry_hub_sync",
+        category="security",
+        target_type="employee",
+        target_id=emp.emp_no,
+        target_name=emp.name,
+        detail={"is_active": bool(emp.is_active)},
+        request=request,
+    )
     db.commit()
     return {"success": True, "message": "能力中心状态同步成功"}
 
@@ -220,7 +388,8 @@ async def retry_hub_sync(
 @router.post("/{emp_id}/retry-disable-token", summary="重试吊销/禁用停用员工的网关 Token")
 async def retry_disable_employee_token(
     emp_id: int,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     emp = db.query(Employee).filter(Employee.id == emp_id).first()
@@ -234,6 +403,16 @@ async def retry_disable_employee_token(
     try:
         await new_api_client.update_token_status(emp.token.new_api_token_id, 2)
         emp.token.status = "disabled"
+        AuditService.record_admin_action(
+            db,
+            admin,
+            action="employee.retry_disable_token",
+            category="security",
+            target_type="employee",
+            target_id=emp.emp_no,
+            target_name=emp.name,
+            request=request,
+        )
         db.commit()
         return {"success": True, "message": "网关 Token 已成功禁用"}
     except Exception as e:
@@ -243,14 +422,28 @@ async def retry_disable_employee_token(
 @router.delete("/{emp_id}", summary="删除员工")
 async def delete_employee(
     emp_id: int,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     emp = db.query(Employee).filter(Employee.id == emp_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="员工记录未找到")
 
-    # 安全检查：若有网关 Token，必须先成功吊销网关上的 Token，严禁残留孤儿 Token
+    bound_admin = db.query(AdminUser).filter(
+        AdminUser.emp_no == emp.emp_no,
+        AdminUser.is_active.is_(True),
+    ).first()
+    if (
+        bound_admin
+        and normalize_admin_role(bound_admin.role) == "super_admin"
+        and _count_effective_super_admins(db, exclude_emp_no=emp.emp_no) == 0
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="不能删除最后一个活跃的 super_admin 对应员工",
+        )
+
     if emp.token and emp.token.new_api_token_id:
         try:
             await new_api_client.delete_token(emp.token.new_api_token_id)
@@ -260,7 +453,6 @@ async def delete_employee(
                 detail=f"网关关联 Token 吊销失败，已中止删除以防止残留孤儿 Token: {str(e)}"
             )
 
-    # 若已对接能力中心，删除前同步吊销其 Hub 凭证
     hub_ok, hub_msg = await CapabilityHubClient.sync_employee_status(
         emp.emp_no, is_active=False, reason="employee_deleted"
     )
@@ -270,7 +462,21 @@ async def delete_employee(
             detail=f"能力中心凭证吊销失败，已中止删除以防止残留权限: {hub_msg}"
         )
 
+    emp_no_snap = emp.emp_no
+    emp_name_snap = emp.name
+    if bound_admin:
+        bound_admin.is_active = False
     db.delete(emp)
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="employee.delete",
+        category="security",
+        target_type="employee",
+        target_id=emp_no_snap,
+        target_name=emp_name_snap,
+        request=request,
+    )
     db.commit()
     return {"success": True, "message": "员工及关联网关凭证已彻底删除"}
 
@@ -311,8 +517,9 @@ def download_import_template(admin: AdminUser = Depends(get_current_admin)):
 
 @router.post("/import", summary="批量导入员工白名单 (支持 .xlsx 与 .csv)")
 async def import_employees(
+    request: Request,
     file: UploadFile = File(...),
-    admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     """
@@ -395,6 +602,21 @@ async def import_employees(
             db.add(new_emp)
             created_count += 1
 
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="employee.import",
+        category="config",
+        target_type="employee_batch",
+        target_name=filename,
+        detail={
+            "filename": filename,
+            "created": created_count,
+            "updated": updated_count,
+            "skipped": skipped_count,
+        },
+        request=request,
+    )
     db.commit()
 
     return {
@@ -449,7 +671,8 @@ def _resolve_import_columns(header_row: List[str]) -> Dict[str, Optional[int]]:
 
 @router.post("/sync-oa", summary="手动触发 OA 人员组织增量同步")
 async def trigger_oa_sync(
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db),
 ):
     api_url = get_oa_user_sync_api(db)
@@ -460,12 +683,33 @@ async def trigger_oa_sync(
         )
     try:
         result = await sync_employees_from_oa(db=db)
+        AuditService.record_admin_action(
+            db,
+            admin,
+            action="employee.oa_sync",
+            category="config",
+            target_type="oa_sync",
+            detail=result,
+            request=request,
+            detached=True,
+        )
         return {
             "success": True,
             "message": f"OA 同步完成：拉取 {result['fetched']} 条，更新 {result['updated']} 人，停用 {result['deactivated']} 人",
             "data": result,
         }
     except Exception as e:
+        AuditService.record_admin_action(
+            db,
+            admin,
+            action="employee.oa_sync",
+            category="config",
+            result="failed",
+            target_type="oa_sync",
+            request=request,
+            error_reason=str(e),
+            detached=True,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"OA 人员同步失败: {str(e)}",

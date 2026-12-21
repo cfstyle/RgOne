@@ -4,14 +4,15 @@ import os
 import uuid
 from pathlib import Path
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile, File, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile, File, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.datetime_utils import to_utc_iso
-from backend.app.api.deps import get_current_admin
+from backend.app.api.deps import get_current_admin, require_operator_or_super
+from backend.app.services.audit_service import AuditService
 from backend.app.models.shared_file import SharedFile
 from backend.app.models.admin_user import AdminUser
 
@@ -122,13 +123,14 @@ def stream_shared_file(file_id: int, db: Session = Depends(get_db)):
 
 @router.post("/admin/files/upload", summary="管理员分块流式上传资料/安装包")
 async def upload_shared_file(
+    request: Request,
     file: UploadFile = File(...),
     category: str = Form("installer"),
     title: str = Form(...),
     version: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
     is_recommended: bool = Form(False),
-    admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     """
@@ -192,6 +194,18 @@ async def upload_shared_file(
         is_recommended=is_recommended,
     )
     db.add(new_file)
+    db.flush()
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="file.upload",
+        category="content",
+        target_type="shared_file",
+        target_id=str(new_file.id),
+        target_name=new_file.title,
+        detail={"category": category, "original_filename": orig_name, "file_size": total_size},
+        request=request,
+    )
     db.commit()
     db.refresh(new_file)
 
@@ -212,7 +226,8 @@ async def upload_shared_file(
 def update_shared_file(
     file_id: int,
     meta: FileMetadataUpdate,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     """更新文件标题、分类、版本、描述或主推标记"""
@@ -236,6 +251,17 @@ def update_shared_file(
     for k, v in updates.items():
         setattr(rec, k, v)
 
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="file.update",
+        category="content",
+        target_type="shared_file",
+        target_id=str(rec.id),
+        target_name=rec.title,
+        detail={"updates": updates},
+        request=request,
+    )
     db.commit()
     db.refresh(rec)
     return {"success": True, "message": "元数据已更新", "data": {"id": rec.id}}
@@ -244,7 +270,8 @@ def update_shared_file(
 @router.delete("/admin/files/{file_id}", summary="删除资料并同步清理磁盘文件")
 def delete_shared_file(
     file_id: int,
-    admin: AdminUser = Depends(get_current_admin),
+    request: Request,
+    admin: AdminUser = Depends(require_operator_or_super),
     db: Session = Depends(get_db)
 ):
     """物理删除磁盘上的文件并移除数据库记录"""
@@ -259,6 +286,17 @@ def delete_shared_file(
         except Exception:
             pass
 
+    title_snap = rec.title
     db.delete(rec)
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="file.delete",
+        category="content",
+        target_type="shared_file",
+        target_id=str(file_id),
+        target_name=title_snap,
+        request=request,
+    )
     db.commit()
     return {"success": True, "message": "文件及元数据已彻底删除"}

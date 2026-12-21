@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useToast } from '@/composables/useToast'
 
+export type AdminRole = 'super_admin' | 'operator' | 'auditor' | ''
+
 export const useAuthStore = defineStore('auth', () => {
   const empToken = ref(localStorage.getItem('rgone_emp_token') || '')
   const empNo = ref(localStorage.getItem('rgone_emp_no') || '')
@@ -9,6 +11,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   const adminToken = ref(localStorage.getItem('rgone_admin_token') || '')
   const adminUsername = ref(localStorage.getItem('rgone_admin_username') || '')
+  const adminRole = ref<AdminRole>((localStorage.getItem('rgone_admin_role') as AdminRole) || '')
+  const adminDisplayName = ref(localStorage.getItem('rgone_admin_display_name') || '')
 
   const loginModalVisible = ref(false)
   const loginModalMode = ref<'employee' | 'admin'>('employee')
@@ -17,6 +21,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isEmployeeLoggedIn = computed(() => !!empToken.value)
   const isAdminLoggedIn = computed(() => !!adminToken.value)
+  const isSuperAdmin = computed(() => adminRole.value === 'super_admin')
+  const isAuditor = computed(() => adminRole.value === 'auditor')
+  const canViewAuditLogs = computed(() => adminRole.value === 'super_admin' || adminRole.value === 'auditor')
 
   function openLoginModal(mode: 'employee' | 'admin' = 'employee') {
     loginModalMode.value = mode
@@ -73,18 +80,43 @@ export const useAuthStore = defineStore('auth', () => {
     }, 1000)
   }
 
-  function setAdminAuth(token: string, username: string) {
+  function setAdminAuth(token: string, username: string, role: AdminRole = '', displayName = '') {
     adminToken.value = token
     adminUsername.value = username
+    adminRole.value = role
+    adminDisplayName.value = displayName || username
     localStorage.setItem('rgone_admin_token', token)
     localStorage.setItem('rgone_admin_username', username)
+    if (role) {
+      localStorage.setItem('rgone_admin_role', role)
+    } else {
+      localStorage.removeItem('rgone_admin_role')
+    }
+    if (displayName || username) {
+      localStorage.setItem('rgone_admin_display_name', displayName || username)
+    }
+  }
+
+  function setAdminMeta(role: AdminRole, displayName = '') {
+    adminRole.value = role
+    if (role) {
+      localStorage.setItem('rgone_admin_role', role)
+    }
+    if (displayName) {
+      adminDisplayName.value = displayName
+      localStorage.setItem('rgone_admin_display_name', displayName)
+    }
   }
 
   function logoutAdmin() {
     adminToken.value = ''
     adminUsername.value = ''
+    adminRole.value = ''
+    adminDisplayName.value = ''
     localStorage.removeItem('rgone_admin_token')
     localStorage.removeItem('rgone_admin_username')
+    localStorage.removeItem('rgone_admin_role')
+    localStorage.removeItem('rgone_admin_display_name')
   }
 
   return {
@@ -93,17 +125,23 @@ export const useAuthStore = defineStore('auth', () => {
     empName,
     adminToken,
     adminUsername,
+    adminRole,
+    adminDisplayName,
     loginModalVisible,
     loginModalMode,
     isHandlingUnauthorized,
     isEmployeeLoggedIn,
     isAdminLoggedIn,
+    isSuperAdmin,
+    isAuditor,
+    canViewAuditLogs,
     openLoginModal,
     closeLoginModal,
     setEmployeeAuth,
     logoutEmployee,
     handleSessionExpired,
     setAdminAuth,
+    setAdminMeta,
     logoutAdmin,
   }
 })

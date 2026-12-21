@@ -3,12 +3,13 @@ from __future__ import annotations
 import logging
 from typing import Annotated, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import case
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import get_current_admin, get_current_employee
+from backend.app.api.deps import get_current_admin, get_current_employee, require_operator_or_super
+from backend.app.services.audit_service import AuditService
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.datetime_utils import to_utc_iso
@@ -127,16 +128,29 @@ def list_feedback_admin(
 def update_feedback_admin(
     feedback_id: int,
     payload: FeedbackAdminUpdate,
+    request: Request,
     db: Session = Depends(get_db),
-    _admin: AdminUser = Depends(get_current_admin),
+    admin: AdminUser = Depends(require_operator_or_super),
 ):
     record = db.query(UserFeedback).filter(UserFeedback.id == feedback_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="反馈记录不存在")
+    before_status = record.status
     if payload.status is not None:
         record.status = payload.status
     if payload.admin_note is not None:
         record.admin_note = payload.admin_note.strip() or None
+    AuditService.record_admin_action(
+        db,
+        admin,
+        action="feedback.update",
+        category="content",
+        target_type="feedback",
+        target_id=str(record.id),
+        target_name=record.emp_no,
+        detail={"before_status": before_status, "after_status": record.status, "admin_note": record.admin_note},
+        request=request,
+    )
     db.commit()
     db.refresh(record)
     return {"success": True, "item": _serialize_feedback(record)}
