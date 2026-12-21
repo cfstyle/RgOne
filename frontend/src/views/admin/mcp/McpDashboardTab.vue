@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Activity,
   AlertTriangle,
@@ -10,13 +10,12 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
-  Server,
-  Upload,
   Users,
   Wrench,
 } from 'lucide-vue-next'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
+import { init as initChart } from '@/components/workbench/usageCharts'
 import EmployeeAnalyticsDrawer from '@/views/admin/EmployeeAnalyticsDrawer.vue'
 import { api } from '@/api'
 import {
@@ -26,6 +25,7 @@ import {
   getServices,
   isMcpEngineUnavailable,
 } from '@/api/mcp'
+import { useThemeStore } from '@/stores/theme'
 import { formatBeijingTime } from '@/utils/datetime'
 import type {
   DashboardSummary,
@@ -48,6 +48,8 @@ const emit = defineEmits<{
   (e: 'engine-error', message: string): void
 }>()
 
+const themeStore = useThemeStore()
+
 const rangeOptions: Array<{ value: McpAnalyticsRange; label: string }> = [
   { value: 'today', label: '今日' },
   { value: '7d', label: '近 7 天' },
@@ -64,8 +66,18 @@ const nameMap = ref<Record<string, string>>({})
 const drawerVisible = ref(false)
 const drawerEmpNo = ref('')
 
+const trendChartEl = ref<HTMLElement | null>(null)
+let chartInstance: ReturnType<typeof initChart> | null = null
+let resizeObserver: ResizeObserver | null = null
 let abortController: AbortController | null = null
+
 const numFmt = new Intl.NumberFormat('zh-CN')
+
+function readCssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return val || fallback
+}
 
 function displayName(empNo: string): string {
   return nameMap.value[empNo] || empNo
@@ -91,15 +103,106 @@ function riskTone(level?: string): string {
   return 'risk-l0'
 }
 
-const maxDailyCalls = computed(() =>
-  Math.max(...(analytics.value?.daily_trend || []).map((d) => d.total_calls), 1)
+const totalAnomalyCount = computed(() => analytics.value?.summary.failed_calls ?? 0)
+
+const errorTotal = computed(() =>
+  Math.max((analytics.value?.error_breakdown || []).reduce((sum, item) => sum + item.count, 0), 1)
 )
 
-const totalAnomalyCount = computed(() => {
-  const s = analytics.value?.summary
-  if (!s) return 0
-  return s.failed_calls
-})
+function renderTrendChart() {
+  if (!trendChartEl.value) return
+  if (!chartInstance) {
+    chartInstance = initChart(trendChartEl.value)
+  }
+
+  const points = analytics.value?.daily_trend || []
+  const dates = points.map((p) => p.date.slice(5))
+  const isDark = themeStore.isDark
+
+  const primaryColor = readCssVar('--md-sys-color-primary', isDark ? '#93B4FF' : '#3B5998')
+  const errorColor = isDark ? '#E57373' : '#D9534F'
+  const textColor = readCssVar('--md-sys-color-on-surface-variant', isDark ? '#A8B0BD' : '#5F6368')
+  const surfaceColor = readCssVar('--md-sys-color-surface', isDark ? '#1E2024' : '#FFFFFF')
+  const borderColor = readCssVar('--md-sys-color-outline-variant', isDark ? '#343840' : '#E2E5EB')
+  const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)'
+
+  chartInstance.setOption(
+    {
+      animationDuration: 300,
+      grid: { left: 42, right: 16, top: 28, bottom: 26 },
+      legend: {
+        top: 0,
+        right: 4,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: textColor, fontSize: 12 },
+        data: ['正常调用', '异常/被拒'],
+      },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)' } },
+        backgroundColor: surfaceColor,
+        borderColor,
+        borderWidth: 1,
+        textStyle: { color: readCssVar('--md-sys-color-on-surface', isDark ? '#E6E9EE' : '#1F2329'), fontSize: 12 },
+        formatter(params: unknown) {
+          const list = Array.isArray(params) ? params : []
+          const idx = (list[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0
+          const pt = points[idx]
+          if (!pt) return ''
+          const rate = pt.total_calls > 0 ? ((pt.success_calls / pt.total_calls) * 100).toFixed(1) : '0.0'
+          return [
+            `<div style="font-weight:600;margin-bottom:6px;">${pt.date}</div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;"><span>正常调用</span><b>${numFmt.format(pt.success_calls)}</b></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;"><span>异常合计</span><b style="color:${errorColor}">${numFmt.format(pt.failed_calls)}</b></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;"><span>其中被拒</span><b>${numFmt.format(pt.rejected_calls)}</b></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:4px;padding-top:4px;border-top:1px solid ${borderColor}"><span>成功率</span><b>${rate}%</b></div>`,
+          ].join('')
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        axisLine: { lineStyle: { color: borderColor } },
+        axisTick: { show: false },
+        axisLabel: { color: textColor, fontSize: 11, hideOverlap: true },
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
+        axisLabel: { color: textColor, fontSize: 11 },
+      },
+      series: [
+        {
+          name: '正常调用',
+          type: 'bar',
+          stack: 'calls',
+          barMaxWidth: 26,
+          itemStyle: {
+            color: primaryColor,
+            opacity: isDark ? 0.85 : 0.88,
+            borderRadius: [0, 0, 0, 0],
+          },
+          data: points.map((p) => p.success_calls),
+        },
+        {
+          name: '异常/被拒',
+          type: 'bar',
+          stack: 'calls',
+          barMaxWidth: 26,
+          itemStyle: {
+            color: errorColor,
+            opacity: 0.9,
+            borderRadius: [3, 3, 0, 0],
+          },
+          data: points.map((p) => p.failed_calls),
+        },
+      ],
+    },
+    true
+  )
+}
 
 function openEmployeeDrawer(empNo: string) {
   if (!empNo) return
@@ -134,6 +237,8 @@ async function loadData() {
     if (sumRes) summary.value = sumRes
     services.value = svcRes
     nameMap.value = mapRes || {}
+    await nextTick()
+    renderTrendChart()
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'AbortError') return
     const msg = getMcpErrorMessage(err, '获取 MCP 全景指标失败')
@@ -145,12 +250,29 @@ async function loadData() {
   }
 }
 
+watch(
+  () => themeStore.isDark,
+  () => {
+    void nextTick(() => renderTrendChart())
+  }
+)
+
 onMounted(() => {
+  if (trendChartEl.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      chartInstance?.resize()
+    })
+    resizeObserver.observe(trendChartEl.value)
+  }
   void loadData()
 })
 
 onBeforeUnmount(() => {
   if (abortController) abortController.abort()
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  chartInstance?.dispose()
+  chartInstance = null
 })
 </script>
 
@@ -159,7 +281,7 @@ onBeforeUnmount(() => {
     <div class="tab-toolbar">
       <div>
         <h2 class="tab-title">MCP 工具全景看板</h2>
-        <p class="tab-subtitle">按北京时间聚合工具调用热度、活跃人员、异常状态分布，支持一键下钻单员工 360° 全景画像</p>
+        <p class="tab-subtitle">按北京时间聚合工具调用热度、活跃人员与异常状态分布，支持下钻单员工全景画像</p>
       </div>
       <div class="toolbar-btns">
         <div class="range-group" role="group" aria-label="统计周期">
@@ -184,62 +306,64 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 6 个核心 KPI 卡 -->
+    <!-- 6 个 M3 克制单色 KPI 卡 -->
     <div class="kpi-grid-6">
-      <MdCard variant="elevated">
+      <MdCard variant="elevated" class="kpi-card">
         <div class="kpi-card-body">
-          <div class="kpi-icon tone-primary"><Activity :size="18" /></div>
-          <div>
+          <div class="kpi-icon"><Activity :size="17" /></div>
+          <div class="kpi-text">
             <div class="kpi-value">{{ loading ? '—' : numFmt.format(analytics?.summary.total_calls ?? 0) }}</div>
             <div class="kpi-label">总调用次数</div>
           </div>
         </div>
       </MdCard>
 
-      <MdCard variant="elevated">
+      <MdCard variant="elevated" class="kpi-card">
         <div class="kpi-card-body">
-          <div class="kpi-icon tone-secondary"><Users :size="18" /></div>
-          <div>
+          <div class="kpi-icon"><Users :size="17" /></div>
+          <div class="kpi-text">
             <div class="kpi-value">{{ loading ? '—' : numFmt.format(analytics?.summary.active_users ?? 0) }}</div>
             <div class="kpi-label">活跃人数</div>
           </div>
         </div>
       </MdCard>
 
-      <MdCard variant="elevated">
+      <MdCard variant="elevated" class="kpi-card">
         <div class="kpi-card-body">
-          <div class="kpi-icon tone-primary"><Wrench :size="18" /></div>
-          <div>
+          <div class="kpi-icon"><Wrench :size="17" /></div>
+          <div class="kpi-text">
             <div class="kpi-value">{{ loading ? '—' : numFmt.format(analytics?.summary.active_tools ?? 0) }}</div>
-            <div class="kpi-label">被调用工具（注册 {{ summary?.tools_total ?? 0 }}）</div>
+            <div class="kpi-label">活跃工具 · 共 {{ summary?.tools_total ?? 0 }}</div>
           </div>
         </div>
       </MdCard>
 
-      <MdCard variant="elevated">
+      <MdCard variant="elevated" class="kpi-card">
         <div class="kpi-card-body">
-          <div class="kpi-icon tone-success"><CheckCircle2 :size="18" /></div>
-          <div>
+          <div class="kpi-icon"><CheckCircle2 :size="17" /></div>
+          <div class="kpi-text">
             <div class="kpi-value">{{ loading ? '—' : `${analytics?.summary.success_rate ?? 0}%` }}</div>
-            <div class="kpi-label">成功率</div>
+            <div class="kpi-label">调用成功率</div>
           </div>
         </div>
       </MdCard>
 
-      <MdCard variant="elevated">
+      <MdCard variant="elevated" class="kpi-card">
         <div class="kpi-card-body">
-          <div class="kpi-icon tone-error"><AlertTriangle :size="18" /></div>
-          <div>
-            <div class="kpi-value">{{ loading ? '—' : numFmt.format(totalAnomalyCount) }}</div>
-            <div class="kpi-label">失败/异常（被拒 {{ numFmt.format(analytics?.summary.rejected_calls ?? 0) }}）</div>
+          <div class="kpi-icon"><AlertTriangle :size="17" /></div>
+          <div class="kpi-text">
+            <div class="kpi-value" :class="{ 'val-error': totalAnomalyCount > 0 }">
+              {{ loading ? '—' : numFmt.format(totalAnomalyCount) }}
+            </div>
+            <div class="kpi-label">异常 · 被拒 {{ numFmt.format(analytics?.summary.rejected_calls ?? 0) }}</div>
           </div>
         </div>
       </MdCard>
 
-      <MdCard variant="elevated">
+      <MdCard variant="elevated" class="kpi-card">
         <div class="kpi-card-body">
-          <div class="kpi-icon tone-secondary"><Clock :size="18" /></div>
-          <div>
+          <div class="kpi-icon"><Clock :size="17" /></div>
+          <div class="kpi-text">
             <div class="kpi-value">{{ loading ? '—' : `${analytics?.summary.avg_latency_ms ?? 0}` }}</div>
             <div class="kpi-label">平均耗时 (ms)</div>
           </div>
@@ -247,82 +371,52 @@ onBeforeUnmount(() => {
       </MdCard>
     </div>
 
-    <!-- 趋势图 + 异常状态分布 / 快捷入口 -->
+    <!-- ECharts 6 趋势图 + 异常状态进度条列表 -->
     <div class="dashboard-split">
       <MdCard variant="elevated">
         <div class="panel-header">
           <div>
             <h3>每日调用与异常趋势</h3>
-            <p class="panel-sub">正常调用与失败/被拒调用对比（北京时间）</p>
-          </div>
-          <div class="legend">
-            <span><i class="dot ok"></i>正常</span>
-            <span><i class="dot err"></i>异常/被拒</span>
+            <p class="panel-sub">悬停柱体查看正常、异常、被拒与成功率明细</p>
           </div>
         </div>
-        <div class="trend-bars-scroll">
-          <div class="trend-bars-wrap" :style="{ minWidth: `${Math.max((analytics?.daily_trend.length || 0) * 24, 320)}px` }">
-            <div
-              v-for="bucket in analytics?.daily_trend || []"
-              :key="bucket.date"
-              class="trend-bar-item"
-              :title="`${bucket.date} · 总 ${bucket.total_calls}（正常 ${bucket.success_calls} / 异常 ${bucket.failed_calls}）`"
-            >
-              <span class="bar-count">{{ bucket.total_calls }}</span>
-              <div class="bar-track">
-                <div
-                  class="bar-stack"
-                  :style="{ height: `${bucket.total_calls ? Math.max(Math.round((bucket.total_calls / maxDailyCalls) * 100), 10) : 3}%` }"
-                >
-                  <div
-                    v-if="bucket.failed_calls > 0"
-                    class="bar-seg err"
-                    :style="{ flex: bucket.failed_calls }"
-                  />
-                  <div
-                    v-if="bucket.success_calls > 0 || bucket.failed_calls === 0"
-                    class="bar-seg ok"
-                    :style="{ flex: Math.max(bucket.success_calls, bucket.total_calls === 0 ? 1 : 0) }"
-                  />
-                </div>
-              </div>
-              <span class="bar-date">{{ bucket.date.slice(5) }}</span>
-            </div>
-          </div>
-        </div>
+        <div ref="trendChartEl" class="echart-box" />
       </MdCard>
 
-      <MdCard variant="elevated">
+      <MdCard variant="elevated" class="side-panel">
         <div class="panel-header">
           <div>
             <h3>异常状态分布</h3>
-            <p class="panel-sub">点击状态标签直达「调用审计」并自动筛选</p>
+            <p class="panel-sub">点击任一行直达「调用审计」并自动筛选</p>
           </div>
         </div>
         <div v-if="!analytics?.error_breakdown?.length" class="empty-inline">
           当前周期无异常状态记录
         </div>
-        <div v-else class="error-chip-list">
+        <div v-else class="error-list">
           <button
             v-for="item in analytics.error_breakdown"
             :key="item.status"
             type="button"
-            class="error-chip"
+            class="error-row"
+            :title="item.status"
             @click="goAuditByStatus(item.status)"
           >
-            <span class="mono">{{ item.status }}</span>
-            <strong class="mono">{{ numFmt.format(item.count) }}</strong>
+            <div class="error-row-top">
+              <span class="error-label mono">{{ item.status }}</span>
+              <span class="error-count mono">{{ numFmt.format(item.count) }}</span>
+            </div>
+            <div class="error-track">
+              <div
+                class="error-fill"
+                :style="{ width: `${Math.max(Math.round((item.count / errorTotal) * 100), 4)}%` }"
+              />
+            </div>
           </button>
         </div>
 
         <div class="quick-divider" />
         <div class="quick-actions-grid">
-          <button type="button" class="quick-btn" @click="emit('navigate', { tab: 'servers', action: 'register' })">
-            <Server :size="15" /><span>注册服务</span>
-          </button>
-          <button type="button" class="quick-btn" @click="emit('navigate', { tab: 'servers', action: 'upload-plugin' })">
-            <Upload :size="15" /><span>上传插件</span>
-          </button>
           <button type="button" class="quick-btn" @click="emit('navigate', { tab: 'debug' })">
             <PlayCircle :size="15" /><span>在线调试</span>
           </button>
@@ -360,9 +454,9 @@ onBeforeUnmount(() => {
               <td colspan="8" class="empty-cell">当前周期暂无工具调用记录</td>
             </tr>
             <tr v-for="t in analytics?.top_tools || []" :key="`${t.service_id}:${t.tool_name}`">
-              <td>{{ serviceLabel(t.service_id) }}</td>
-              <td class="mono strong">{{ t.tool_name }}</td>
-              <td>
+              <td class="nowrap">{{ serviceLabel(t.service_id) }}</td>
+              <td class="mono strong nowrap">{{ t.tool_name }}</td>
+              <td class="nowrap">
                 <span v-if="t.risk_level" class="risk-badge" :class="riskTone(t.risk_level)">{{ t.risk_level }}</span>
                 <span v-else class="muted">-</span>
               </td>
@@ -420,7 +514,7 @@ onBeforeUnmount(() => {
               class="clickable-row"
               @click="openEmployeeDrawer(u.user_id)"
             >
-              <td>
+              <td class="nowrap">
                 <strong>{{ displayName(u.user_id) }}</strong>
                 <span class="mono muted"> ({{ u.user_id }})</span>
               </td>
@@ -430,7 +524,7 @@ onBeforeUnmount(() => {
                 <span :class="{ 'err-num': u.failed_calls > 0 }">{{ u.failed_calls }}</span>
                 <span class="muted"> / {{ u.rejected_calls }}</span>
               </td>
-              <td class="mono">{{ u.last_called_at ? formatBeijingTime(u.last_called_at) : '-' }}</td>
+              <td class="mono nowrap">{{ u.last_called_at ? formatBeijingTime(u.last_called_at) : '-' }}</td>
               <td style="text-align: right">
                 <button
                   type="button"
@@ -516,13 +610,21 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
+  align-items: stretch;
+}
+
+.kpi-card {
+  display: flex;
+  height: 100%;
 }
 
 .kpi-card-body {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px;
+  gap: 12px;
+  padding: 14px 16px;
+  width: 100%;
+  min-width: 0;
 }
 
 .kpi-icon {
@@ -533,22 +635,35 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
 }
 
-.tone-primary { background: rgba(59, 130, 246, 0.12); color: #2563eb; }
-.tone-secondary { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
-.tone-success { background: rgba(16, 185, 129, 0.14); color: #059669; }
-.tone-error { background: rgba(239, 68, 68, 0.14); color: #dc2626; }
+.kpi-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 
 .kpi-value {
   font-size: 20px;
   font-weight: 700;
   line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: var(--md-sys-color-on-surface);
+}
+
+.kpi-value.val-error {
+  color: #d9534f;
 }
 
 .kpi-label {
   font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -556,6 +671,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 14px;
+  align-items: stretch;
 }
 
 .panel-header {
@@ -564,7 +680,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 14px 16px 8px;
+  padding: 14px 16px 6px;
 }
 
 .panel-header h3 {
@@ -579,105 +695,93 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-.legend {
-  display: flex;
-  gap: 10px;
-  font-size: 11px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.legend i {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  margin-right: 4px;
-}
-
-.dot.ok { background: var(--md-sys-color-primary); }
-.dot.err { background: #ef4444; }
-
-.trend-bars-scroll {
-  overflow-x: auto;
-  padding: 8px 16px 14px;
-}
-
-.trend-bars-wrap {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  height: 160px;
-}
-
-.trend-bar-item {
-  flex: 1;
-  min-width: 18px;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.bar-count {
-  font-size: 10px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.bar-track {
-  flex: 1;
+.echart-box {
   width: 100%;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  height: 250px;
+  padding: 4px 12px 10px;
 }
 
-.bar-stack {
-  width: min(22px, 80%);
+.side-panel {
   display: flex;
   flex-direction: column;
-  border-radius: 5px 5px 2px 2px;
-  overflow: hidden;
-}
-
-.bar-seg.ok { background: var(--md-sys-color-primary); }
-.bar-seg.err { background: #ef4444; }
-
-.bar-date {
-  font-size: 10px;
-  color: var(--md-sys-color-on-surface-variant);
-  white-space: nowrap;
 }
 
 .empty-inline {
-  padding: 16px;
+  padding: 28px 16px;
+  text-align: center;
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
-.error-chip-list {
+.error-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
-  padding: 6px 16px 10px;
+  padding: 8px 16px 12px;
+  max-height: 196px;
+  overflow-y: auto;
 }
 
-.error-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  background: rgba(239, 68, 68, 0.08);
-  color: #dc2626;
-  font-size: 12px;
+.error-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
   cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.error-row:hover {
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.error-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.error-label {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.error-count {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.error-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-high);
+  overflow: hidden;
+}
+
+.error-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #d9534f;
+  opacity: 0.78;
 }
 
 .quick-divider {
+  margin: auto 16px 10px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
-  margin: 4px 16px 10px;
 }
 
 .quick-actions-grid {
@@ -701,6 +805,11 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.quick-btn:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+
 .table-scroll {
   overflow-x: auto;
   padding: 0 12px 12px;
@@ -722,11 +831,17 @@ onBeforeUnmount(() => {
 .data-table th {
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--md-sys-color-on-surface-variant);
 }
 
 .data-table .num {
   text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nowrap {
   white-space: nowrap;
 }
 
@@ -755,6 +870,7 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-on-surface);
   font-size: 11px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .user-chip:hover {
@@ -777,6 +893,7 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-primary);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -788,12 +905,12 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
-.risk-l0 { background: rgba(16, 185, 129, 0.14); color: #059669; }
-.risk-l1 { background: rgba(14, 165, 233, 0.14); color: #0284c7; }
-.risk-l2 { background: rgba(245, 158, 11, 0.18); color: #b45309; }
-.risk-l3 { background: rgba(239, 68, 68, 0.16); color: #dc2626; }
+.risk-l0 { background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
+.risk-l1 { background: color-mix(in srgb, #0284c7 12%, transparent); color: #0284c7; }
+.risk-l2 { background: color-mix(in srgb, #d97706 14%, transparent); color: #b45309; }
+.risk-l3 { background: color-mix(in srgb, #d9534f 14%, transparent); color: #b42318; }
 
-.err-num { color: #dc2626; font-weight: 600; }
+.err-num { color: #d9534f; font-weight: 600; }
 .strong { font-weight: 600; }
 .muted { color: var(--md-sys-color-on-surface-variant); }
 .empty-cell { text-align: center !important; padding: 28px !important; color: var(--md-sys-color-on-surface-variant); }

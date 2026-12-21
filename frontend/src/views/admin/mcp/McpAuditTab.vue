@@ -294,34 +294,39 @@ onBeforeUnmount(() => {
           </thead>
           <tbody>
             <tr v-for="item in logs" :key="item.id">
-              <td class="mono sub-text">
-                {{ formatBeijingTime(item.timestamp) }}
+              <td class="mono sub-text time-col">
+                <span class="time-date">{{ formatBeijingTime(item.timestamp).split(' ')[0] }}</span>
+                <span class="time-clock">{{ formatBeijingTime(item.timestamp).split(' ')[1] || '' }}</span>
               </td>
-              <td>{{ formatAuditUser(item.user_id) }}</td>
+              <td class="nowrap">{{ formatAuditUser(item.user_id) }}</td>
               <td class="question-cell">
                 <span class="question-clamp" :title="item.user_question || ''">
                   {{ item.user_question || '-' }}
                 </span>
               </td>
-              <td class="mono sub-text">{{ item.client_ip || '-' }}</td>
-              <td>
+              <td class="mono sub-text nowrap">{{ item.client_ip || '-' }}</td>
+              <td class="tool-col">
                 <div class="tool-cell">
-                  <strong>{{ item.tool_name }}</strong>
-                  <span class="sub-text">{{ serviceNameMap.get(item.service_id) || item.service_id }}</span>
+                  <strong class="truncate" :title="item.tool_name">{{ item.tool_name }}</strong>
+                  <span class="sub-text truncate" :title="serviceNameMap.get(item.service_id) || item.service_id">
+                    {{ serviceNameMap.get(item.service_id) || item.service_id }}
+                  </span>
                 </div>
               </td>
-              <td>
+              <td class="nowrap">
                 <span class="tag-pill">{{ item.client_id || '-' }}</span>
               </td>
-              <td>
+              <td class="status-col">
                 <span
-                  class="status-pill"
+                  class="status-soft"
                   :class="item.result_status.toLowerCase() === 'success' ? 'st-success' : 'st-error'"
+                  :title="item.result_status"
                 >
-                  {{ item.result_status }}
+                  <i class="status-dot" />
+                  <span class="status-text">{{ item.result_status }}</span>
                 </span>
               </td>
-              <td class="mono">{{ item.duration_ms }} ms</td>
+              <td class="mono nowrap num-col">{{ item.duration_ms }} ms</td>
               <td>
                 <MdButton
                   variant="text"
@@ -464,12 +469,67 @@ onBeforeUnmount(() => {
 .m3-native-table th {
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.num-col {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-col {
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+.time-date,
+.time-clock {
+  display: block;
+}
+
+.time-clock {
+  opacity: 0.8;
+}
+
+.tool-col {
+  min-width: 180px;
+  max-width: 240px;
 }
 
 .tool-cell {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.question-cell {
+  min-width: 180px;
+  max-width: 280px;
+}
+
+.question-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface);
+}
+
+.status-col {
+  max-width: 340px;
+  min-width: 110px;
 }
 
 .sub-text {
@@ -477,32 +537,54 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-.tag-pill,
-.status-pill {
+.tag-pill {
+  display: inline-block;
+  white-space: nowrap;
   padding: 2px 8px;
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 11px;
   font-weight: 600;
-}
-
-.tag-pill {
   background-color: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
 }
 
-.status-pill.st-success {
-  background-color: var(--sys-status-success-bg);
-  color: var(--sys-status-success-text);
+.status-soft {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 340px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
-.status-pill.st-denied {
-  background-color: var(--sys-status-warning-bg);
-  color: var(--sys-status-warning-text);
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  margin-top: 5px;
+  flex-shrink: 0;
+  background: currentColor;
 }
 
-.status-pill.st-error {
-  background-color: var(--sys-status-danger-bg);
-  color: var(--sys-status-danger-text);
+.status-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.status-soft.st-success {
+  background-color: color-mix(in srgb, #10b981 10%, transparent);
+  color: #059669;
+}
+
+.status-soft.st-error {
+  background-color: color-mix(in srgb, #d9534f 10%, transparent);
+  color: #b42318;
 }
 
 .pagination-wrap {

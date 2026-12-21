@@ -2,9 +2,43 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Download, Eye, RefreshCw, Search } from 'lucide-vue-next'
-import { AdaptiveModal, useToast } from '@/components/m3'
+import { AdaptiveModal, MdSelect, useToast } from '@/components/m3'
 import { api } from '@/api'
 import { formatBeijingTime } from '@/utils/datetime'
+
+const categoryOptions = [
+  { label: '全部分类', value: '' },
+  { label: '认证', value: 'auth' },
+  { label: '审批', value: 'approval' },
+  { label: '安全', value: 'security' },
+  { label: '配置', value: 'config' },
+  { label: '内容', value: 'content' },
+]
+
+const resultOptions = [
+  { label: '全部结果', value: '' },
+  { label: '成功', value: 'success' },
+  { label: '失败', value: 'failed' },
+  { label: '拒绝', value: 'denied' },
+]
+
+function roleLabel(role?: string, actorType?: string): string {
+  if (role === 'super_admin') return '超级管理员'
+  if (role === 'operator') return '运维审批员'
+  if (role === 'auditor') return '只读审计员'
+  if (role === 'employee') return '普通员工'
+  if (role === 'admin') return '管理员'
+  if (actorType === 'hub_callback') return 'Hub 回调'
+  if (actorType === 'system') return '系统'
+  return role || actorType || '-'
+}
+
+function roleBadgeClass(role?: string): string {
+  if (role === 'super_admin') return 'role-super'
+  if (role === 'operator') return 'role-op'
+  if (role === 'auditor') return 'role-aud'
+  return 'role-default'
+}
 
 interface AuditLogItem {
   id: number
@@ -194,20 +228,22 @@ onMounted(() => {
         placeholder="操作人工号/账号"
         @keyup.enter="applySearch"
       />
-      <select v-model="filters.category" class="f-input" @change="applySearch">
-        <option value="">全部分类</option>
-        <option value="auth">认证</option>
-        <option value="approval">审批</option>
-        <option value="security">安全</option>
-        <option value="config">配置</option>
-        <option value="content">内容</option>
-      </select>
-      <select v-model="filters.result" class="f-input" @change="applySearch">
-        <option value="">全部结果</option>
-        <option value="success">成功</option>
-        <option value="failed">失败</option>
-        <option value="denied">拒绝</option>
-      </select>
+      <MdSelect
+        v-model="filters.category"
+        :options="categoryOptions"
+        size="sm"
+        placeholder="全部分类"
+        class="filter-select"
+        @change="applySearch"
+      />
+      <MdSelect
+        v-model="filters.result"
+        :options="resultOptions"
+        size="sm"
+        placeholder="全部结果"
+        class="filter-select"
+        @change="applySearch"
+      />
       <div class="kw-wrap">
         <Search :size="14" class="kw-icon" />
         <input
@@ -246,10 +282,14 @@ onMounted(() => {
             <td>
               <div class="actor-cell">
                 <span class="actor-name">{{ log.actor_name || log.actor_id }}</span>
-                <span class="actor-id mono">{{ log.actor_id }}</span>
+                <span v-if="log.actor_name && log.actor_name !== log.actor_id" class="actor-id mono">{{ log.actor_id }}</span>
               </div>
             </td>
-            <td class="mono">{{ log.actor_role || log.actor_type }}</td>
+            <td>
+              <span class="role-chip" :class="roleBadgeClass(log.actor_role)">
+                {{ roleLabel(log.actor_role, log.actor_type) }}
+              </span>
+            </td>
             <td><span class="cat-chip">{{ categoryLabel(log.category) }}</span></td>
             <td class="mono action-col">{{ log.action }}</td>
             <td>
@@ -298,7 +338,7 @@ onMounted(() => {
           <div><label>时间</label><span class="mono">{{ formatBeijingTime(selectedLog.occurred_at) }}</span></div>
           <div><label>动作</label><span class="mono">{{ selectedLog.action }}</span></div>
           <div><label>操作人</label><span>{{ selectedLog.actor_name || selectedLog.actor_id }} ({{ selectedLog.actor_id }})</span></div>
-          <div><label>角色 / 类型</label><span class="mono">{{ selectedLog.actor_role || '-' }} / {{ selectedLog.actor_type }}</span></div>
+          <div><label>角色 / 类型</label><span>{{ roleLabel(selectedLog.actor_role, selectedLog.actor_type) }}</span></div>
           <div><label>结果</label><span>{{ resultLabel(selectedLog.result) }}</span></div>
           <div><label>来源 IP</label><span class="mono">{{ selectedLog.ip || '-' }}</span></div>
           <div><label>Request-ID</label><span class="mono">{{ selectedLog.request_id || '-' }}</span></div>
@@ -392,13 +432,52 @@ onMounted(() => {
 }
 
 .f-input {
-  height: 34px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 11px;
   border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   font-size: 13px;
+  transition: border-color 0.15s ease;
+}
+
+.f-input:focus {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+}
+
+.filter-select {
+  min-width: 122px;
+}
+
+.role-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.role-chip.role-super {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+  color: var(--md-sys-color-primary);
+}
+
+.role-chip.role-op {
+  background: color-mix(in srgb, #0284c7 12%, transparent);
+  color: #0284c7;
+}
+
+.role-chip.role-aud {
+  background: color-mix(in srgb, #059669 12%, transparent);
+  color: #059669;
+}
+
+.role-chip.role-default {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 .f-sep {

@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="brand-text">
             <span class="brand-title">One</span>
-            <span class="brand-sub">All-in-One AI Platform</span>
+            <span class="brand-sub">工作台</span>
           </div>
         </div>
 

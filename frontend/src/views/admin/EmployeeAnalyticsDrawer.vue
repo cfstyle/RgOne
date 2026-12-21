@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertTriangle, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdDrawer from '@/components/m3/MdDrawer.vue'
+import { init as initChart } from '@/components/workbench/usageCharts'
 import { api } from '@/api'
 import { getMcpErrorMessage, getUserMcpSummary } from '@/api/mcp'
 import { useAuthStore } from '@/stores/auth'
+import { useThemeStore } from '@/stores/theme'
 import { formatBeijingTime } from '@/utils/datetime'
 import type { McpUserAnalyticsRange, McpUserAnalyticsSummaryResponse } from '@/types/mcp'
 
@@ -23,6 +25,7 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const authStore = useAuthStore()
+const themeStore = useThemeStore()
 
 const rangeOptions: Array<{ value: McpUserAnalyticsRange; label: string }> = [
   { value: '7d', label: '近 7 天' },
@@ -38,13 +41,30 @@ const mcpError = ref('')
 const tokenData = ref<EmployeeAnalyticsData | null>(null)
 const mcpData = ref<McpUserAnalyticsSummaryResponse | null>(null)
 
+const chartEl = ref<HTMLElement | null>(null)
+let chartInstance: ReturnType<typeof initChart> | null = null
+let resizeObserver: ResizeObserver | null = null
 let abortController: AbortController | null = null
+
 const numFmt = new Intl.NumberFormat('zh-CN')
+
+function readCssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return val || fallback
+}
 
 function formatTokens(n: number): string {
   if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(2)} 亿`
   if (n >= 10_000) return `${(n / 10_000).toFixed(1)} 万`
   return numFmt.format(n)
+}
+
+function roleLabel(role?: string | null): string {
+  if (role === 'super_admin') return '超级管理员'
+  if (role === 'operator') return '运维审批员'
+  if (role === 'auditor') return '只读审计员'
+  return role || ''
 }
 
 function riskTone(level?: string): string {
@@ -63,7 +83,7 @@ const drawerTitle = computed(() => {
 
 const mergedTrend = computed(() => {
   const tokenMap = new Map<string, number>()
-  const mcpMap = new Map<string, { total: number; failed: number }>()
+  const mcpMap = new Map<string, { success: number; failed: number }>()
   const dateSet = new Set<string>()
 
   for (const pt of tokenData.value?.daily_trend || []) {
@@ -72,7 +92,7 @@ const mergedTrend = computed(() => {
   }
   for (const pt of mcpData.value?.daily_trend || []) {
     dateSet.add(pt.date)
-    mcpMap.set(pt.date, { total: pt.total_calls, failed: pt.failed_calls })
+    mcpMap.set(pt.date, { success: pt.success_calls, failed: pt.failed_calls })
   }
 
   return Array.from(dateSet)
@@ -81,13 +101,10 @@ const mergedTrend = computed(() => {
       date,
       label: date.slice(5),
       tokens: tokenMap.get(date) ?? 0,
-      mcpCalls: mcpMap.get(date)?.total ?? 0,
+      mcpSuccess: mcpMap.get(date)?.success ?? 0,
       mcpFailed: mcpMap.get(date)?.failed ?? 0,
     }))
 })
-
-const maxTrendTokens = computed(() => Math.max(...mergedTrend.value.map((d) => d.tokens), 1))
-const maxTrendMcp = computed(() => Math.max(...mergedTrend.value.map((d) => d.mcpCalls), 1))
 
 const quotaLabel = computed(() => {
   const tok = tokenData.value?.token
@@ -95,6 +112,137 @@ const quotaLabel = computed(() => {
   if (tok.unlimited_quota) return '不限额度'
   return `额度 ${numFmt.format(tok.token_quota || 0)}`
 })
+
+function ensureChartObserver() {
+  if (!chartEl.value || typeof ResizeObserver === 'undefined') return
+  if (resizeObserver) resizeObserver.disconnect()
+  resizeObserver = new ResizeObserver(() => {
+    chartInstance?.resize()
+  })
+  resizeObserver.observe(chartEl.value)
+}
+
+function disposeChart() {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  chartInstance?.dispose()
+  chartInstance = null
+}
+
+function renderDualChart() {
+  if (!chartEl.value || !mergedTrend.value.length) return
+  if (!chartInstance) {
+    chartInstance = initChart(chartEl.value)
+  }
+  ensureChartObserver()
+
+  const pts = mergedTrend.value
+  const isDark = themeStore.isDark
+  const primaryColor = readCssVar('--md-sys-color-primary', isDark ? '#93B4FF' : '#3B5998')
+  const mcpOkColor = isDark ? 'rgba(148, 163, 184, 0.55)' : 'rgba(100, 116, 139, 0.42)'
+  const mcpFailColor = isDark ? '#E57373' : '#D9534F'
+  const textColor = readCssVar('--md-sys-color-on-surface-variant', isDark ? '#A8B0BD' : '#5F6368')
+  const surfaceColor = readCssVar('--md-sys-color-surface', isDark ? '#1E2024' : '#FFFFFF')
+  const borderColor = readCssVar('--md-sys-color-outline-variant', isDark ? '#343840' : '#E2E5EB')
+  const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)'
+
+  chartInstance.setOption(
+    {
+      animationDuration: 300,
+      grid: { left: 56, right: 44, top: 32, bottom: 26 },
+      legend: {
+        top: 0,
+        right: 4,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: textColor, fontSize: 12 },
+        data: ['Token 用量', 'MCP 正常', 'MCP 异常'],
+      },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: surfaceColor,
+        borderColor,
+        borderWidth: 1,
+        textStyle: { color: readCssVar('--md-sys-color-on-surface', isDark ? '#E6E9EE' : '#1F2329'), fontSize: 12 },
+        formatter(params: unknown) {
+          const list = Array.isArray(params) ? params : []
+          const idx = (list[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0
+          const pt = pts[idx]
+          if (!pt) return ''
+          return [
+            `<div style="font-weight:600;margin-bottom:6px;">${pt.date}</div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;"><span>Token 用量</span><b>${numFmt.format(pt.tokens)}</b></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;"><span>MCP 正常</span><b>${numFmt.format(pt.mcpSuccess)}</b></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:16px;"><span>MCP 异常</span><b style="color:${mcpFailColor}">${numFmt.format(pt.mcpFailed)}</b></div>`,
+          ].join('')
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: pts.map((p) => p.label),
+        axisLine: { lineStyle: { color: borderColor } },
+        axisTick: { show: false },
+        axisLabel: { color: textColor, fontSize: 11, hideOverlap: true },
+      },
+      yAxis: [
+        {
+          type: 'value',
+          name: 'Token',
+          nameTextStyle: { color: textColor, fontSize: 11, align: 'right' },
+          splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
+          axisLabel: {
+            color: textColor,
+            fontSize: 11,
+            formatter: (v: number) => formatTokens(v),
+          },
+        },
+        {
+          type: 'value',
+          name: 'MCP',
+          minInterval: 1,
+          nameTextStyle: { color: textColor, fontSize: 11, align: 'left' },
+          splitLine: { show: false },
+          axisLabel: { color: textColor, fontSize: 11 },
+        },
+      ],
+      series: [
+        {
+          name: 'MCP 正常',
+          type: 'bar',
+          yAxisIndex: 1,
+          stack: 'mcp',
+          barMaxWidth: 16,
+          itemStyle: { color: mcpOkColor },
+          data: pts.map((p) => p.mcpSuccess),
+        },
+        {
+          name: 'MCP 异常',
+          type: 'bar',
+          yAxisIndex: 1,
+          stack: 'mcp',
+          barMaxWidth: 16,
+          itemStyle: { color: mcpFailColor, borderRadius: [3, 3, 0, 0] },
+          data: pts.map((p) => p.mcpFailed),
+        },
+        {
+          name: 'Token 用量',
+          type: 'line',
+          yAxisIndex: 0,
+          smooth: true,
+          showSymbol: pts.length <= 14,
+          symbolSize: 5,
+          lineStyle: { width: 2, color: primaryColor },
+          itemStyle: { color: primaryColor },
+          areaStyle: {
+            color: isDark ? 'rgba(147, 180, 255, 0.14)' : 'rgba(59, 89, 152, 0.10)',
+          },
+          data: pts.map((p) => p.tokens),
+        },
+      ],
+    },
+    true
+  )
+}
 
 async function fetchAll() {
   const empNo = (props.empNo || '').trim()
@@ -137,6 +285,8 @@ async function fetchAll() {
     })
 
   await Promise.all([tokenTask, mcpTask])
+  await nextTick()
+  renderDualChart()
 }
 
 function goAuditLogs() {
@@ -151,14 +301,25 @@ watch(
   ([vis]) => {
     if (vis) {
       void fetchAll()
-    } else if (abortController) {
-      abortController.abort()
+    } else {
+      if (abortController) abortController.abort()
+      disposeChart()
+    }
+  }
+)
+
+watch(
+  () => themeStore.isDark,
+  () => {
+    if (props.visible) {
+      void nextTick(() => renderDualChart())
     }
   }
 )
 
 onBeforeUnmount(() => {
   if (abortController) abortController.abort()
+  disposeChart()
 })
 </script>
 
@@ -166,11 +327,11 @@ onBeforeUnmount(() => {
   <MdDrawer
     :model-value="visible"
     :title="drawerTitle"
-    width="min(760px, 96vw)"
+    width="min(1120px, 86vw)"
     @update:model-value="emit('update:visible', $event)"
   >
     <div class="u360-root">
-      <!-- 头部画像 -->
+      <!-- 头部画像：左身份分层 / 右操作区单行化 -->
       <section class="u360-profile">
         <div class="u360-profile-main">
           <div class="u360-name-row">
@@ -180,7 +341,7 @@ onBeforeUnmount(() => {
               {{ tokenData.employee.is_active ? '在职' : '已停用' }}
             </span>
             <span v-if="tokenData?.employee.admin_role" class="u360-pill role">
-              {{ tokenData.employee.admin_role }}
+              {{ roleLabel(tokenData.employee.admin_role) }}
             </span>
           </div>
           <p class="u360-sub">
@@ -247,55 +408,25 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- Hub 降级提示（不阻塞 Token 画像展示） -->
       <div v-if="mcpError" class="u360-notice warn">
         <AlertTriangle :size="15" />
         <span>{{ mcpError }}</span>
       </div>
 
-      <!-- Token 与 MCP 双轴日趋势图 -->
+      <!-- ECharts 6 双 Y 轴日趋势图 -->
       <section class="u360-card">
-        <div class="card-head">
-          <h4>Token 与 MCP 日趋势对比</h4>
-          <div class="legend">
-            <span><i class="dot token"></i>Token 用量</span>
-            <span><i class="dot mcp"></i>MCP 调用</span>
-            <span><i class="dot fail"></i>MCP 异常</span>
-          </div>
-        </div>
-        <div v-if="mergedTrend.length === 0" class="u360-empty">暂无趋势数据</div>
-        <div v-else class="dual-bars-scroll">
-          <div class="dual-bars" :style="{ minWidth: `${Math.max(mergedTrend.length * 18, 360)}px` }">
-            <div
-              v-for="pt in mergedTrend"
-              :key="pt.date"
-              class="dual-col"
-              :title="`${pt.date} · Token ${numFmt.format(pt.tokens)} · MCP ${pt.mcpCalls}（异常 ${pt.mcpFailed}）`"
-            >
-              <div class="bar-pair">
-                <div
-                  class="bar token"
-                  :style="{ height: `${pt.tokens ? Math.max(Math.round((pt.tokens / maxTrendTokens) * 100), 6) : 2}%` }"
-                />
-                <div
-                  class="bar mcp"
-                  :class="{ 'has-fail': pt.mcpFailed > 0 }"
-                  :style="{ height: `${pt.mcpCalls ? Math.max(Math.round((pt.mcpCalls / maxTrendMcp) * 100), 6) : 2}%` }"
-                />
-              </div>
-              <span v-if="mergedTrend.length <= 14 || Number(pt.date.slice(8)) % 5 === 1" class="bar-lbl">
-                {{ pt.label }}
-              </span>
-            </div>
-          </div>
-        </div>
+        <h4>Token 与 MCP 日趋势对比</h4>
+        <div v-if="!mergedTrend.length" class="u360-empty">暂无趋势数据</div>
+        <div v-else ref="chartEl" class="u360-echart" />
       </section>
 
-      <!-- 两栏明细：模型 Token 消耗占比 + 最常用 MCP 工具 Top 10 -->
+      <!-- 两栏明细：align-items: start 避免空态被拉高 -->
       <section class="u360-split">
         <div class="u360-card">
           <h4>模型 Token 消耗占比</h4>
-          <div v-if="!tokenData?.model_breakdown.length" class="u360-empty">期间暂无 Token 调用</div>
+          <div v-if="!tokenData?.model_breakdown.length" class="u360-empty-compact">
+            期间暂无 Token 调用记录
+          </div>
           <ul v-else class="rank-list">
             <li v-for="m in tokenData.model_breakdown" :key="m.model_name">
               <div class="rank-row-top">
@@ -312,8 +443,8 @@ onBeforeUnmount(() => {
 
         <div class="u360-card">
           <h4>最常用 MCP 工具 Top 10</h4>
-          <div v-if="mcpError" class="u360-empty">MCP 数据暂不可用</div>
-          <div v-else-if="!mcpData?.top_tools.length" class="u360-empty">期间暂无 MCP 调用</div>
+          <div v-if="mcpError" class="u360-empty-compact">MCP 数据暂不可用</div>
+          <div v-else-if="!mcpData?.top_tools.length" class="u360-empty-compact">期间暂无 MCP 调用</div>
           <ul v-else class="rank-list">
             <li v-for="t in mcpData.top_tools" :key="`${t.service_id}:${t.tool_name}`">
               <div class="rank-row-top">
@@ -346,8 +477,8 @@ onBeforeUnmount(() => {
             <span v-for="ip in mcpData.summary.recent_ips" :key="ip" class="ip-chip mono">{{ ip }}</span>
           </div>
         </div>
-        <div v-if="mcpError" class="u360-empty">MCP 服务暂不可用</div>
-        <div v-else-if="!mcpData?.recent_anomalies.length" class="u360-empty">期间无异常或被拒记录</div>
+        <div v-if="mcpError" class="u360-empty-compact">MCP 服务暂不可用</div>
+        <div v-else-if="!mcpData?.recent_anomalies.length" class="u360-empty-compact">期间无异常或被拒记录</div>
         <div v-else class="anomaly-table-wrap">
           <table class="anomaly-table">
             <thead>
@@ -356,7 +487,7 @@ onBeforeUnmount(() => {
                 <th>工具</th>
                 <th>状态</th>
                 <th>提问摘要</th>
-                <th>耗时</th>
+                <th class="num">耗时</th>
               </tr>
             </thead>
             <tbody>
@@ -366,9 +497,11 @@ onBeforeUnmount(() => {
                   <span>{{ a.tool_name }}</span>
                   <span v-if="a.risk_level" class="risk-badge sm" :class="riskTone(a.risk_level)">{{ a.risk_level }}</span>
                 </td>
-                <td><span class="status-err">{{ a.result_status }}</span></td>
+                <td class="status-cell">
+                  <span class="status-err" :title="a.result_status">{{ a.result_status }}</span>
+                </td>
                 <td class="q-cell" :title="a.user_question">{{ a.user_question || '-' }}</td>
-                <td class="mono nowrap">{{ a.duration_ms }} ms</td>
+                <td class="mono nowrap num">{{ a.duration_ms }} ms</td>
               </tr>
             </tbody>
           </table>
@@ -388,12 +521,19 @@ onBeforeUnmount(() => {
 
 .u360-profile {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 14px 16px;
   border-radius: 12px;
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.u360-profile-main {
+  min-width: 0;
+  flex: 1 1 320px;
 }
 
 .u360-name-row {
@@ -405,7 +545,7 @@ onBeforeUnmount(() => {
 
 .u360-name-row h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   color: var(--md-sys-color-on-surface);
 }
 
@@ -415,7 +555,7 @@ onBeforeUnmount(() => {
 }
 
 .u360-sub {
-  margin: 4px 0 0;
+  margin: 5px 0 0;
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -425,21 +565,22 @@ onBeforeUnmount(() => {
   font-weight: 600;
   padding: 1px 8px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .u360-pill.ok {
-  background: rgba(16, 185, 129, 0.14);
+  background: color-mix(in srgb, #10b981 12%, transparent);
   color: #059669;
 }
 
 .u360-pill.err {
-  background: rgba(239, 68, 68, 0.14);
-  color: #dc2626;
+  background: color-mix(in srgb, #d9534f 12%, transparent);
+  color: #b42318;
 }
 
 .u360-pill.role {
-  background: rgba(124, 58, 237, 0.12);
-  color: #6d28d9;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+  color: var(--md-sys-color-primary);
 }
 
 .u360-header-actions {
@@ -447,6 +588,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .u360-range-group {
@@ -454,15 +596,17 @@ onBeforeUnmount(() => {
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 8px;
   overflow: hidden;
+  background: var(--md-sys-color-surface);
 }
 
 .u360-range-btn {
-  padding: 5px 10px;
+  padding: 6px 10px;
   font-size: 12px;
   border: 0;
-  background: var(--md-sys-color-surface);
+  background: transparent;
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .u360-range-btn.active {
@@ -481,13 +625,13 @@ onBeforeUnmount(() => {
 }
 
 .u360-notice.warn {
-  background: rgba(245, 158, 11, 0.12);
+  background: color-mix(in srgb, #d97706 12%, transparent);
   color: #b45309;
 }
 
 .u360-notice.err {
-  background: rgba(239, 68, 68, 0.12);
-  color: #dc2626;
+  background: color-mix(in srgb, #d9534f 12%, transparent);
+  color: #b42318;
 }
 
 .u360-kpi-grid {
@@ -500,7 +644,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px;
+  padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
@@ -508,30 +652,29 @@ onBeforeUnmount(() => {
 
 .kpi-label {
   font-size: 11px;
+  white-space: nowrap;
   color: var(--md-sys-color-on-surface-variant);
 }
 
 .kpi-val {
   font-size: 20px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--md-sys-color-on-surface);
 }
 
-.kpi-val.danger {
-  color: #dc2626;
-}
-
-.kpi-val.warn {
-  color: #d97706;
-}
+.kpi-val.danger { color: #d9534f; }
+.kpi-val.warn { color: #b45309; }
 
 .u360-kpi small {
   font-size: 11px;
+  white-space: nowrap;
   color: var(--md-sys-color-on-surface-variant);
 }
 
 .u360-card {
-  padding: 14px;
+  padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
@@ -556,89 +699,16 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.legend {
-  display: flex;
-  gap: 10px;
-  font-size: 11px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.legend i {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  margin-right: 4px;
-}
-
-.dot.token { background: var(--md-sys-color-primary); }
-.dot.mcp { background: #10b981; }
-.dot.fail { background: #ef4444; }
-
-.dual-bars-scroll {
-  overflow-x: auto;
-}
-
-.dual-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  height: 120px;
-  padding-bottom: 18px;
-  position: relative;
-}
-
-.dual-col {
-  flex: 1;
-  min-width: 12px;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  position: relative;
-}
-
-.bar-pair {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 100%;
+.u360-echart {
   width: 100%;
-  justify-content: center;
-}
-
-.bar {
-  width: 5px;
-  border-radius: 3px 3px 0 0;
-}
-
-.bar.token {
-  background: var(--md-sys-color-primary);
-  opacity: 0.85;
-}
-
-.bar.mcp {
-  background: #10b981;
-  opacity: 0.85;
-}
-
-.bar.mcp.has-fail {
-  background: #ef4444;
-}
-
-.bar-lbl {
-  position: absolute;
-  bottom: -16px;
-  font-size: 10px;
-  color: var(--md-sys-color-on-surface-variant);
-  white-space: nowrap;
+  height: 240px;
 }
 
 .u360-split {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  align-items: start;
 }
 
 .rank-list {
@@ -670,7 +740,7 @@ onBeforeUnmount(() => {
 }
 
 .share-track {
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
   background: var(--md-sys-color-surface-container-high);
   margin: 4px 0 2px;
@@ -690,7 +760,7 @@ onBeforeUnmount(() => {
 }
 
 .err-inline {
-  color: #dc2626;
+  color: #d9534f;
   font-weight: 600;
 }
 
@@ -707,10 +777,10 @@ onBeforeUnmount(() => {
   margin-left: 4px;
 }
 
-.risk-l0 { background: rgba(16, 185, 129, 0.14); color: #059669; }
-.risk-l1 { background: rgba(14, 165, 233, 0.14); color: #0284c7; }
-.risk-l2 { background: rgba(245, 158, 11, 0.18); color: #b45309; }
-.risk-l3 { background: rgba(239, 68, 68, 0.16); color: #dc2626; }
+.risk-l0 { background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
+.risk-l1 { background: color-mix(in srgb, #0284c7 12%, transparent); color: #0284c7; }
+.risk-l2 { background: color-mix(in srgb, #d97706 14%, transparent); color: #b45309; }
+.risk-l3 { background: color-mix(in srgb, #d9534f 14%, transparent); color: #b42318; }
 
 .ip-chips {
   display: flex;
@@ -743,21 +813,43 @@ onBeforeUnmount(() => {
 
 .anomaly-table th,
 .anomaly-table td {
-  padding: 7px 8px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
   text-align: left;
+  vertical-align: top;
 }
 
-.q-cell {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.anomaly-table th {
+  font-weight: 600;
   white-space: nowrap;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.anomaly-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-cell {
+  max-width: 240px;
 }
 
 .status-err {
-  color: #dc2626;
-  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #b42318;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.q-cell {
+  min-width: 160px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nowrap {
@@ -765,8 +857,17 @@ onBeforeUnmount(() => {
 }
 
 .u360-empty {
-  padding: 20px 8px;
+  padding: 28px 8px;
   text-align: center;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.u360-empty-compact {
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -784,7 +885,7 @@ onBeforeUnmount(() => {
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 720px) {
   .u360-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
