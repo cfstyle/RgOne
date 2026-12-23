@@ -817,7 +817,7 @@ export const api = {
     const blob = await res.blob()
     const disp = res.headers.get('Content-Disposition') || ''
     const match = disp.match(/filename="?([^"]+)"?/)
-    const filename = match ? match[1] : `rgone_audit_logs.csv`
+    const filename = match?.[1] || 'rgone_audit_logs.csv'
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

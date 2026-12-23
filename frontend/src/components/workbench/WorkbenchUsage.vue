@@ -13,6 +13,7 @@ import { MdButton, MdCard, MdChartCard, MdSelect, type SelectOption, type MdTabl
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
+import { formatBeijingTime } from '@/utils/datetime'
 
 const props = defineProps<{ embed?: boolean }>()
 const showDetails = ref(!props.embed)
@@ -503,7 +504,7 @@ onBeforeUnmount(() => {
 
         <div class="sync-actions">
           <span class="sync-meta-hint">
-            数据更新至：{{ lastSyncTime || '等待同步' }} · 后台每 5 分钟自动增量同步
+            数据更新至：{{ formatBeijingTime(lastSyncTime, '等待同步') }} · 后台每 5 分钟自动增量同步
           </span>
           <span v-if="syncMsg" class="sync-msg-text">{{ syncMsg }}</span>
           <button
@@ -582,7 +583,7 @@ onBeforeUnmount(() => {
             <div class="kpi-number-row">
               <span class="kpi-number model-name-val">{{ overview.top_model || '-' }}</span>
             </div>
-            <span class="kpi-meta-line">最近活跃: {{ overview.last_active_time || '-' }}</span>
+            <span class="kpi-meta-line">最近活跃: {{ formatBeijingTime(overview.last_active_time as string | undefined) }}</span>
           </div>
         </MdCard>
       </section>
@@ -642,7 +643,7 @@ onBeforeUnmount(() => {
                 <td colspan="7" class="empty-td">暂无匹配的明细记录</td>
               </tr>
               <tr v-for="row in logsData.items" :key="row.id">
-                <td class="time-col tabular-nums">{{ row.created_at }}</td>
+                <td class="time-col tabular-nums">{{ formatBeijingTime(row.created_at) }}</td>
                 <td class="model-col">{{ row.model_name }}</td>
                 <td class="tabular-nums">{{ (row.prompt_tokens ?? 0).toLocaleString() }}</td>
                 <td class="tabular-nums">{{ (row.completion_tokens ?? 0).toLocaleString() }}</td>

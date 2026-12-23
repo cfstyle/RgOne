@@ -261,10 +261,10 @@ onBeforeUnmount(() => {
 }
 
 .header-inner {
-  max-width: 1400px;
+  max-width: 1440px;
   height: 100%;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -319,15 +319,21 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nav-links::-webkit-scrollbar {
+  display: none;
 }
 
 .nav-tab {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
+  gap: 6px;
+  padding: 7px 12px;
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 14px;
   font-weight: 500;
@@ -353,12 +359,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 10px;
+  gap: 8px;
 }
 
 .icon-action-btn {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -502,8 +508,9 @@ onBeforeUnmount(() => {
   color: var(--md-sys-color-on-surface);
 }
 
-@media (max-width: 1240px) {
-  .brand-sub {
+@media (max-width: 1320px) {
+  .brand-sub,
+  .emp-no-paren {
     display: none;
   }
   .header-inner {
@@ -513,7 +520,7 @@ onBeforeUnmount(() => {
     gap: 4px;
   }
   .nav-tab {
-    padding: 7px 11px;
+    padding: 7px 10px;
     gap: 6px;
     font-size: 13px;
   }

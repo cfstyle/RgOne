@@ -323,3 +323,66 @@ def test_month_kpi_uses_shanghai_calendar(client, db_session, monkeypatch):
             db_session.delete(row)
         db_session.delete(employee)
         db_session.commit()
+
+
+def test_user_trend_models_and_logs_use_shanghai_timezone(client, db_session, monkeypatch):
+    employee = Employee(emp_no="phase3a-tz-test", name="工作台时区回归测试")
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            local = datetime(2026, 11, 2, 2, 30, tzinfo=log_sync.SHANGHAI_TIME)
+            return local.astimezone(tz) if tz else local.replace(tzinfo=None)
+
+    def make_log(identity, day, hour, minute, model="DeepSeek-V4"):
+        return UsageLogCache(
+            emp_no=employee.emp_no,
+            new_api_log_id=identity,
+            token_name="test-tz",
+            model_name=model,
+            prompt_tokens=10,
+            completion_tokens=5,
+            created_at=int(datetime(2026, 11, day, hour, minute, tzinfo=log_sync.SHANGHAI_TIME).timestamp()),
+        )
+
+    # 11-01 00:05 +08:00 (UTC 10-31 16:05), 11-01 23:55 +08:00, 11-02 01:05 +08:00 (UTC 11-01 17:05)
+    rows = [
+        make_log(94001, 1, 0, 5, model="Model-A"),
+        make_log(94002, 1, 23, 55, model="Model-A"),
+        make_log(94003, 2, 1, 5, model="Model-B"),
+    ]
+    db_session.add_all([employee, *rows])
+    db_session.commit()
+    monkeypatch.setattr(log_sync, "datetime", FixedDateTime)
+    headers = auth(employee.emp_no)
+    try:
+        # today 趋势：仅含 11-02 01:05 (+08:00)，小时桶必须为 "01:00"（非 UTC "17:00"）
+        r_today = client.get("/api/v1/me/usage/trend?range=today", headers=headers)
+        assert r_today.status_code == 200
+        assert r_today.json()["data"]["categories"] == ["01:00"]
+        assert r_today.json()["data"]["series"]["requests"] == [1]
+
+        # 7d 趋势：按北京时间自然日分桶，11-01 00:05 必须归入 2026-11-01（非 10-31），11-02 01:05 归入 2026-11-02
+        r_7d = client.get("/api/v1/me/usage/trend?range=7d", headers=headers)
+        assert r_7d.status_code == 200
+        assert r_7d.json()["data"]["categories"] == ["2026-11-01", "2026-11-02"]
+        assert r_7d.json()["data"]["series"]["requests"] == [2, 1]
+
+        # today 模型分布：仅含 Model-B
+        r_models = client.get("/api/v1/me/usage/models?range=today", headers=headers)
+        assert r_models.status_code == 200
+        assert [m["model_name"] for m in r_models.json()["data"]] == ["Model-B"]
+
+        # overview.last_active_time 与 logs.created_at 均返回显式 +08:00 北京时间
+        r_ov = client.get("/api/v1/me/usage/overview?range=today", headers=headers)
+        assert r_ov.status_code == 200
+        assert r_ov.json()["data"]["last_active_time"] == "2026-11-02T01:05:00+08:00"
+
+        r_logs = client.get("/api/v1/me/usage/logs?page=1&page_size=10", headers=headers)
+        assert r_logs.status_code == 200
+        assert r_logs.json()["data"]["items"][0]["created_at"] == "2026-11-02T01:05:00+08:00"
+    finally:
+        for row in rows:
+            db_session.delete(row)
+        db_session.delete(employee)
+        db_session.commit()

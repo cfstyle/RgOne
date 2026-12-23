@@ -338,7 +338,7 @@ class LogSyncService:
             ]
             cls._store_log_rows(db, rows)
             db.commit()
-            sync_time = datetime.now(SHANGHAI_TIME).strftime("%Y-%m-%d %H:%M:%S")
+            sync_time = datetime.now(SHANGHAI_TIME).isoformat(timespec="seconds")
             return "已同步个人近期用量", sync_time
         except HTTPException:
             raise
@@ -397,9 +397,9 @@ class LogSyncService:
         return ranking
 
     @classmethod
-    def get_time_range_filter(cls, time_range: str, tz: Optional[timezone] = None) -> int:
-        """计算统计周期起始时间戳。"""
-        now = datetime.now(tz)
+    def get_time_range_filter(cls, time_range: str, tz: Optional[timezone] = SHANGHAI_TIME) -> int:
+        """计算统计周期起始时间戳（默认按北京时间 Asia/Shanghai）。"""
+        now = datetime.now(tz or SHANGHAI_TIME)
         if time_range in ("today", "month"):
             start = now.replace(hour=0, minute=0, second=0, microsecond=0)
             if time_range == "month":
@@ -503,7 +503,7 @@ class LogSyncService:
 
         last_active_str = "-"
         if last_ts > 0:
-            last_active_str = datetime.fromtimestamp(last_ts).strftime("%Y-%m-%d %H:%M:%S")
+            last_active_str = datetime.fromtimestamp(last_ts, SHANGHAI_TIME).isoformat(timespec="seconds")
 
         return {
             "total_requests": total_requests,
@@ -522,12 +522,12 @@ class LogSyncService:
         - today: 按 00:00 ~ 23:00 小时聚合
         - 7d / 30d / all: 按 YYYY-MM-DD 日聚合
         """
-        start_ts = cls.get_time_range_filter(time_range)
+        start_ts = cls.get_time_range_filter(time_range, tz=SHANGHAI_TIME)
         is_hourly = (time_range == "today")
         time_fmt = "%H:00" if is_hourly else "%Y-%m-%d"
 
-        # SQLite 引擎层直接 strftime 分桶聚合
-        bucket_col = func.strftime(time_fmt, func.datetime(UsageLogCache.created_at, "unixepoch", "localtime")).label("bucket")
+        # SQLite 引擎层按北京时间 (+8 hours) 直接 strftime 分桶聚合（避免容器 UTC localtime 偏差）
+        bucket_col = func.strftime(time_fmt, func.datetime(UsageLogCache.created_at, "unixepoch", "+8 hours")).label("bucket")
 
         query = (
             db.query(
@@ -575,7 +575,7 @@ class LogSyncService:
     @classmethod
     def get_user_model_distribution(cls, db: Session, emp_no: str, time_range: str = "7d") -> List[dict]:
         """模型调用次数与 Token 消耗分布"""
-        start_ts = cls.get_time_range_filter(time_range)
+        start_ts = cls.get_time_range_filter(time_range, tz=SHANGHAI_TIME)
         query = db.query(
             UsageLogCache.model_name,
             func.count(UsageLogCache.id).label("requests"),
@@ -629,7 +629,7 @@ class LogSyncService:
                 "total_tokens": r.prompt_tokens + r.completion_tokens,
                 "use_time": r.use_time,
                 "is_stream": r.is_stream,
-                "created_at": datetime.fromtimestamp(r.created_at).strftime("%Y-%m-%d %H:%M:%S"),
+                "created_at": datetime.fromtimestamp(r.created_at, SHANGHAI_TIME).isoformat(timespec="seconds"),
             })
 
         return {
