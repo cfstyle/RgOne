@@ -283,7 +283,13 @@ function handleLogout() {
 }
 
 .admin-sidebar {
+  position: sticky;
+  top: 0;
   width: 240px;
+  height: 100vh;
+  height: 100dvh;
+  flex-shrink: 0;
+  overflow: hidden;
   background-color: var(--md-sys-color-surface-container-lowest);
   border-right: 1px solid var(--md-sys-color-outline-variant);
   display: flex;
@@ -292,10 +298,18 @@ function handleLogout() {
   padding: 20px 14px;
 }
 
+.sidebar-top {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 .sidebar-brand-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   padding: 0 8px 24px;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
   margin-bottom: 20px;
@@ -360,12 +374,18 @@ function handleLogout() {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-bottom: 12px;
 }
 
 .menu-item-btn {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
   padding: 10px 14px;
   border-radius: var(--md-sys-shape-corner-full);
   font-size: 14px;
@@ -406,6 +426,7 @@ function handleLogout() {
 }
 
 .sidebar-bottom {
+  flex-shrink: 0;
   border-top: 1px solid var(--md-sys-color-outline-variant);
   padding-top: 14px;
 }
@@ -426,6 +447,7 @@ function handleLogout() {
 
 .admin-main-wrap {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--md-sys-color-surface);
@@ -557,7 +579,8 @@ function handleLogout() {
     z-index: 220;
     width: 256px;
     max-width: 82vw;
-    overflow-y: auto;
+    height: auto;
+    overflow: hidden;
     transform: translateX(-100%);
     transition: transform 0.22s ease;
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
