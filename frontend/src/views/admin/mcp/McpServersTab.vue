@@ -559,7 +559,18 @@ onBeforeUnmount(() => {
               <td>
                 <div class="name-cell">
                   <strong>{{ svc.name }}</strong>
-                  <span class="mono sub-id">{{ svc.id }}</span>
+                  <div class="name-sub-row">
+                    <span class="mono sub-id">{{ svc.id }}</span>
+                    <button
+                      v-if="svc.admin_extension === 'daas-biz-policy'"
+                      type="button"
+                      class="policy-entry-chip"
+                      @click="openPolicyDrawer(svc)"
+                    >
+                      <ShieldCheck :size="12" />
+                      <span>权限与试跑</span>
+                    </button>
+                  </div>
                   <div v-if="svc.needs_credential_reconfirm" class="reconfirm-alert">
                     <span class="reconfirm-badge">凭据通道待重新确认（版本或地址已变更）</span>
                     <button
@@ -611,14 +622,6 @@ onBeforeUnmount(() => {
                   <MdButton variant="text" @click="openDetail(svc.id)">
                     <Eye :size="14" />
                     <span>详情</span>
-                  </MdButton>
-                  <MdButton
-                    v-if="svc.admin_extension === 'daas-biz-policy'"
-                    variant="text"
-                    @click="openPolicyDrawer(svc)"
-                  >
-                    <ShieldCheck :size="14" />
-                    <span>权限与试跑</span>
                   </MdButton>
                   <MdButton
                     variant="text"
@@ -1035,12 +1038,40 @@ onBeforeUnmount(() => {
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .name-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+}
+
+.name-sub-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.policy-entry-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.policy-entry-chip:hover {
+  opacity: 0.85;
 }
 
 .sub-id {
@@ -1079,7 +1110,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .empty-box {

@@ -27,7 +27,7 @@ body {
   text-rendering: optimizeLegibility;
   transition: background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
               color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 code,

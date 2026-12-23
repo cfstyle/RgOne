@@ -285,6 +285,7 @@ function handleLogout() {
 .admin-sidebar {
   position: sticky;
   top: 0;
+  align-self: flex-start;
   width: 240px;
   height: 100vh;
   height: 100dvh;
