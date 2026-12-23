@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { AlertTriangle, CheckCircle2, Copy, Play, RefreshCw, XCircle } from 'lucide-vue-next'
+import { AlertTriangle, CheckCircle2, Copy, Play, RefreshCw, UserCheck, XCircle } from 'lucide-vue-next'
 import MdButton from '@/components/m3/MdButton.vue'
 import MdCard from '@/components/m3/MdCard.vue'
+import MdInput from '@/components/m3/MdInput.vue'
 import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
 import MdSwitch from '@/components/m3/MdSwitch.vue'
 import { useToast } from '@/composables/useToast'
@@ -41,11 +42,13 @@ const selectedToolName = ref('')
 const inputMode = ref<'form' | 'json'>('form')
 const rawJsonArgs = ref('{}')
 const formArgs = reactive<Record<string, unknown>>({})
+const simulateEmpNo = ref('')
 const confirmed = ref(false)
 const executing = ref(false)
 const execResponse = ref<ToolExecuteResponse | null>(null)
 
 let abortController: AbortController | null = null
+let execController: AbortController | null = null
 
 const serviceTools = computed(() =>
   tools.value.filter((t) => !selectedServiceId.value || t.service_id === selectedServiceId.value)
@@ -112,6 +115,30 @@ const formattedResponseText = computed(() => {
 const highlightedResponseHtml = computed(() =>
   highlightDebugJson(formattedResponseText.value)
 )
+
+const simulatedContextSummary = computed(() => {
+  const raw = execResponse.value?.simulated_user_context
+  if (!raw || typeof raw !== 'object') return null
+  const getStr = (keys: string[]) => {
+    for (const k of keys) {
+      const v = raw[k]
+      if (typeof v === 'string' && v.trim()) return v.trim()
+    }
+    return ''
+  }
+  const activeRaw = raw.is_active
+  const activeLabel =
+    typeof activeRaw === 'boolean' ? (activeRaw ? '在职' : '已停用/非在职') : ''
+  return {
+    empNo: getStr(['emp_no', 'user_id']),
+    name: getStr(['name', 'user_name']),
+    deptName: getStr(['dept_name', 'department']),
+    deptCode: getStr(['dept_code']),
+    role: getStr(['job_title', 'role']),
+    activeLabel,
+    isInactive: activeRaw === false,
+  }
+})
 
 function resetToolArgs(tool: RegisteredTool | undefined) {
   for (const key of Object.keys(formArgs)) {
@@ -193,18 +220,25 @@ async function handleExecute() {
     currentTool.value.namespace_name ||
     `${selectedServiceId.value}__${selectedToolName.value}`
 
+  if (execController) execController.abort()
+  execController = new AbortController()
+  const signal = execController.signal
   executing.value = true
   try {
-    execResponse.value = await executeTool(toolId, args)
+    const res = await executeTool(toolId, args, simulateEmpNo.value, signal)
+    if (signal.aborted) return
+    execResponse.value = res
     if (execResponse.value.status === 'success') {
       toast.success(`执行成功 (${execResponse.value.duration_ms} ms)`)
     } else {
       toast.warning(execResponse.value.error || `执行返回状态: ${execResponse.value.status}`)
     }
   } catch (err: unknown) {
+    if (err instanceof DOMException && err.name === 'AbortError') return
+    if (signal.aborted) return
     toast.error(getMcpErrorMessage(err, '执行调用失败'))
   } finally {
-    executing.value = false
+    if (!signal.aborted) executing.value = false
   }
 }
 
@@ -257,6 +291,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (abortController) abortController.abort()
+  if (execController) execController.abort()
 })
 </script>
 
@@ -273,6 +308,14 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="form-stack">
+          <div class="form-item">
+            <label class="form-label">模拟员工工号（可选）</label>
+            <MdInput
+              v-model="simulateEmpNo"
+              placeholder="留空则以当前管理员身份调试，例如 06700956"
+            />
+          </div>
+
           <div class="form-item">
             <label class="form-label">目标服务</label>
             <MdSelect v-model="selectedServiceId" :options="serviceOptions" style="width: 100%" />
@@ -385,6 +428,23 @@ onBeforeUnmount(() => {
 
         <div v-if="!execResponse" class="empty-inline">选择服务与工具并点击「发起测试调用」查看输出</div>
         <div v-else class="resp-body">
+          <div
+            v-if="simulatedContextSummary"
+            :class="['sim-ctx-bar', { 'is-inactive': simulatedContextSummary.isInactive }]"
+          >
+            <UserCheck :size="15" />
+            <div class="sim-ctx-text">
+              <strong>模拟身份：</strong>
+              <span>{{ simulatedContextSummary.name || simulatedContextSummary.empNo || '未知员工' }}</span>
+              <span v-if="simulatedContextSummary.empNo" class="mono">（{{ simulatedContextSummary.empNo }}）</span>
+              <span v-if="simulatedContextSummary.deptName"> · {{ simulatedContextSummary.deptName }}</span>
+              <span v-if="simulatedContextSummary.deptCode" class="mono"> [{{ simulatedContextSummary.deptCode }}]</span>
+              <span v-if="simulatedContextSummary.role"> · {{ simulatedContextSummary.role }}</span>
+              <span v-if="simulatedContextSummary.activeLabel" class="sim-status-tag">
+                {{ simulatedContextSummary.activeLabel }}
+              </span>
+            </div>
+          </div>
           <div v-if="execResponse.error" class="error-banner">{{ execResponse.error }}</div>
           <!-- eslint-disable-next-line vue/no-v-html -->
           <pre class="resp-pre"><code v-html="highlightedResponseHtml"></code></pre>
@@ -529,6 +589,36 @@ onBeforeUnmount(() => {
   background-color: var(--sys-status-danger-bg);
   color: var(--sys-status-danger-text);
   font-size: 13px;
+}
+
+.sim-ctx-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-size: 12px;
+}
+
+.sim-ctx-bar.is-inactive {
+  background-color: var(--sys-status-warning-bg);
+  color: var(--sys-status-warning-text);
+}
+
+.sim-ctx-text {
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.sim-status-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
 }
 
 .resp-pre {

@@ -28,6 +28,9 @@ import type {
   PortalOverview,
   RefreshResponse,
   RegisteredTool,
+  ServiceAdminDryRunRequest,
+  ServiceAdminDryRunResponse,
+  ServiceAdminRulesResponse,
   ServiceEnvConfigResponse,
   ServiceEnvItemInput,
   ServiceEnvUpdateRequest,
@@ -609,13 +612,49 @@ export function updateToolPolicy(
 
 export function executeTool(
   toolId: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  simulateEmpNo?: string,
+  signal?: AbortSignal
 ): Promise<ToolExecuteResponse> {
+  const body: { arguments: Record<string, unknown>; simulate_emp_no?: string } = { arguments: args }
+  const emp = simulateEmpNo?.trim()
+  if (emp) {
+    body.simulate_emp_no = emp
+  }
   return mcpFetch<ToolExecuteResponse>('admin', `/tools/${encodeURIComponent(toolId)}/test`, {
     method: 'POST',
-    body: { arguments: args },
+    body,
+    signal,
     timeoutMs: 60_000,
   })
+}
+
+export function getServiceAdminRules(
+  serviceId: string,
+  signal?: AbortSignal
+): Promise<ServiceAdminRulesResponse> {
+  return mcpFetch<ServiceAdminRulesResponse>(
+    'admin',
+    `/services/${encodeURIComponent(serviceId)}/admin-ext/rules`,
+    { signal }
+  )
+}
+
+export function runServiceAdminDryRun(
+  serviceId: string,
+  payload: ServiceAdminDryRunRequest,
+  signal?: AbortSignal
+): Promise<ServiceAdminDryRunResponse> {
+  return mcpFetch<ServiceAdminDryRunResponse>(
+    'admin',
+    `/services/${encodeURIComponent(serviceId)}/admin-ext/dry-run`,
+    {
+      method: 'POST',
+      body: payload,
+      signal,
+      timeoutMs: 30_000,
+    }
+  )
 }
 
 export function getAdminPermissionRequests(

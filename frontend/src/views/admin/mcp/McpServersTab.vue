@@ -11,6 +11,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  ShieldCheck,
   Upload,
 } from 'lucide-vue-next'
 import AdaptiveModal from '@/components/m3/AdaptiveModal.vue'
@@ -47,6 +48,7 @@ import type {
 } from '@/types/mcp'
 import McpEnvFields from './McpEnvFields.vue'
 import McpServiceEnvDrawer from './McpServiceEnvDrawer.vue'
+import DaasBizPolicyDrawer from './DaasBizPolicyDrawer.vue'
 
 const props = defineProps<{
   pendingAction?: string
@@ -93,6 +95,8 @@ const inspectResult = ref<PluginInspectResult | null>(null)
 const initialEnvValues = ref<Record<string, string>>({})
 const envTarget = ref<McpService | null>(null)
 const envService = computed(() => services.value.find(service => service.id === envTarget.value?.id) ?? envTarget.value)
+const policyTarget = ref<McpService | null>(null)
+const policyService = computed(() => services.value.find(service => service.id === policyTarget.value?.id) ?? policyTarget.value)
 const guideModalVisible = ref(false)
 const loadingGuide = ref(false)
 const guideContent = ref('')
@@ -390,6 +394,11 @@ function openEnvConfig(service: McpService) {
   envTarget.value = service
 }
 
+function openPolicyDrawer(service: McpService) {
+  detailDrawerVisible.value = false
+  policyTarget.value = service
+}
+
 watch(publishModalVisible, visible => {
   if (!visible) initialEnvValues.value = {}
 })
@@ -604,6 +613,14 @@ onBeforeUnmount(() => {
                     <span>详情</span>
                   </MdButton>
                   <MdButton
+                    v-if="svc.admin_extension === 'daas-biz-policy'"
+                    variant="text"
+                    @click="openPolicyDrawer(svc)"
+                  >
+                    <ShieldCheck :size="14" />
+                    <span>权限与试跑</span>
+                  </MdButton>
+                  <MdButton
                     variant="text"
                     :disabled="busyIds.has(svc.id)"
                     @click="handleRefresh(svc)"
@@ -781,6 +798,14 @@ onBeforeUnmount(() => {
               <MdButton v-if="currentService.runtime_mode === 'managed_process'" variant="tonal" @click="openEnvConfig(currentService)">
                 环境变量{{ currentService.needs_restart ? ' · 待重启' : '' }}
               </MdButton>
+              <MdButton
+                v-if="currentService.admin_extension === 'daas-biz-policy'"
+                variant="tonal"
+                @click="openPolicyDrawer(currentService)"
+              >
+                <ShieldCheck :size="14" />
+                <span>权限与试跑</span>
+              </MdButton>
             </div>
           </div>
           <p class="detail-desc">{{ currentService.description || '暂无描述' }}</p>
@@ -869,6 +894,7 @@ onBeforeUnmount(() => {
       </div>
     </MdDrawer>
     <McpServiceEnvDrawer :service="envService" @close="envTarget = null" @changed="fetchServices" />
+    <DaasBizPolicyDrawer :service="policyService" @close="policyTarget = null" />
 
     <!-- 开发规范文档弹窗 -->
     <AdaptiveModal v-model="guideModalVisible" title="MCP 插件开发与发布规范" max-width="760px">

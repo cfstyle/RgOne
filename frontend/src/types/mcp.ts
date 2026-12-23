@@ -114,6 +114,7 @@ export interface McpService {
   trusted_confirmed_at?: string | null
   downstream_status?: 'available' | 'unavailable' | string
   downstream_error?: string | null
+  admin_extension?: string | null
   created_at: string
   updated_at: string
   tools_count?: number
@@ -183,15 +184,139 @@ export interface ToolPolicyUpdateRequest {
 
 export interface ToolExecuteRequest {
   arguments: Record<string, unknown>
+  simulate_emp_no?: string
 }
 
 export interface ToolExecuteResponse {
   tool_name: string
   service_id: string
   status: 'success' | 'tool_error' | 'exception'
+  is_error?: boolean
   duration_ms: number
   result?: unknown
   error?: string
+  simulated_user_context?: Record<string, unknown> | null
+}
+
+export interface DaasBizScopeRule {
+  users: string[]
+  dept_codes: string[]
+  role_keywords: string[]
+  exclude_role_keywords: string[]
+}
+
+export interface DaasBizTableGrant {
+  groups: string[]
+  tables: string[]
+  users: string[]
+  dept_codes: string[]
+  role_keywords: string[]
+  min_seclevel: number
+}
+
+export interface DaasBizBusinessAcl {
+  self_fallback_to_org_when_no_work_col: boolean
+  allowed_datasources: string[]
+  scope_rules: {
+    bank: DaasBizScopeRule
+    org: DaasBizScopeRule
+    self: DaasBizScopeRule
+  }
+  table_groups: Record<string, string[]>
+  table_grants: DaasBizTableGrant[]
+  default_public_tables: string[]
+}
+
+export interface DaasBizRowPolicyTable {
+  table_name: string
+  level: string
+  org_col: string
+  work_col: string
+  tenant_col: string
+  tenant_val: string
+  mask_cols: string[]
+}
+
+export interface DaasBizRowPolicy {
+  org_tree_table: string
+  org_tree_id_col: string
+  org_tree_parent_col: string
+  org_tree_ttl_seconds: number
+  table_count: number
+  tables: DaasBizRowPolicyTable[]
+}
+
+export interface ServiceAdminRulesResponse {
+  loaded: boolean
+  error: string | null
+  acl_path: string
+  acl_mtime: number | null
+  row_policy_path: string
+  row_policy_mtime: number | null
+  business_acl: DaasBizBusinessAcl | null
+  row_policy: DaasBizRowPolicy | null
+}
+
+export interface ServiceAdminDryRunRequest {
+  simulate_emp_no: string
+  datasource?: string
+  sql?: string
+  schema?: string
+  keyword?: string
+}
+
+export interface DaasBizUserProfile {
+  user_id?: string
+  emp_no?: string
+  name?: string
+  dept_code?: string
+  dept_name?: string
+  role?: string
+  job_title?: string
+  seclevel?: number | string
+  is_active?: boolean
+  [key: string]: unknown
+}
+
+export interface DaasBizAuthorizedTableItem {
+  table_name: string
+  table_type?: string
+  row_level?: string
+  org_col?: string
+  work_col?: string
+  tenant_col?: string
+  masked_columns?: string[]
+}
+
+export interface DaasBizDryRunSqlResult {
+  ok: boolean
+  hit_scope: string
+  tables_hit: string[]
+  rewritten_sql: string
+  force_person_mask_columns: string[]
+  denial_reason?: string | null
+  refusal?: string | Record<string, unknown> | null
+}
+
+export interface ServiceAdminDryRunResponse {
+  ok: boolean
+  error?: string | null
+  scope: string
+  datasource?: string
+  datasource_allowed?: boolean
+  user?: DaasBizUserProfile | null
+  resolved_employee?: DaasBizUserProfile | null
+  authorized_tables: {
+    ok?: boolean
+    datasource?: string
+    count?: number
+    total_authorized?: number
+    truncated?: boolean
+    tables?: DaasBizAuthorizedTableItem[]
+    total?: number
+    items?: DaasBizAuthorizedTableItem[]
+  }
+  sql_result?: DaasBizDryRunSqlResult | null
 }
 
 export interface PortalTrendItem {
