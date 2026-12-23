@@ -90,7 +90,9 @@ tar --no-same-owner -xzf /home/projects/ach-offline-amd64.tar.gz -C /home/projec
 | --- | --- | --- |
 | `JWT_ISSUER` | 固定填 `rgone` | `JWT_ISSUER=rgone` |
 | `JWT_EXPIRE_DAYS` | 设 `90`（员工 90 天免登，管理员保持 24 小时） | `JWT_EXPIRE_DAYS=90` |
-| `RGONE_PUBLIC_URL` | 客户端可达的门户地址（**严禁填 `127.0.0.1`**） | `RGONE_PUBLIC_URL=http://10.20.30.40:8000` |
+| `RGONE_PUBLIC_URL` | 客户端可达的门户地址（**严禁填 `127.0.0.1`**） | `RGONE_PUBLIC_URL=http://10.20.30.40:8001` |
+| `RGONE_SHARE_PUBLIC_URL` | 可选：分享短链与二维码专用对外基址 | 留空时回退 `RGONE_PUBLIC_URL` |
+| `TRUSTED_PROXY_IPS` | 可选：可信反代来源（IP/CIDR，逗号分隔） | 默认 `127.0.0.1,::1,172.16.0.0/12` |
 | `CAPABILITY_HUB_BASE_URL` | 固定填同网络内部地址 | `CAPABILITY_HUB_BASE_URL=http://hub-core:8080` |
 | `CAPABILITY_HUB_INTERNAL_SECRET` | 32 位以上随机密钥 | 须与 Hub 侧 `HUB_INTERNAL_SERVICE_SECRET` 一致 |
 | `VERDACCIO_URL` | 固定填内部仓库地址 | `VERDACCIO_URL=http://verdaccio:4873` |
@@ -109,7 +111,7 @@ tar --no-same-owner -xzf /home/projects/ach-offline-amd64.tar.gz -C /home/projec
 ```ini
 HUB_ENV=production
 HUB_PORT=8080
-HUB_PUBLIC_MCP_URL=http://10.20.30.40:8000/mcp
+HUB_PUBLIC_MCP_URL=http://10.20.30.40:8001/mcp
 HUB_RGONE_JWT_SECRET=<与 RgOne/.env 的 JWT_SECRET 完全一致>
 HUB_RGONE_JWT_ISSUER=rgone
 HUB_MCP_JWT_SECRET=<独立生成的 32 位以上随机密钥，严禁与 HUB_RGONE_JWT_SECRET 相同>
@@ -128,14 +130,14 @@ HUB_AUTO_SYNC_BUILTIN_SERVICES=true
 ### 4. 先 `rgone` 后 `ai-capability-hub` 执行 `sh install.sh`
 
 ```bash
-# 第一步：启动/升级 RgOne（自动创建 rgone-net、备份并升级旧 compose.yaml/nginx.conf、初始化 10001 权限与 htpasswd、探测 / /health /market/index.json 返回 200）
+# 第一步：启动/升级 RgOne（自动创建内部 rgone-net 与跨仓 rgone-shared-net、备份并升级旧 compose.yaml/nginx.conf、初始化 10001 权限与 htpasswd、探测 / /health /market/index.json 返回 200）
 cd /home/projects/rgone && sh install.sh
 
-# 第二步：启动 AI Capability Hub（校验 .env 与 rgone-net、加载 images.tar、创建 ./data 与 ./logs、离线 --no-build 拉起并探测 /healthz 返回 200）
+# 第二步：启动 AI Capability Hub（校验 .env 与跨仓 rgone-shared-net、加载 images.tar、创建 ./data 与 ./logs、离线 --no-build 拉起并探测 /healthz 返回 200）
 cd /home/projects/ai-capability-hub && sh install.sh
 ```
 
-> 端口冲突时可显式指定：`RGONE_PORT=8001 sh install.sh`。部署完成后，管理员登录 RgOne 后台配置真实 `NEW_API_*` 与 `XIAOMISHU_*`（或在 `.env` 中配置并重建），即可开放员工使用。
+> 默认生产宿主机端口建议通过 `RGONE_PORT=8001` 指定（避免占用 8000）；如需在保留 `8001` 的同时开启 `80` 端口配内网域名，见 [双端口与内网域名接入指南](dual_port_guide.md)。部署完成后，管理员登录 RgOne 后台配置真实 `NEW_API_*` 与 `XIAOMISHU_*`（或在 `.env` 中配置并重建），即可开放员工使用。
 
 ---
 
@@ -169,7 +171,7 @@ sh /home/projects/rgone/install.sh app /home/projects/rgone-app-amd64.tar.gz
 2. **四合一 `cordis.patch.yml` 无 `127.0.0.1`**：在门户下载客户端补丁 `cordis.patch.yml`，确认插件市场 `index.json`、`/npm` 与 `mcp-manager`（`@deepseek-ai/dsh-mcp-manager`）下 `config.servers.rgone-hub`（`transport: streamable-http`）的 `url` 均为对外可达地址，无 `127.0.0.1`。
 3. **4 大内置插件落库与离线安装**：先用下方 `curl` 确认 4 个内置插件已发布到市场索引与 Verdaccio，再在 DSH 客户端纯离线安装启用：
    ```bash
-   RGONE_URL="http://10.20.30.40:8000"
+   RGONE_URL="http://10.20.30.40:8001"
    for pkg in "@rgone/workbench" "@rgone/echarts-renderer" "dsh-context" "@liustack/modlens"; do
      encoded="$(printf '%s' "$pkg" | sed 's|/|%2F|g')"
      curl -fsS "${RGONE_URL%/}/market/index.json" | grep -F "\"$pkg\"" &&

@@ -1,134 +1,116 @@
-# 行内大模型自助接入与案例门户 (RgOne Portal) 架构设计方案
+# 行内大模型自助接入与案例门户 (RgOne Portal / One工作台) 架构设计方案
 
 ## 一、 系统定位与目标
-本系统旨在为银行纯内网离线环境下的员工提供零门槛接入自建 `DeepSeek Harness` 客户端与 `new-api` 算力网关的统一门户平台，解决以下关键痛点：
-1. **纯 API 模式下的细颗粒度用量分析**：在不直连 `new-api` 数据库的前提下，利用轻量增量缓存与本地 SQLite 毫秒级输出多维用量报表。
-2. **极简身份核验与防冒领**：员工免密仅凭工号即可发起查验，通过脱敏核对与全名双向精准匹配签发专属 Key，内置连续输错限流锁。
-3. **100% 离线脱机运行**：严禁外网 CDN、Google Fonts 或外部图标库，所有依赖完全本地化。
-4. **客户端双轨无缝引导**：界面五项参数一键复制与动态 `cordis.patch.yml` 补丁生成。
+RgOne（对外品牌「One工作台」）面向银行纯内网离线环境，作为员工接入 `DeepSeek Harness` 客户端、`new-api` 算力网关、**AI Capability Hub (ACH)** MCP 业务能力中心与私有 DSH 插件市场的统一门户与治理后台，解决以下核心问题：
+
+1. **纯 API 模式下的细颗粒度用量分析**：在不直连 `new-api` 数据库的前提下，利用轻量增量缓存与本地 SQLite 毫秒级输出多维用量报表与部门排行。
+2. **统一身份认证与权限治理**：员工通过「工号 + 小秘书 6 位动态验证码」登录（默认 90 天免登），管理员支持工号 OTP 登录与 `super_admin / operator / auditor` 三角色 RBAC，关键操作全量入 `audit_logs`。
+3. **跨仓整合与薄插件架构**：合并原 `hub-admin` 的全部 MCP 治理 UI 至 `/admin/mcp-hub`，与 ACH 通过内网共享网络（`rgone-shared-net`）和内部服务密钥联动；DSH 客户端采用「薄插件、厚服务」模式，业务逻辑下沉服务端。
+4. **100% 离线脱机运行**：严禁外网 CDN、Google Fonts 或外部图标库，前端基于 `my-vue3-m3-starter` Studio Minimal（`#1F1F1F`）Material 3 体系，所有依赖与字体完全本地化。
 
 ---
 
 ## 二、 核心架构图
 
 ```text
-[ 员工终端浏览器 / 管理员浏览器 ]
-        │  (纯本地打包资源，零外网 CDN，Vue 3 + M3)
+[ 员工终端 / 管理员浏览器 / DSH 内嵌工作台 ]
+        │  (纯本地打包资源，Vue 3 + Material 3，Nginx 反向代理)
         ▼
-[ FastAPI 异步服务端 (Python 3.9+) ] ──┬── [ SQLite 数据库 (WAL 模式) ]
-        │                              │     ├─ employees (员工白名单)
-        │                              │     ├─ user_tokens (加密 Key 映射)
-        │                              │     ├─ usage_logs_cache (增量缓存)
-        │                              │     ├─ shared_files (文件元数据)
-        │                              │     └─ system_settings (KV 动态配置)
-        │                              │
-        │ HTTP REST API                └── [ 本地持久化目录 ./data/storage/ ]
-        │ (Bearer Auth + User Header)         ├─ downloads/ (安装包与资料)
-        ▼                                     └─ images/    (文章插图)
-[ new-api 统一算力网关（按部署配置） ]
+[ FastAPI 异步服务端 (RgOne Backend) ] ──┬── [ SQLite (WAL 模式, ./data/app.db) ]
+        │                                │     ├─ 身份与组织: employees / admin_users / verification_codes / auth_lockouts
+        │                                │     ├─ 算力与用量: user_tokens / usage_logs_cache
+        │                                │     ├─ 内容与协作: articles / shared_files / shared_snapshots / workbench_tiles / user_feedbacks
+        │                                │     └─ 治理与插件: plugins / plugin_versions / audit_logs / system_settings
+        │                                │
+        │                                ├── [ 本地持久化目录 ./data/storage/ ] (downloads / images / plugins)
+        │                                │
+        ├──(rgone-net)───────────────────┼── [ 离线 Verdaccio 私有仓 (容器内 :4873) ] (托管内置与过审 DSH 插件 .tgz)
+        │                                │
+        ├──(rgone-shared-net)────────────┼── [ AI Capability Hub (容器内 :8080) ] (MCP 治理、工具审批、X-Hub-User-Context 画像)
+        │                                │
+        ├──(HTTP REST + Bearer)──────────┼── [ new-api 统一算力网关 ] (Key 生命周期与消费日志增量拉取)
+        │                                │
+        └──(HTTP REST)───────────────────┴── [ 行内小秘书推送接口 & OA 人员组织同步接口 ]
 ```
 
 ---
 
 ## 三、 数据库表设计规范 (SQLite + WAL)
 
+表结构与增量字段迁移由 `backend/app/services/init_db.py` 幂等维护：
+
 | 表名 | 作用说明 | 关键约束与设计 |
 | :--- | :--- | :--- |
-| `employees` | 员工白名单底表 | `emp_no` 唯一索引；存储工号、真实姓名、部门及启用状态。 |
-| `user_tokens` | 员工与网关 Token 映射 | `emp_no` 外键级联；`api_key_encrypted` 采用 Fernet 对称加密，防库文件泄露。 |
+| `employees` | 员工白名单与组织画像 | `emp_no` 唯一索引；含姓名、部门、`dept_code`（9 位机构码索引）、`job_title`、`seclevel`、`is_active` 及 `hub_sync_status`（`synced / hub_revoke_pending / hub_restore_pending`）。 |
+| `admin_users` | 后台管理员与 RBAC 角色 | `username` / `emp_no` 唯一索引；`role` 枚举 `super_admin / operator / auditor`；工号管理员 `password_hash` 为空串禁用密码登录，本地应急账号使用 bcrypt 哈希。 |
+| `user_tokens` | 员工与网关 Token 映射 | `emp_no` 外键级联；`api_key_encrypted` 采用 `Fernet(APP_SECRET_KEY)` 对称加密。 |
 | `usage_logs_cache` | 消费日志本地增量缓存 | `new_api_log_id` 唯一索引实现幂等去重；复合索引 `(emp_no, created_at)` 支持秒级聚合。 |
-| `shared_files` | 资料与安装包管理 | 存储安全文件名与原始名映射，记录 SHA256 与下载计数，支持“首页主推”标记。 |
-| `articles` | 案例实践文章库 | Markdown 存储，支持分类、标签 JSON 数组、置顶与发布状态。 |
-| `system_settings` | 全局动态键值对 | 运行时可热修改网关地址、Service Token（加密）、默认模型等配置。 |
-| `admin_users` | 后台管理账号表 | `password_hash` 采用 bcrypt 强哈希算法。 |
-| `auth_lockouts` | 防暴力枚举锁定表 | 记录连续错误次数与 `locked_until`，5次错误自动锁定10分钟。 |
-| `verification_codes` | 动态验证码多进程共享表 | 记录 `emp_no, code_hash, expire_at, sent_at, is_used`，多 worker 共享，防并发原子消费。 |
+| `verification_codes` | 动态验证码多进程共享表 | 存加盐摘要 `SHA-256(APP_SECRET_KEY + emp_no + code)`，原子条件更新防并发重放。 |
+| `auth_lockouts` | 防暴力枚举锁定表 | 记录连续错误次数与 `locked_until`，连续 5 次错误自动锁定 10 分钟。 |
+| `plugins` / `plugin_versions` | DSH 插件市场与审核记录 | 维护插件元数据、`.tgz` SHA-256、`package.json` 快照、生命周期脚本检查与审核状态。 |
+| `shared_snapshots` | AI 分析成果短链快照 | `short_code` 唯一索引；存结构化 Markdown/ECharts 载荷、`access_scope`（`intranet` / 登录可见）、有效期、撤销状态及浏览/点赞计数。 |
+| `workbench_tiles` (+ `stars` / `usage_logs`) | 个人与公共业务磁贴 | 支持个人/公开业务入口磁贴、收藏去重与使用频次统计。 |
+| `shared_files` | 资料与安装包管理 | 存储安全文件名与原始名映射，记录 SHA-256、版本号、下载计数与主推标记。 |
+| `articles` | 案例实践文章库 | Markdown 存储，离线 XSS 净化，支持分类、标签、置顶与发布状态。 |
+| `user_feedbacks` | 员工意见与需求反馈 | 记录提交员工、页面上下文 `page_context`、分类、处理状态与管理员备注。 |
+| `audit_logs` | 全链路操作审计日志 | 记录 `actor_type / actor_id / actor_role / action / category / result / detail_json / ip / request_id`，覆盖认证、审批、安全、配置与内容变更。 |
+| `system_settings` | 全局动态键值对 | 运行时热修改网关地址、加密 Service Token、小秘书与 OA 同步配置等。 |
 
 ---
 
-## 四、 身份认证与统一登录架构
-
-系统以银行内网生产安全与稳健接入为第一优先级，统一员工认证入口，并实现会话建立与算力网关凭据申领的彻底解耦：
+## 四、 身份认证、RBAC 与 OA 组织同步架构
 
 ### 1. 员工门户唯一生产登录路径：「工号 + 小秘书 6 位动态验证码」
-- **进入方式**：员工端顶栏统一「工号登录」模态框。
-- **解耦式会话建立**：
-  - 员工输入行内 8 位工号（如 `06700956`、`06701099`）后点击「获取验证码」，发码成功后工号自动锁定且光标聚焦至验证码框。
-  - 动态验证码校验成功后，系统立即签发员工专属 JWT 会话（`role: employee`，有效期 7 天），并留在原业务位置，无需强制页面跳转。
-  - **登录与 Key 申领解耦**：首次登录成功后系统在后台自动向算力网关申领专属 API Key；已有 Key 自动复用。若因网关暂时故障或网络抖动导致申领失败，系统不阻断员工登录流程，员工进入系统后提示「已登录，Key 暂未申领成功」，并在当前会话内提供「重新申领」（`POST /api/v1/me/token/claim`）入口。员工重试时沿用当前会话，无需重新接收和输入动态码。
-- **动态码与推送安全**：
-  - 动态验证码使用标准库 `secrets` 安全生成（6 位数字），绝不在 API 响应、前端页面或服务日志中回传或打印。
-  - 接收人定向绑定：生产环境中消息仅推送至当前登录工号名下对应的小秘书账号（`touser = emp_no`），员工输入他人普通工号无法窃取验证码；仅在显式配置 `XIAOMISHU_TEST_MODE=true` 时允许固定测试接收人。
-  - 推送机制：仅在小秘书网关返回 HTTP 200 且业务确认推送成功后，验证码才允许入库生效；任何超时、网络中断或推送失败均返回明确错误，阻止落库可用验证码。
-  - 多进程共享与原子消费：各 uvicorn worker 共享 SQLite `verification_codes` 表，落库加盐摘要 `SHA-256(APP_SECRET_KEY + emp_no + code)`。校验时采用原子条件更新（`UPDATE ... SET is_used = 1 WHERE emp_no = ? AND is_used = 0 AND expire_at > ?`），彻底杜绝并发重放。
-  - 频率与锁定：60 秒发送冷却，5 分钟有效；连续输错 5 次工号与 IP 同时锁定 10 分钟。
+- **会话建立与 Key 申领解耦**：
+  - 员工输入 8 位行内工号点击「获取验证码」，动态码由 `secrets` 安全生成，仅定向推送至该工号名下的小秘书客户端（`touser = emp_no`，60 秒冷却、5 分钟有效，连续输错 5 次锁定 10 分钟）；仅在显式开启 `XIAOMISHU_TEST_MODE=true` 时转发测试账号。
+  - 验证通过后签发员工 JWT（`role: employee`，默认有效期 `JWT_EXPIRE_DAYS=90` 天），不阻断于算力网关连通性；若后台自动申领 API Key 失败，员工仍可进入门户并在当前会话内点击「重新申领」（`POST /api/v1/me/token/claim`）。
+- **历史接口废弃**：`POST /api/v1/auth/emp/verify`（工号 + 姓名）已彻底关闭，统一返回 `HTTP 403 Forbidden`。
 
-### 2. 彻底废弃历史核验接口（「工号 + 姓名」已关闭）
-- **接口下线说明**：生产环境中，原历史接口 `POST /api/v1/auth/emp/verify` 已彻底下线关闭，统一返回 `HTTP 403 Forbidden`。
-- **安全保障**：仅凭工号与姓名无法在任何入口签发会话凭据、读取或操作 API Key。
-- **展示姓名场景**：员工真实姓名仅在小秘书验证码登录成功后，在顶栏或工作台作为当前身份展示（如“陈飞 · 06700956”），登录前不要求输入姓名。
+### 2. 管理员认证与三角色 RBAC
+- **工号管理员（生产推荐）**：通过 `ADMIN_BOOTSTRAP_EMP_NOS` 启动引导或在后台授权绑定员工工号，统一通过小秘书 OTP 登录，禁用密码登录。每次请求均经 `is_admin_record_effective()` 实时校验 `AdminUser.is_active` 与对应 `Employee.is_active`，员工停用时管理权限立即失效。
+- **本地应急账号（Break-Glass）**：`INIT_ADMIN_USERNAME` / `INIT_ADMIN_PASSWORD` 通过 bcrypt 校验，受 `ADMIN_PASSWORD_LOGIN_ENABLED` 开关控制，签发 24 小时管理员 JWT（`ADMIN_JWT_EXPIRE_HOURS=24`）。
+- **角色分级**：
+  - `super_admin`：全量治理权限（含系统配置、管理员授权与高危操作）；
+  - `operator`：日常运营权限（员工、安装包、案例、插件/分享审核、MCP 运维）；
+  - `auditor`：只读审计权限（看板统计、审计日志与 ACH 只读审计视图）。
 
-### 3. 管理员登录路径：「管理员账号 + 密码」
-- **进入方式**：统一登录弹窗输入 `admin` 账号自动切换为管理员密码模式，或直连 `POST /api/v1/auth/admin/login`。
-- **安全保障**：管理员凭 bcrypt 哈希校验通过后签发管理员专属 JWT（`role: admin`，有效期 24 小时），与员工端接口物理隔离。
+### 3. OA 人员组织同步与内部画像接口
+- **定时与手动同步**：`oa_user_sync_service.py` 每日北京时间 `07:30` 自动执行（亦支持后台 `POST /api/v1/admin/employees/sync-oa` 手动触发），按 `workcode -> emp_no` 仅更新白名单内员工的部门、`dept_code`、`job_title`、`seclevel` 与在职状态；离职停用时联动级联吊销，**绝不自动复职已停用账号**。
+- **ACH 组织画像查询**：提供内部接口 `GET /api/v1/auth/internal/employees/{emp_no}`（校验 `CAPABILITY_HUB_INTERNAL_SECRET`），供 ACH 解析并向下游 MCP 服务透传 `X-Hub-User-Context`。
 
 ---
 
-## 五、 `NewApiClient` 网关适配与严格状态机
+## 五、 跨仓能力整合、DSH 插件市场与 AI 分享体系
 
-1. **请求鉴权标准头**：
-   - `Authorization: Bearer <NEW_API_ACCESS_TOKEN>`
-   - `New-Api-User: <NEW_API_USER_ID>`
-2. **HTTP 状态与业务结果双重核验**：
-   - 禁用、删除、创建与日志拉取接口均严格检查 HTTP 状态码为 200，并解析 JSON 中的 `success` 与 `errcode` 字段。
-   - 网关故障（HTTP 非 200 或业务失败）时立即抛出 `RuntimeError`，严格保证本地数据库状态不发生错误漂移。
-3. **统一 Key 重置与容灾状态转换机**：
-   - **原子并发互斥锁**：进入重置时首先通过原子 CAS 将 Token 状态置为 `resetting` 中间锁状态。若并发请求在此期间到达，由于状态已被锁定，直接返回 HTTP 409 Conflict，杜绝多线程或快速双击导致网关残留孤儿 Key。
-   - 员工自主重置与管理员后台强制重置复用同一事务逻辑：
-     - **正常路径**：向网关删除旧 Key $\rightarrow$ 向网关创建新 Key（保持原 `token_name` 确保用量延续） $\rightarrow$ 校验取得有效非掩码 Key $\rightarrow$ 本地加密落库并恢复 `active` 状态。
-     - **旧 Key 删除失败**：立即停止签发，本地 Token 状态与 Key 保持不变，向调用方传递明确网关错误。
-     - **新 Key 签发失败**：若旧 Key 已删而新 Key 创建失败，本地 Token 记录标记为 `pending_reset` 可恢复状态（`new_api_token_id = None`），避免孤儿 Key。
-     - **安全重试恢复**：当管理员或员工再次发起重置时，自动检测到 `pending_reset` 状态，跳过删除旧 Key 环节，直接向网关重试签发新 Key，成功后恢复为 `active` 状态。
-     - **管理员禁用阻断**：若管理员已将员工账号或 Token 停用，员工发起自助重置返回 HTTP 403 Forbidden 明确拒绝，禁止重新获得可用 Key。
-4. **全功能 Mock 模式**：
-   - 内置 `MOCK_NEW_API=true` 开关，在本地研发或断网离线环境下自动模拟模型清单、Key 签发与增量日志消费数据，极大加速自测与迭代效率。
+### 1. MCP 能力治理整合（RgOne ↔ AI Capability Hub）
+- `AdminMcpHubView.vue`（`/admin/mcp-hub`）及 `hub_client.py` 承接 ACH 全部管理界面：服务注册/启停、环境变量管理、工具风险分级审批、个人凭据状态与部门/工具调用分析。
+- 停用员工时联动通知 ACH 吊销其 MCP 长期凭据；若 ACH 暂时不可达，在 `employees.hub_sync_status` 标记 `hub_revoke_pending` 支持后台一键重试。
+
+### 2. 离线 DSH 插件市场与「薄插件、厚服务」原则
+- 内置离线 Verdaccio 私有仓与 `dsh-plugins/builtin-plugins.json`，自动同步 2 个自研薄插件（`@rgone/workbench`、`@rgone/echarts-renderer`）及 2 个精选第三方包（`dsh-context`、`@liustack/modlens`）。
+- 坚持**薄插件、厚服务**：业务逻辑、数据脱敏与 ECharts 配置编译全部放在 ACH 服务端（如 `echarts-viz`）或门户 Web，客户端插件仅做渲染壳与工作台桥接，降低终端手动升级插件的断层风险。
+- 员工投稿 `.tgz` 需经 `plugin_validator.py` 校验（含生命周期脚本检测）并由管理员审核通过后发布至 Verdaccio。
+
+### 3. AI 分享短链、动态封面与润色流水线
+- `share_service.py` 持久化结构化对话快照（含 Markdown 结论、交互式 ECharts 图表和 MCP 来源），生成 `/s/{short_code}` 短链。
+- 短链基址**优先读取 `RGONE_SHARE_PUBLIC_URL`**，留空时回退 `RGONE_PUBLIC_URL`。
+- `share_cover_service.py` 动态渲染 `/s/{short_code}/cover.jpg` 供企微小秘书卡片预览；`share_polish_service.py` 支持图文混排润色；前端 `shareExport.ts` 支持高清长图自适应导出。
 
 ---
 
-## 六、 员工停用、复职与网关联动管理
+## 六、 `NewApiClient` 网关适配与严格状态机
 
-1. **员工停用联动吊销**：
-   - 管理员在后台停用员工账号（`is_active = False`）时，系统立即阻断该员工的登录、读取凭证和重置 Key 权限。
-   - 联动调用算力网关禁用其已绑定的网关 Token；若网关此时连通异常，本地保留停用状态，将 Token 状态标记为 `gateway_disable_pending`（网关吊销待重试），并在后台列表中醒目标注，提供一键重试吊销端点（`POST /admin/employees/{id}/retry-disable-token`）。
-2. **显式复职要求**：
-   - 管理员显式操作复职员工后，系统自动联动通知网关恢复其 Token 状态。
-   - **名册批量导入保护**：批量导入（Excel / CSV）全行名册时，仅更新员工基本资料（姓名、部门），严格保留已有记录的 `is_active` 状态，严禁通过常规导入自动恢复已被停用人员的账号。
-3. **员工删除防孤儿**：
-   - 删除员工记录前执行安全检查，联动在算力网关上彻底删除该员工绑定的 Token；若网关删除失败则事务回滚并中止操作，避免在网关端残留无法追溯的孤儿 Token。
+1. **请求鉴权与双重核验**：请求头携带 `Authorization: Bearer <NEW_API_ACCESS_TOKEN>` 与 `New-Api-User: <NEW_API_USER_ID>`，所有读写操作同时校验 HTTP 200 与 JSON `success`/`errcode`，失败立即抛错防止本地状态漂移。
+2. **原子互斥与可恢复重置状态机**：
+   - 进入 Key 重置前先通过原子 CAS 置为 `resetting`（并发请求返回 HTTP 409）；
+   - 若旧 Key 已删而新 Key 签发失败，标记为 `pending_reset`（`new_api_token_id = None`），再次重置时自动跳过删旧步骤直接恢复；
+   - 已被停用的员工或 Token 发起自助重置返回 HTTP 403。
+3. **全功能 Mock 模式**：内置 `MOCK_NEW_API=true`，支持本地离线研发与自动化测试。
 
 ---
 
-## 七、 日志增量同步与多维用量聚合架构
+## 七、 日志增量同步与安全基线
 
-1. **单机单例互斥锁**：
-   - 全行日志增量拉取采用基于 SQLite `SystemSetting` 键值对的原子单例互斥锁机制，支持 120 秒超时接管。
-   - 当多请求或后台定时同步并发到达时，未获取到锁的请求立即返回 `HTTP 409 Conflict`（“全行日志增量同步正在进行中，请勿重复触发”），防止击垮网关日志接口。
-2. **轻量员工端刷新**：
-   - 员工工作台仅提供本地用量统计刷新（`POST /me/usage/sync`），展示当前员工已缓存明细的最新聚合数据与最近同步成功时间，不发起全行级别的全量拉取。
-3. **数据库级直接聚合**：
-   - 趋势统计采用 SQLite 原生 `func.strftime` 与 `GROUP BY` 直接在数据库引擎内分桶求和，无需将全量消费日志载入 Python 内存，内存开销严格维持在 O(1)。
-
----
-
-## 八、 安全基线与加密规范
-
-1. **凭证落库安全**：
-   - 员工 API Key 与 网关 Access Token 在写入 SQLite 之前必须经由 `Fernet(APP_SECRET_KEY)` 对称加密。
-   - 即使数据库文件直接被拷贝，攻击者也无法还原员工 Key。
-2. **展示默认掩码与兼容复制**：
-   - 门户首页与工作台展示 API Key 时默认采用掩码格式（如 `sk-rgon...7673`），提供自主显隐切换。
-   - 提供剪贴板一键复制功能，并在纯内网 HTTP 协议环境下提供降级容错机制。
-3. **接口访问控制 (RBAC)**：
-   - 员工端会话 JWT 有效期为 7 天（`role: employee`）。
-   - 管理员后台会话 JWT 有效期为 24 小时（`role: admin`）。
-   - 两者鉴权依赖严格物理隔离。停用员工凭有效 JWT 访问受保护接口时同样会被即时拒绝（401/403）。
+- **单例互斥锁**：全行日志增量拉取基于 SQLite `system_settings` 原子互斥锁（120 秒超时接管），并发触发返回 HTTP 409；趋势聚合直接在 SQLite 层 `strftime` + `GROUP BY` 完成，O(1) 内存开销。
+- **凭证落库加密与展示掩码**：员工 API Key 与网关访问令牌均经 `Fernet(APP_SECRET_KEY)` 加密落库；前台默认掩码展示并兼容内网 HTTP 剪贴板降级复制。
+- **可信代理与审计防伪**：客户端 IP 仅信任 `TRUSTED_PROXY_IPS` 白名单内的反代转发头，防止伪造 `X-Forwarded-For` 绕过限流或污染审计日志；前端路由守卫拦截 `javascript:` / `data:` / `vbscript:` 伪协议重定向。

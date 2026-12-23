@@ -47,3 +47,7 @@ deploy/nginx.conf
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local AI execution plans
+.ai-plans/
+
