@@ -57,7 +57,7 @@ function openQuotaModal(t: AdminTokenItem) {
   quotaTarget.value = t
   const isUnlimited = t.unlimited_quota !== false
   quotaUnlimited.value = isUnlimited
-  quotaWanInput.value = !isUnlimited && t.token_quota != null
+  quotaWanInput.value = !isUnlimited && t.token_quota !== null && t.token_quota !== undefined
     ? Math.max(0, Math.round(t.token_quota / 10_000))
     : 2000
   quotaModalVisible.value = true

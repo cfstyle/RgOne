@@ -7,6 +7,7 @@ import MdCard from '@/components/m3/MdCard.vue'
 import MdInput from '@/components/m3/MdInput.vue'
 import MdPagination from '@/components/m3/MdPagination.vue'
 import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
+import MdSwitch from '@/components/m3/MdSwitch.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/api'
@@ -594,19 +595,20 @@ onBeforeUnmount(() => {
           <div v-if="loadingGrantTools" class="sub-id">正在加载服务工具列表...</div>
           <div v-else-if="!grantServiceTools.length" class="sub-id">该服务暂无可选工具</div>
           <div v-else class="grant-tools-grid">
-            <label
+            <div
               v-for="t in grantServiceTools"
               :key="t.id"
               :class="['grant-tool-chip', { selected: grantForm.tool_ids.includes(t.id) }]"
+              @click="toggleGrantTool(t.id)"
             >
-              <input
-                type="checkbox"
-                :checked="grantForm.tool_ids.includes(t.id)"
-                @change="toggleGrantTool(t.id)"
+              <MdSwitch
+                :model-value="grantForm.tool_ids.includes(t.id)"
+                @click.stop
+                @update:model-value="toggleGrantTool(t.id)"
               />
               <span class="mono">{{ t.name }}</span>
               <span class="risk-tag">{{ t.risk_level }}</span>
-            </label>
+            </div>
           </div>
         </div>
 
@@ -893,6 +895,7 @@ onBeforeUnmount(() => {
   background: var(--md-sys-color-surface-container-lowest);
   font-size: 12px;
   cursor: pointer;
+  user-select: none;
 }
 
 .grant-tool-chip.selected {
