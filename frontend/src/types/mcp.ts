@@ -369,6 +369,35 @@ export interface AuditLogsParams {
   offset?: number
 }
 
+export type AuditTraceOverallStatus = 'success' | 'recovered' | 'failed'
+
+export interface AuditTraceItem {
+  trace_key: string
+  user_id: string
+  client_id: string
+  client_ip: string
+  user_question: string
+  started_at: string
+  ended_at: string
+  step_count: number
+  failed_count: number
+  total_duration_ms: number
+  services: string[]
+  overall_status: AuditTraceOverallStatus
+  steps: AuditLog[]
+}
+
+export interface AuditTracesResponse {
+  items: AuditTraceItem[]
+  total: number
+  scan_truncated?: boolean
+  gap_seconds?: number
+}
+
+export interface AuditTracesParams extends AuditLogsParams {
+  gap_seconds?: number
+}
+
 export interface SystemStatusResponse {
   hub_name: string
   hub_version: string

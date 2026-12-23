@@ -6,6 +6,8 @@ import type {
   AdminGrantsResponse,
   AuditLogsParams,
   AuditLogsResponse,
+  AuditTracesParams,
+  AuditTracesResponse,
   ConnectionTestResponse,
   DashboardSummary,
   DeveloperGuideResponse,
@@ -729,6 +731,16 @@ export function getAuditLogs(
   signal?: AbortSignal
 ): Promise<AuditLogsResponse> {
   return mcpFetch<AuditLogsResponse>('admin', '/audit-logs', {
+    params: params ? { ...params } : undefined,
+    signal,
+  })
+}
+
+export function getAuditTraces(
+  params?: AuditTracesParams,
+  signal?: AbortSignal
+): Promise<AuditTracesResponse> {
+  return mcpFetch<AuditTracesResponse>('admin', '/audit-logs/traces', {
     params: params ? { ...params } : undefined,
     signal,
   })

@@ -10,8 +10,9 @@ import MdSelect, { type SelectOption } from '@/components/m3/MdSelect.vue'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/api'
 import { formatBeijingTime } from '@/utils/datetime'
-import { getAuditLogs, getMcpErrorMessage, getServices, isMcpEngineUnavailable } from '@/api/mcp'
-import type { AuditLog, McpService } from '@/types/mcp'
+import { getAuditLogs, getAuditTraces, getMcpErrorMessage, getServices, isMcpEngineUnavailable } from '@/api/mcp'
+import type { AuditLog, AuditTraceItem, McpService } from '@/types/mcp'
+import McpAuditTraceTable from './McpAuditTraceTable.vue'
 import { formatDebugResponse, highlightDebugJson } from './responseFormat'
 
 const props = defineProps<{
@@ -33,8 +34,11 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const viewMode = ref<'trace' | 'flat'>('trace')
 const loading = ref(true)
 const logs = ref<AuditLog[]>([])
+const traces = ref<AuditTraceItem[]>([])
+const scanTruncated = ref(false)
 const services = ref<McpService[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -91,28 +95,41 @@ let abortController: AbortController | null = null
 async function fetchLogs() {
   if (abortController) abortController.abort()
   abortController = new AbortController()
+  const signal = abortController.signal
   loading.value = true
   try {
-    const [logsRes, svcRes] = await Promise.all([
-      getAuditLogs(
-        {
-          service_id: filters.service_id || undefined,
-          tool_name: filters.tool_name.trim() || undefined,
-          status: filters.status || undefined,
-          user_id: resolveUserIdFilter(filters.user_query),
-          question_keyword: filters.user_question.trim() || undefined,
-          limit: pageSize.value,
-          offset: (page.value - 1) * pageSize.value,
-        },
-        abortController.signal
-      ),
-      services.value.length
-        ? Promise.resolve(services.value)
-        : getServices(undefined, abortController.signal).catch(() => []),
-    ])
-    logs.value = logsRes.items || []
-    total.value = logsRes.total || 0
-    if (Array.isArray(svcRes)) services.value = svcRes
+    const queryParams = {
+      service_id: filters.service_id || undefined,
+      tool_name: filters.tool_name.trim() || undefined,
+      status: filters.status || undefined,
+      user_id: resolveUserIdFilter(filters.user_query),
+      question_keyword: filters.user_question.trim() || undefined,
+      limit: pageSize.value,
+      offset: (page.value - 1) * pageSize.value,
+    }
+    const svcPromise = services.value.length
+      ? Promise.resolve(services.value)
+      : getServices(undefined, signal).catch(() => [])
+
+    if (viewMode.value === 'trace') {
+      const [tracesRes, svcRes] = await Promise.all([
+        getAuditTraces(queryParams, signal),
+        svcPromise,
+      ])
+      traces.value = tracesRes.items || []
+      total.value = tracesRes.total || 0
+      scanTruncated.value = Boolean(tracesRes.scan_truncated)
+      if (Array.isArray(svcRes)) services.value = svcRes
+    } else {
+      const [logsRes, svcRes] = await Promise.all([
+        getAuditLogs(queryParams, signal),
+        svcPromise,
+      ])
+      logs.value = logsRes.items || []
+      total.value = logsRes.total || 0
+      scanTruncated.value = false
+      if (Array.isArray(svcRes)) services.value = svcRes
+    }
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'AbortError') return
     const msg = getMcpErrorMessage(err, '获取审计日志失败')
@@ -121,6 +138,20 @@ async function fetchLogs() {
   } finally {
     loading.value = false
   }
+}
+
+function switchViewMode(mode: 'trace' | 'flat') {
+  if (viewMode.value === mode) return
+  if (abortController) abortController.abort()
+  viewMode.value = mode
+  page.value = 1
+  scanTruncated.value = false
+  void fetchLogs()
+}
+
+function openLogDetail(log: AuditLog) {
+  activeLog.value = log
+  detailModalVisible.value = true
 }
 
 function handleSearch() {
@@ -268,85 +299,111 @@ onBeforeUnmount(() => {
         <MdButton variant="tonal" @click="handleSearch">查询</MdButton>
       </div>
 
-      <MdButton variant="text" :disabled="loading" @click="fetchLogs">
-        <RefreshCw :size="15" :class="{ 'is-spinning': loading }" />
-        <span>刷新</span>
-      </MdButton>
+      <div class="toolbar-right">
+        <div class="view-mode-switch" role="group" aria-label="审计视图切换">
+          <button
+            type="button"
+            class="view-mode-btn"
+            :class="{ 'is-active': viewMode === 'trace' }"
+            @click="switchViewMode('trace')"
+          >
+            按提问聚合
+          </button>
+          <button
+            type="button"
+            class="view-mode-btn"
+            :class="{ 'is-active': viewMode === 'flat' }"
+            @click="switchViewMode('flat')"
+          >
+            明细流水
+          </button>
+        </div>
+
+        <MdButton variant="text" :disabled="loading" @click="fetchLogs">
+          <RefreshCw :size="15" :class="{ 'is-spinning': loading }" />
+          <span>刷新</span>
+        </MdButton>
+      </div>
     </div>
 
     <MdCard variant="elevated">
-      <div v-if="loading && !logs.length" class="empty-box">正在加载审计记录...</div>
-      <div v-else-if="!logs.length" class="empty-box">暂无匹配的调用审计记录</div>
-      <div v-else class="table-wrap">
-        <table class="m3-native-table">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>调用主体</th>
-              <th>用户原话</th>
-              <th>来源 IP</th>
-              <th>服务 / 工具</th>
-              <th>客户端</th>
-              <th>状态</th>
-              <th>耗时</th>
-              <th>详情</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in logs" :key="item.id">
-              <td class="mono sub-text time-col">
-                <span class="time-date">{{ formatBeijingTime(item.timestamp).split(' ')[0] }}</span>
-                <span class="time-clock">{{ formatBeijingTime(item.timestamp).split(' ')[1] || '' }}</span>
-              </td>
-              <td class="nowrap">{{ formatAuditUser(item.user_id) }}</td>
-              <td class="question-cell">
-                <span class="question-clamp" :title="item.user_question || ''">
-                  {{ item.user_question || '-' }}
-                </span>
-              </td>
-              <td class="mono sub-text nowrap">{{ item.client_ip || '-' }}</td>
-              <td class="tool-col">
-                <div class="tool-cell">
-                  <strong class="truncate" :title="item.tool_name">{{ item.tool_name }}</strong>
-                  <span class="sub-text truncate" :title="serviceNameMap.get(item.service_id) || item.service_id">
-                    {{ serviceNameMap.get(item.service_id) || item.service_id }}
+      <McpAuditTraceTable
+        v-if="viewMode === 'trace'"
+        :traces="traces"
+        :loading="loading"
+        :service-name-map="serviceNameMap"
+        :format-user="formatAuditUser"
+        @inspect-log="openLogDetail"
+      />
+      <template v-else>
+        <div v-if="loading && !logs.length" class="empty-box">正在加载审计记录...</div>
+        <div v-else-if="!logs.length" class="empty-box">暂无匹配的调用审计记录</div>
+        <div v-else class="table-wrap">
+          <table class="m3-native-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>调用主体</th>
+                <th>用户原话</th>
+                <th>来源 IP</th>
+                <th>服务 / 工具</th>
+                <th>客户端</th>
+                <th>状态</th>
+                <th>耗时</th>
+                <th>详情</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in logs" :key="item.id">
+                <td class="mono sub-text time-col">
+                  <span class="time-date">{{ formatBeijingTime(item.timestamp).split(' ')[0] }}</span>
+                  <span class="time-clock">{{ formatBeijingTime(item.timestamp).split(' ')[1] || '' }}</span>
+                </td>
+                <td class="nowrap">{{ formatAuditUser(item.user_id) }}</td>
+                <td class="question-cell">
+                  <span class="question-clamp" :title="item.user_question || ''">
+                    {{ item.user_question || '-' }}
                   </span>
-                </div>
-              </td>
-              <td class="nowrap">
-                <span class="tag-pill">{{ item.client_id || '-' }}</span>
-              </td>
-              <td class="status-col">
-                <span
-                  class="status-soft"
-                  :class="item.result_status.toLowerCase() === 'success' ? 'st-success' : 'st-error'"
-                  :title="item.result_status"
-                >
-                  <i class="status-dot" />
-                  <span class="status-text">{{ item.result_status }}</span>
-                </span>
-              </td>
-              <td class="mono nowrap num-col">{{ item.duration_ms }} ms</td>
-              <td>
-                <MdButton
-                  variant="text"
-                  @click="
-                    () => {
-                      activeLog = item
-                      detailModalVisible = true
-                    }
-                  "
-                >
-                  <Eye :size="14" />
-                  <span>查看</span>
-                </MdButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                </td>
+                <td class="mono sub-text nowrap">{{ item.client_ip || '-' }}</td>
+                <td class="tool-col">
+                  <div class="tool-cell">
+                    <strong class="truncate" :title="item.tool_name">{{ item.tool_name }}</strong>
+                    <span class="sub-text truncate" :title="serviceNameMap.get(item.service_id) || item.service_id">
+                      {{ serviceNameMap.get(item.service_id) || item.service_id }}
+                    </span>
+                  </div>
+                </td>
+                <td class="nowrap">
+                  <span class="tag-pill">{{ item.client_id || '-' }}</span>
+                </td>
+                <td class="status-col">
+                  <span
+                    class="status-soft"
+                    :class="item.result_status.toLowerCase() === 'success' ? 'st-success' : 'st-error'"
+                    :title="item.result_status"
+                  >
+                    <i class="status-dot" />
+                    <span class="status-text">{{ item.result_status }}</span>
+                  </span>
+                </td>
+                <td class="mono nowrap num-col">{{ item.duration_ms }} ms</td>
+                <td>
+                  <MdButton variant="text" @click="openLogDetail(item)">
+                    <Eye :size="14" />
+                    <span>查看</span>
+                  </MdButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
 
       <div v-if="total > 0" class="pagination-wrap">
+        <span v-if="viewMode === 'trace' && scanTruncated" class="scan-truncated-hint">
+          仅聚合最近 5000 条调用记录，建议缩小筛选条件
+        </span>
         <MdPagination :page="page" :page-size="pageSize" :total="total" @change="handlePageChange" />
       </div>
     </MdCard>
@@ -578,17 +635,60 @@ onBeforeUnmount(() => {
 }
 
 .status-soft.st-success {
-  background-color: color-mix(in srgb, #10b981 10%, transparent);
-  color: #059669;
+  background-color: var(--sys-status-success-bg);
+  color: var(--sys-status-success-text);
 }
 
 .status-soft.st-error {
-  background-color: color-mix(in srgb, #d9534f 10%, transparent);
-  color: #b42318;
+  background-color: var(--sys-status-danger-bg);
+  color: var(--sys-status-danger-text);
+}
+
+.toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.view-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-surface-container-high);
+}
+
+.view-mode-btn {
+  border: none;
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.view-mode-btn.is-active {
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-weight: 600;
 }
 
 .pagination-wrap {
   margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.scan-truncated-hint {
+  font-size: 12px;
+  color: var(--sys-status-warning-text);
 }
 
 .audit-detail {
