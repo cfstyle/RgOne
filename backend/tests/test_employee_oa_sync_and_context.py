@@ -512,3 +512,67 @@ def test_seconds_until_next_bj_time():
 
     after = datetime(2026, 12, 17, 7, 30, 5, tzinfo=bj)
     assert _seconds_until_next_bj_time(7, 30, now=after) == 86395.0
+
+
+def test_oa_user_sync_missing_employee_auto_deactivate_and_safety_guard(db_session, monkeypatch):
+    """验证 OA 全量快照缺失员工自动停用（覆盖率 >= 80%）及截断响应安全阈值保护"""
+    emp_nos = [f"__OA_MISS_{i:02d}" for i in range(1, 7)]  # 6 名测试员工，其中 __OA_MISS_06 缺失
+    missing_no = emp_nos[-1]
+    try:
+        db_session.query(Employee).filter(Employee.emp_no.in_(emp_nos)).delete(synchronize_session=False)
+        db_session.query(SystemSetting).filter(SystemSetting.key == "oa_user_sync_api").delete(synchronize_session=False)
+        # 兼容测试库内已存在的其他在职员工，避免覆盖率分母受历史种子数据干扰
+        other_active_nos = [
+            no for (no,) in db_session.query(Employee.emp_no).filter(Employee.is_active.is_(True)).all()
+        ]
+        for no in emp_nos:
+            db_session.add(Employee(emp_no=no, name=f"员工{no[-2:]}", department="总行", is_active=True))
+        db_session.add(SystemSetting(key="oa_user_sync_api", value="http://db-oa-miss.internal/sync"))
+        db_session.commit()
+
+        monkeypatch.setattr(settings, "CAPABILITY_HUB_BASE_URL", "http://mock-hub.internal:8080")
+        monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "hub-secret-miss")
+
+        hub_revokes = []
+        state = {"mode": "partial"}
+
+        async def mock_post(self, url, *args, **kwargs):
+            url_str = str(url)
+            if "db-oa-miss.internal" in url_str:
+                if state["mode"] == "partial":
+                    # 仅返回 1 条（远低于 80% 覆盖率），应触发安全保护跳过自动停用
+                    rows = [{"workcode": emp_nos[0], "status": "1"}]
+                else:
+                    # 除 missing_no 外其余在职员工全部返回（覆盖率 >= 80%），missing_no 应被自动停用
+                    rows = [{"workcode": no, "status": "1"} for no in [*other_active_nos, *emp_nos[:-1]]]
+                return httpx.Response(status_code=200, json={"flag": True, "code": 0, "data": rows})
+            if "mock-hub.internal" in url_str:
+                hub_revokes.append((url_str, kwargs.get("json")))
+                return httpx.Response(status_code=200, json={"ok": True})
+            raise AssertionError(f"Unexpected URL: {url_str}")
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
+
+        # 1. 截断响应（覆盖率 < 80%）：绝不误停
+        res_partial = asyncio.run(sync_employees_from_oa(db=db_session))
+        assert res_partial["deactivated"] == 0
+        assert any("安全阈值" in w for w in res_partial["warnings"])
+        db_session.expire_all()
+        assert db_session.query(Employee).filter(Employee.emp_no == missing_no).one().is_active is True
+
+        # 2. 正常全量返回（覆盖率 >= 80%）：缺失员工自动停用并联动 Hub 吊销
+        state["mode"] = "missing_one"
+        res_full = asyncio.run(sync_employees_from_oa(db=db_session))
+        assert res_full["deactivated"] == 1
+        assert any(missing_no in w and "自动停用" in w for w in res_full["warnings"])
+        db_session.expire_all()
+        miss_emp = db_session.query(Employee).filter(Employee.emp_no == missing_no).one()
+        assert miss_emp.is_active is False
+        assert any(
+            u.endswith(f"/internal/users/{missing_no}/revoke") and payload == {"reason": "oa_sync_missing"}
+            for u, payload in hub_revokes
+        )
+    finally:
+        db_session.query(Employee).filter(Employee.emp_no.in_(emp_nos)).delete(synchronize_session=False)
+        db_session.query(SystemSetting).filter(SystemSetting.key == "oa_user_sync_api").delete(synchronize_session=False)
+        db_session.commit()

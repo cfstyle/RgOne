@@ -129,6 +129,7 @@ async def sync_employees_from_oa(db: Optional[Session] = None) -> Dict[str, Any]
             deactivated = 0
             skipped = 0
             warnings: List[str] = []
+            seen_workcodes: set[str] = set()
 
             for row in raw_list:
                 if not isinstance(row, dict):
@@ -140,6 +141,8 @@ async def sync_employees_from_oa(db: Optional[Session] = None) -> Dict[str, Any]
                 if not workcode:
                     skipped += 1
                     continue
+
+                seen_workcodes.add(workcode)
 
                 emp = employees_by_no.get(workcode)
                 if not emp:
@@ -190,6 +193,32 @@ async def sync_employees_from_oa(db: Optional[Session] = None) -> Dict[str, Any]
                         for w in cascade_warnings:
                             warnings.append(f"工号 {workcode}: {w}")
                         deactivated += 1
+
+            # 对账本地在职但已从 OA 全量返回中消失的人员（如物理删除的离职人员）
+            active_before = [emp for emp in employees if emp.is_active is True]
+            missing_active = [
+                emp for emp in active_before if emp.emp_no not in seen_workcodes
+            ]
+            if missing_active:
+                covered_count = len(active_before) - len(missing_active)
+                # 安全阈值：至少覆盖 80% 本地当前在职人员（防止接口截断或异常过滤导致批量误停）
+                if active_before and covered_count > 0 and (covered_count / len(active_before)) >= 0.8:
+                    for emp in missing_active:
+                        emp.is_active = False
+                        cascade_warnings = await deactivate_employee_cascade(
+                            emp, reason="oa_sync_missing"
+                        )
+                        warnings.append(
+                            f"工号 {emp.emp_no} ({emp.name}) 未出现在 OA 返回列表中，已自动停用"
+                        )
+                        for w in cascade_warnings:
+                            warnings.append(f"工号 {emp.emp_no}: {w}")
+                        deactivated += 1
+                else:
+                    warnings.append(
+                        f"检测到 {len(missing_active)}/{len(active_before)} 名在职员工未出现在 OA 返回列表中"
+                        "（缺失比例超过 20% 安全阈值），已跳过自动停用以防误伤"
+                    )
 
             session.commit()
             return {
