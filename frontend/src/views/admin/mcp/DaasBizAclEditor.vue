@@ -630,7 +630,7 @@ onScopeDispose(() => {
 
         <div class="form-stack">
           <div class="form-item">
-            <label class="form-label">允许的数据源（`allowed_datasources`）</label>
+            <label class="form-label">允许的数据源（<code class="mono">allowed_datasources</code>）</label>
             <div class="chip-editor">
               <span v-for="ds in draftAcl.allowed_datasources" :key="ds" class="tag-chip mono">
                 <span>{{ ds }}</span>
@@ -639,7 +639,11 @@ onScopeDispose(() => {
                 </button>
               </span>
               <div class="inline-add">
-                <MdInput v-model="newDatasourceInput" placeholder="输入数据源回车或点添加" />
+                <MdInput
+                  v-model="newDatasourceInput"
+                  placeholder="输入数据源回车或点添加"
+                  @keydown.enter.prevent="addDatasource"
+                />
                 <MdButton variant="tonal" @click="addDatasource">
                   <Plus :size="14" />
                   <span>添加</span>
@@ -650,8 +654,8 @@ onScopeDispose(() => {
 
           <div class="switch-row">
             <div>
-              <div class="form-label">无工号列时回退为机构级（`self_fallback_to_org_when_no_work_col`）</div>
-              <div class="meta-text">开启后，若 `self` 档员工查询的表未配置 `work_col`，则自动退回按本机构过滤。</div>
+              <div class="form-label">无工号列时回退为机构级（<code class="mono">self_fallback_to_org_when_no_work_col</code>）</div>
+              <div class="meta-text">开启后，若 <code class="mono">self</code> 档员工查询的表未配置 <code class="mono">work_col</code>，则自动退回按本机构过滤。</div>
             </div>
             <MdSwitch
               v-model="draftAcl.self_fallback_to_org_when_no_work_col"
@@ -660,13 +664,14 @@ onScopeDispose(() => {
           </div>
 
           <div class="form-item">
-            <label class="form-label">默认公开表（`default_public_tables`，每行一条表名或正则）</label>
+            <label class="form-label">默认公开表（<code class="mono">default_public_tables</code>，每行一条表名或正则）</label>
             <textarea
               :value="joinLines(draftAcl.default_public_tables)"
               rows="2"
               class="form-textarea mono"
               placeholder="例如：dim.branch_info"
-              @input="updatePublicTables(($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updatePublicTables(($event.target as HTMLTextAreaElement).value)"
             ></textarea>
           </div>
         </div>
@@ -675,86 +680,95 @@ onScopeDispose(() => {
       <!-- 三档数据范围规则 -->
       <MdCard variant="elevated">
         <div class="section-head">
-          <span class="section-title">三档数据范围规则（`scope_rules`）</span>
+          <span class="section-title">三档数据范围规则（<code class="mono">scope_rules</code>）</span>
         </div>
 
         <div class="scope-grid">
           <div class="scope-card">
-            <div class="scope-title">全行级 (`bank`)</div>
+            <div class="scope-title">全行级 (<code class="mono">bank</code>)</div>
             <div class="banner is-warning compact">
               <AlertTriangle :size="14" />
-              <span>安全红线：全行级仅限工号与机构白名单，禁止配置岗位关键字（`role_keywords`）。</span>
+              <span>安全红线：全行级仅限工号与机构白名单，禁止配置岗位关键字（<code class="mono">role_keywords</code>）。</span>
             </div>
             <label class="form-label">指定工号（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.bank.users)"
               rows="2"
               class="form-textarea mono"
-              @input="updateBankField('users', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateBankField('users', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
             <label class="form-label">机构编码（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.bank.dept_codes)"
               rows="2"
               class="form-textarea mono"
-              @input="updateBankField('dept_codes', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateBankField('dept_codes', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
           </div>
 
           <div class="scope-card">
-            <div class="scope-title">机构级 (`org`)</div>
+            <div class="scope-title">机构级 (<code class="mono">org</code>)</div>
             <label class="form-label">指定工号（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.org.users)"
               rows="2"
               class="form-textarea mono"
-              @input="updateOrgField('users', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateOrgField('users', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
             <label class="form-label">机构编码（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.org.dept_codes)"
               rows="2"
               class="form-textarea mono"
-              @input="updateOrgField('dept_codes', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateOrgField('dept_codes', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
             <label class="form-label">岗位关键词（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.org.role_keywords)"
               rows="2"
               class="form-textarea"
-              @input="updateOrgField('role_keywords', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateOrgField('role_keywords', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
             <label class="form-label">排除岗位关键词（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.org.exclude_role_keywords)"
               rows="2"
               class="form-textarea"
-              @input="updateOrgField('exclude_role_keywords', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateOrgField('exclude_role_keywords', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
           </div>
 
           <div class="scope-card">
-            <div class="scope-title">本人级 (`self`)</div>
+            <div class="scope-title">本人级 (<code class="mono">self</code>)</div>
             <label class="form-label">指定工号（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.self.users)"
               rows="2"
               class="form-textarea mono"
-              @input="updateSelfField('users', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateSelfField('users', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
             <label class="form-label">机构编码（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.self.dept_codes)"
               rows="2"
               class="form-textarea mono"
-              @input="updateSelfField('dept_codes', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateSelfField('dept_codes', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
             <label class="form-label">岗位关键词（逗号分隔）</label>
             <textarea
               :value="joinTokens(draftAcl.scope_rules.self.role_keywords)"
               rows="2"
               class="form-textarea"
-              @input="updateSelfField('role_keywords', ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateSelfField('role_keywords', ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
           </div>
         </div>
@@ -763,7 +777,7 @@ onScopeDispose(() => {
       <!-- 表分组定义 -->
       <MdCard variant="elevated">
         <div class="section-head">
-          <span class="section-title">表分组定义（`table_groups`）</span>
+          <span class="section-title">表分组定义（<code class="mono">table_groups</code>）</span>
         </div>
 
         <div class="form-stack">
@@ -780,7 +794,8 @@ onScopeDispose(() => {
               rows="2"
               class="form-textarea mono"
               placeholder="每行一个表名或正则（以 ^ 开头）"
-              @input="updateGroupPatterns(String(gname), ($event.target as HTMLTextAreaElement).value)"
+              @input="clearValidation"
+              @change="updateGroupPatterns(String(gname), ($event.target as HTMLTextAreaElement).value)"
             ></textarea>
           </div>
 
@@ -803,7 +818,7 @@ onScopeDispose(() => {
       <!-- 表级授权条目 -->
       <MdCard variant="elevated">
         <div class="section-head">
-          <span class="section-title">表级授权条目（`table_grants`）</span>
+          <span class="section-title">表级授权条目（<code class="mono">table_grants</code>）</span>
           <MdButton variant="tonal" @click="addGrant">
             <Plus :size="14" />
             <span>新增授权规则</span>
@@ -839,12 +854,13 @@ onScopeDispose(() => {
 
             <div class="grant-grid">
               <div class="form-item">
-                <label class="form-label">直授表名/正则（`tables`，每行一条）</label>
+                <label class="form-label">直授表名/正则（<code class="mono">tables</code>，每行一条）</label>
                 <textarea
                   :value="joinLines(grant.tables)"
                   rows="2"
                   class="form-textarea mono"
-                  @input="updateGrantList(idx, 'tables', ($event.target as HTMLTextAreaElement).value)"
+                  @input="clearValidation"
+                  @change="updateGrantList(idx, 'tables', ($event.target as HTMLTextAreaElement).value)"
                 ></textarea>
               </div>
               <div class="form-item">
@@ -853,7 +869,8 @@ onScopeDispose(() => {
                   :value="joinTokens(grant.users)"
                   rows="2"
                   class="form-textarea mono"
-                  @input="updateGrantList(idx, 'users', ($event.target as HTMLTextAreaElement).value)"
+                  @input="clearValidation"
+                  @change="updateGrantList(idx, 'users', ($event.target as HTMLTextAreaElement).value)"
                 ></textarea>
               </div>
               <div class="form-item">
@@ -862,7 +879,8 @@ onScopeDispose(() => {
                   :value="joinTokens(grant.dept_codes)"
                   rows="2"
                   class="form-textarea mono"
-                  @input="updateGrantList(idx, 'dept_codes', ($event.target as HTMLTextAreaElement).value)"
+                  @input="clearValidation"
+                  @change="updateGrantList(idx, 'dept_codes', ($event.target as HTMLTextAreaElement).value)"
                 ></textarea>
               </div>
               <div class="form-item">
@@ -871,13 +889,14 @@ onScopeDispose(() => {
                   :value="joinTokens(grant.role_keywords)"
                   rows="2"
                   class="form-textarea"
-                  @input="updateGrantList(idx, 'role_keywords', ($event.target as HTMLTextAreaElement).value)"
+                  @input="clearValidation"
+                  @change="updateGrantList(idx, 'role_keywords', ($event.target as HTMLTextAreaElement).value)"
                 ></textarea>
               </div>
             </div>
 
             <div class="min-sec-row">
-              <label class="form-label">最低安全级别（`min_seclevel`）</label>
+              <label class="form-label">最低安全级别（<code class="mono">min_seclevel</code>）</label>
               <MdInput
                 :model-value="String(grant.min_seclevel ?? 0)"
                 type="number"
@@ -892,7 +911,7 @@ onScopeDispose(() => {
     <!-- JSON 高级模式 -->
     <MdCard v-else variant="elevated">
       <div class="section-head">
-        <span class="section-title">JSON 高级编辑模式（`business_acl.json`）</span>
+        <span class="section-title">JSON 高级编辑模式（<code class="mono">business_acl.json</code>）</span>
       </div>
       <textarea
         v-model="rawJsonText"
@@ -903,7 +922,7 @@ onScopeDispose(() => {
     </MdCard>
 
     <div class="readonly-footer-note">
-      `row_policy.json`（数仓表级行级列映射）由数仓配置表脚本批量维护，此处仅支持编辑 `business_acl.json`。
+      <code class="mono">row_policy.json</code>（数仓表级行级列映射）由数仓配置表脚本批量维护，此处仅支持编辑 <code class="mono">business_acl.json</code>。
     </div>
 
     <!-- 历史备份与一键回滚 -->
@@ -968,7 +987,7 @@ onScopeDispose(() => {
     >
       <div v-if="rollbackTarget" class="modal-body-stack">
         <p class="modal-desc">
-          即将把线上 `business_acl.json` 回滚至备份
+          即将把线上 <code class="mono">business_acl.json</code> 回滚至备份
           <strong class="mono">{{ rollbackTarget.backup_id }}</strong>。
           回滚前系统会自动将当前线上版本另存为一份新备份，确保本次操作完全可逆。
         </p>
