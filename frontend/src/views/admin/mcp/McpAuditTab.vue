@@ -116,6 +116,7 @@ async function fetchLogs() {
         getAuditTraces(queryParams, signal),
         svcPromise,
       ])
+      if (signal.aborted) return
       traces.value = tracesRes.items || []
       total.value = tracesRes.total || 0
       scanTruncated.value = Boolean(tracesRes.scan_truncated)
@@ -125,18 +126,19 @@ async function fetchLogs() {
         getAuditLogs(queryParams, signal),
         svcPromise,
       ])
+      if (signal.aborted) return
       logs.value = logsRes.items || []
       total.value = logsRes.total || 0
       scanTruncated.value = false
       if (Array.isArray(svcRes)) services.value = svcRes
     }
   } catch (err: unknown) {
-    if (err instanceof DOMException && err.name === 'AbortError') return
+    if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
     const msg = getMcpErrorMessage(err, '获取审计日志失败')
     if (isMcpEngineUnavailable(err)) emit('engine-error', msg)
     else toast.error(msg)
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
