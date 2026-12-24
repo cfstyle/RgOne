@@ -46,10 +46,28 @@ export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
     id: '2026.12.24',
     date: '2026-12-24',
     version: 'v2026.12.24',
-    title: 'daas-biz 权限治理闭环、Trace 审计与独立多模型评测框架',
-    summary: '打通「在线权限可视化编辑 → 校验 Diff → 原子热生效与一键回滚 → 模拟工号试跑 → Trace 导出 → 多模型评测」全链路闭环，并修复时区统计、侧边栏固定与多柱图坐标轴等问题。',
+    title: 'daas-biz 权限治理闭环、OIDC 单点登录与独立多模型评测框架',
+    summary: '打通「在线权限可视化编辑 → 校验 Diff → 原子热生效与一键回滚 → 模拟工号试跑 → Trace 导出 → 多模型评测」全链路闭环，上线轻量级 OIDC SSO 与 LibreChat 一期模板，并加固 OA 离职同步与管理端鉴权体验。',
     highlight: true,
     entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '轻量级 OIDC 单点登录与 LibreChat 一期部署模板',
+        detail: '新增 OIDC Provider 能力与 Session Cookie SSO，支持携带 oidc_next 参数自动唤起登录框，强化令牌校验并配套 rwpt Compose 一期部署模板。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: 'OA 同步缺失员工自动停用与 80% 覆盖率安全阈值',
+        detail: '对账本地在职但未出现在 OA 全量返回中的人员并级联停用 NewAPI Key 与 ACH 凭证；若返回覆盖率低于 80%（缺失超 20%），自动跳过并告警以防上游截断误伤。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '管理端 401/403 鉴权交互加固与内网 HTTP 剪贴板降级',
+        detail: '严格区分管理员凭证过期（401 自动退回首页并弹出管理员登录框）与无权限（403 全局节流提示），补充总览加载失败提示，并将验证弹窗、下载页与示例问法的复制操作统一接入剪贴板降级工具。',
+      },
       {
         kind: 'feat',
         project: 'rgone',
