@@ -196,7 +196,7 @@ async def token(
     record = oidc_service.consume_code(code)
     if not record:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "invalid_grant"})
-    if record["client_id"] != client_id or (redirect_uri and record["redirect_uri"] != redirect_uri):
+    if record["client_id"] != client_id or not redirect_uri or record["redirect_uri"] != redirect_uri:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "invalid_grant"})
     if not oidc_service.verify_pkce(
         code_verifier,
@@ -247,6 +247,7 @@ def userinfo(request: Request, db: Session = Depends(get_db)):
         "preferred_username": emp.emp_no,
         "name": emp.name,
         "email": f"{emp.emp_no}@rgrcb.local",
+        "email_verified": True,
         "department": emp.department or "",
         "dept_code": emp.dept_code or "",
     }

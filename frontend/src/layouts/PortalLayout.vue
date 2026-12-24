@@ -75,6 +75,10 @@ onMounted(() => {
   syncReleaseSeenState()
   window.addEventListener('rgone:open-login', handleGlobalOpenLogin)
   window.addEventListener('rgone:release-seen', syncReleaseSeenState)
+  const oidcNext = typeof route.query.oidc_next === 'string' ? route.query.oidc_next : ''
+  if (oidcNext.startsWith('/api/v1/oidc/authorize') && !/[\r\n\\]/.test(oidcNext)) {
+    openLogin('employee')
+  }
 })
 
 onBeforeUnmount(() => {

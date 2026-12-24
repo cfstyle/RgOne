@@ -37,6 +37,7 @@ mcpServers:
   ach-hub:
     type: streamable-http
     url: "${ACH_MCP_URL}"
+    requiresOAuth: false
     headers:
       Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
     requestHeaders:

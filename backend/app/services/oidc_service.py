@@ -176,6 +176,7 @@ class OidcService:
             "preferred_username": emp_no,
             "name": name or emp_no,
             "email": f"{emp_no}@rgrcb.local",
+            "email_verified": True,
         }
         if nonce:
             claims["nonce"] = nonce
