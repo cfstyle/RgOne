@@ -1,5 +1,6 @@
 import type { PluginItem, PluginMarketListResponse, PluginVersionItem } from '@/types/mcp'
 import { useAuthStore } from '@/stores/auth'
+import { useToast } from '@/composables/useToast'
 
 // 前端统一 API 客户端封装（离线无 CDN，标准 fetch）
 const API_BASE = '/api/v1'
@@ -111,6 +112,7 @@ function getAdminToken(): string {
 }
 
 const AUTH_PUBLIC_ENDPOINTS = new Set(['/auth/login', '/auth/send-code', '/admin/login', '/auth/admin/login'])
+let lastForbiddenToastAt = 0
 
 function handleUnauthorizedResponse(endpoint: string, useAdminAuth: boolean) {
   const path = endpoint.split('?')[0] || ''
@@ -119,7 +121,7 @@ function handleUnauthorizedResponse(endpoint: string, useAdminAuth: boolean) {
   }
   const authStore = useAuthStore()
   if (useAdminAuth) {
-    authStore.logoutAdmin()
+    authStore.handleAdminSessionExpired()
     return
   }
   authStore.handleSessionExpired()
@@ -147,7 +149,7 @@ export async function request<T = unknown>(
     headers,
   })
 
-  // 严格区分 401 与 403：仅 401 触发登录过期处理，403 仅抛出无权限错误
+  // 严格区分 401 与 403：仅 401 触发登录过期处理，403 全局节流提示无权限错误
   if (res.status === 401) {
     handleUnauthorizedResponse(endpoint, useAdminAuth)
   }
@@ -155,6 +157,13 @@ export async function request<T = unknown>(
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const errorMsg = data.detail || data.message || `请求失败 (${res.status})`
+    if (res.status === 403) {
+      const now = Date.now()
+      if (now - lastForbiddenToastAt > 3000) {
+        lastForbiddenToastAt = now
+        useToast().error(errorMsg)
+      }
+    }
     throw new Error(errorMsg)
   }
   return data

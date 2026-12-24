@@ -68,6 +68,8 @@ async function loadData() {
     gatewayStatus.value = (gwRes as GatewayStatusData) || {}
   } catch (e) {
     console.error('加载总览指标失败', e)
+    actionError.value = true
+    actionMsg.value = e instanceof Error ? e.message : '加载总览指标失败，请刷新重试'
   } finally {
     loading.value = false
   }

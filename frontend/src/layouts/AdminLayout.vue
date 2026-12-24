@@ -150,6 +150,16 @@ watch(
   }
 )
 
+watch(
+  () => authStore.isAdminLoggedIn,
+  (loggedIn) => {
+    if (!loggedIn && route.path.startsWith('/admin')) {
+      mobileNavOpen.value = false
+      void router.replace('/')
+    }
+  }
+)
+
 function handleMenuNav(path: string) {
   mobileNavOpen.value = false
   void router.push(path)

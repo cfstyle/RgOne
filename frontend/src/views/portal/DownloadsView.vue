@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-vue-next'
 import { api } from '@/api'
+import { copyToClipboard } from '@/utils/clipboard'
 
 interface DownloadFileItem {
   id: number
@@ -61,7 +62,8 @@ function handleCategoryChange(cat: string) {
 
 async function copySha(sha: string) {
   if (!sha) return
-  await navigator.clipboard.writeText(sha)
+  const ok = await copyToClipboard(sha)
+  if (!ok) return
   copiedSha.value = sha
   setTimeout(() => {
     copiedSha.value = ''

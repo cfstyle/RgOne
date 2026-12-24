@@ -32,7 +32,9 @@ const authStore = useAuthStore()
 const formId = useId()
 
 // 登录模式：'employee' | 'admin'
-const loginMode = ref<'employee' | 'admin'>('employee')
+const loginMode = ref<'employee' | 'admin'>(
+  props.employeeOnly ? 'employee' : props.defaultMode || 'employee'
+)
 
 // 表单字段
 const account = ref('')

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { BookOpen, Copy, MessageSquarePlus, Sparkles } from 'lucide-vue-next'
 import { MdButton } from '@/components/m3'
 import { useToast } from '@/composables/useToast'
+import { copyToClipboard } from '@/utils/clipboard'
 import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 
 const props = withDefaults(defineProps<{
@@ -58,10 +59,10 @@ const renderedMarkdown = computed(() => {
 })
 
 async function copyPrompt(prompt: string) {
-  try {
-    await navigator.clipboard.writeText(prompt)
+  const ok = await copyToClipboard(prompt)
+  if (ok) {
     toast.success('已复制示例问法')
-  } catch {
+  } else {
     toast.error('复制失败，请手动选中复制')
   }
 }

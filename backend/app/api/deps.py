@@ -114,7 +114,13 @@ async def get_current_admin(
         )
 
     payload = decode_access_token(auth.credentials)
-    if not payload or payload.get("role") != "admin":
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="管理员凭证无效或已过期，请重新登录",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if payload.get("role") != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="权限不足，仅管理员可访问此资源",

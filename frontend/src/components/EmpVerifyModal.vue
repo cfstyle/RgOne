@@ -11,6 +11,7 @@ import {
 import { AdaptiveModal, MdButton } from '@/components/m3'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { copyToClipboard } from '@/utils/clipboard'
 
 defineProps<{
   modelValue: boolean
@@ -98,7 +99,8 @@ async function handleVerify() {
 
 async function handleCopyKey() {
   if (!issuedKey.value) return
-  await navigator.clipboard.writeText(issuedKey.value)
+  const ok = await copyToClipboard(issuedKey.value)
+  if (!ok) return
   copied.value = true
   setTimeout(() => {
     copied.value = false

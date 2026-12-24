@@ -17,7 +17,9 @@ export const useAuthStore = defineStore('auth', () => {
   const loginModalVisible = ref(false)
   const loginModalMode = ref<'employee' | 'admin'>('employee')
   const isHandlingUnauthorized = ref(false)
+  const isHandlingAdminUnauthorized = ref(false)
   let unauthorizedLockTimer: ReturnType<typeof setTimeout> | null = null
+  let adminUnauthorizedLockTimer: ReturnType<typeof setTimeout> | null = null
 
   const isEmployeeLoggedIn = computed(() => !!empToken.value)
   const isAdminLoggedIn = computed(() => !!adminToken.value)
@@ -94,6 +96,28 @@ export const useAuthStore = defineStore('auth', () => {
     }, 1000)
   }
 
+  function handleAdminSessionExpired() {
+    if (isHandlingAdminUnauthorized.value) return
+    isHandlingAdminUnauthorized.value = true
+    logoutAdmin()
+    useToast().warning('管理员登录已过期，请重新登录')
+    openLoginModal('admin')
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('rgone:open-login', {
+          detail: { mode: 'admin' },
+        })
+      )
+    }
+    if (adminUnauthorizedLockTimer) {
+      clearTimeout(adminUnauthorizedLockTimer)
+    }
+    adminUnauthorizedLockTimer = setTimeout(() => {
+      isHandlingAdminUnauthorized.value = false
+      adminUnauthorizedLockTimer = null
+    }, 1000)
+  }
+
   function setAdminAuth(token: string, username: string, role: AdminRole = '', displayName = '') {
     adminToken.value = token
     adminUsername.value = username
@@ -154,6 +178,7 @@ export const useAuthStore = defineStore('auth', () => {
     setEmployeeAuth,
     logoutEmployee,
     handleSessionExpired,
+    handleAdminSessionExpired,
     setAdminAuth,
     setAdminMeta,
     logoutAdmin,
