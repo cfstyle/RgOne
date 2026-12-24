@@ -207,7 +207,7 @@ export interface DaasBizScopeRule {
 
 export interface DaasBizTableGrant {
   groups: string[]
-  tables: string[]
+  tables?: string[]
   users: string[]
   dept_codes: string[]
   role_keywords: string[]
@@ -215,6 +215,7 @@ export interface DaasBizTableGrant {
 }
 
 export interface DaasBizBusinessAcl {
+  schema_version?: string
   self_fallback_to_org_when_no_work_col: boolean
   allowed_datasources: string[]
   scope_rules: {
@@ -225,6 +226,56 @@ export interface DaasBizBusinessAcl {
   table_groups: Record<string, string[]>
   table_grants: DaasBizTableGrant[]
   default_public_tables: string[]
+}
+
+export interface DaasBizAclDiffSummary {
+  added: number
+  removed: number
+}
+
+export interface DaasBizAclValidateResponse {
+  valid: boolean
+  error: string | null
+  has_changes: boolean
+  diff_summary: DaasBizAclDiffSummary
+  diff_lines: string[]
+  normalized_acl?: DaasBizBusinessAcl | null
+}
+
+export interface DaasBizAclSaveRequest {
+  business_acl: DaasBizBusinessAcl
+  comment?: string
+}
+
+export interface DaasBizAclSaveResponse {
+  ok: boolean
+  backup_id: string
+  acl_mtime: number | null
+  diff_summary: DaasBizAclDiffSummary
+  diff_lines: string[]
+  business_acl: DaasBizBusinessAcl
+}
+
+export interface DaasBizAclBackupItem {
+  backup_id: string
+  created_at: string
+  size_bytes: number
+  action?: 'update' | 'rollback' | string
+  operator?: string
+  comment?: string
+  diff_summary?: DaasBizAclDiffSummary | null
+}
+
+export interface DaasBizAclBackupsResponse {
+  backups: DaasBizAclBackupItem[]
+}
+
+export interface DaasBizAclRollbackResponse {
+  ok: boolean
+  restored_backup_id: string
+  pre_rollback_backup_id: string
+  acl_mtime: number | null
+  business_acl: DaasBizBusinessAcl
 }
 
 export interface DaasBizRowPolicyTable {

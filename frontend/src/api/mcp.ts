@@ -9,6 +9,12 @@ import type {
   AuditTracesParams,
   AuditTracesResponse,
   ConnectionTestResponse,
+  DaasBizAclBackupsResponse,
+  DaasBizAclRollbackResponse,
+  DaasBizAclSaveRequest,
+  DaasBizAclSaveResponse,
+  DaasBizAclValidateResponse,
+  DaasBizBusinessAcl,
   DashboardSummary,
   DeveloperGuideResponse,
   McpBindingResponse,
@@ -655,6 +661,68 @@ export function runServiceAdminDryRun(
       body: payload,
       signal,
       timeoutMs: 30_000,
+    }
+  )
+}
+
+export function validateServiceAdminAcl(
+  serviceId: string,
+  businessAcl: DaasBizBusinessAcl,
+  signal?: AbortSignal
+): Promise<DaasBizAclValidateResponse> {
+  return mcpFetch<DaasBizAclValidateResponse>(
+    'admin',
+    `/services/${encodeURIComponent(serviceId)}/admin-ext/rules/acl/validate`,
+    {
+      method: 'POST',
+      body: { business_acl: businessAcl },
+      signal,
+      timeoutMs: 20_000,
+    }
+  )
+}
+
+export function saveServiceAdminAcl(
+  serviceId: string,
+  payload: DaasBizAclSaveRequest,
+  signal?: AbortSignal
+): Promise<DaasBizAclSaveResponse> {
+  return mcpFetch<DaasBizAclSaveResponse>(
+    'admin',
+    `/services/${encodeURIComponent(serviceId)}/admin-ext/rules/acl`,
+    {
+      method: 'POST',
+      body: payload,
+      signal,
+      timeoutMs: 20_000,
+    }
+  )
+}
+
+export function listServiceAdminAclBackups(
+  serviceId: string,
+  signal?: AbortSignal
+): Promise<DaasBizAclBackupsResponse> {
+  return mcpFetch<DaasBizAclBackupsResponse>(
+    'admin',
+    `/services/${encodeURIComponent(serviceId)}/admin-ext/rules/backups`,
+    { signal }
+  )
+}
+
+export function rollbackServiceAdminAcl(
+  serviceId: string,
+  payload: { backup_id: string; comment?: string },
+  signal?: AbortSignal
+): Promise<DaasBizAclRollbackResponse> {
+  return mcpFetch<DaasBizAclRollbackResponse>(
+    'admin',
+    `/services/${encodeURIComponent(serviceId)}/admin-ext/rules/rollback`,
+    {
+      method: 'POST',
+      body: payload,
+      signal,
+      timeoutMs: 20_000,
     }
   )
 }

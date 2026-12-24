@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  Edit3,
   Play,
   RefreshCw,
   Search,
@@ -24,22 +25,26 @@ import {
   runServiceAdminDryRun,
 } from '@/api/mcp'
 import { useToast } from '@/composables/useToast'
+import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
 import type {
   DaasBizAuthorizedTableItem,
+  DaasBizBusinessAcl,
   DaasBizScopeRule,
   DaasBizUserProfile,
   McpService,
   ServiceAdminDryRunResponse,
   ServiceAdminRulesResponse,
 } from '@/types/mcp'
+import DaasBizAclEditor from './DaasBizAclEditor.vue'
 
 const props = defineProps<{ service: McpService | null }>()
 const emit = defineEmits<{ close: [] }>()
 
 const toast = useToast()
+const authStore = useAuthStore()
 
-const activeTab = ref<'dry-run' | 'rules'>('dry-run')
+const activeTab = ref<'dry-run' | 'rules' | 'editor'>('dry-run')
 
 // 规则总览状态
 const rulesData = ref<ServiceAdminRulesResponse | null>(null)
@@ -264,6 +269,20 @@ function handleRetryRules() {
   if (props.service) void loadRules(props.service.id)
 }
 
+function handleAclSaved(updatedAcl: DaasBizBusinessAcl, newMtime: number | null) {
+  if (rulesData.value) {
+    rulesData.value = {
+      ...rulesData.value,
+      business_acl: updatedAcl,
+      acl_mtime: newMtime ?? rulesData.value.acl_mtime,
+    }
+  }
+  toast.success('业务权限策略已热生效，可立即切换至「工号试跑」验证')
+  if (props.service) {
+    void loadRules(props.service.id)
+  }
+}
+
 watch(
   () => props.service?.id,
   (serviceId) => {
@@ -323,6 +342,15 @@ onScopeDispose(() => {
         >
           <ShieldCheck :size="14" />
           <span>生效规则总览（只读）</span>
+        </button>
+        <button
+          v-if="authStore.isSuperAdmin"
+          type="button"
+          :class="['tab-btn', { 'is-active': activeTab === 'editor' }]"
+          @click="activeTab = 'editor'"
+        >
+          <Edit3 :size="14" />
+          <span>策略编辑</span>
         </button>
       </div>
 
@@ -559,7 +587,7 @@ onScopeDispose(() => {
       </div>
 
       <!-- 页签 2：生效规则总览（只读） -->
-      <div v-else class="tab-pane">
+      <div v-else-if="activeTab === 'rules'" class="tab-pane">
         <div v-if="rulesLoading" class="empty-inline" role="status">正在读取生效规则快照…</div>
         <div v-else-if="rulesError" class="status-banner is-danger" role="alert">
           <XCircle :size="16" />
@@ -691,6 +719,16 @@ onScopeDispose(() => {
             <pre class="code-box">{{ formattedRawRulesJson }}</pre>
           </details>
         </template>
+      </div>
+
+      <!-- 页签 3：策略编辑与回滚（仅 super_admin 可见） -->
+      <div v-else-if="activeTab === 'editor' && authStore.isSuperAdmin && service" class="tab-pane">
+        <DaasBizAclEditor
+          :service-id="service.id"
+          :initial-acl="rulesData?.business_acl ?? null"
+          :acl-mtime="rulesData?.acl_mtime ?? null"
+          @saved="handleAclSaved"
+        />
       </div>
     </div>
   </MdDrawer>
