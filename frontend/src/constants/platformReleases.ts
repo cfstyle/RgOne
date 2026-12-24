@@ -18,7 +18,7 @@ export interface ReleaseMilestone {
   entries: ReleaseEntry[]
 }
 
-export const PLATFORM_CURRENT_VERSION = '2026.12.21'
+export const PLATFORM_CURRENT_VERSION = '2026.12.24'
 
 export const PLATFORM_ORIGIN_INFO = {
   achCreatedDate: '2026-11-12',
@@ -43,12 +43,69 @@ export const KIND_META: Record<ChangeKind, { label: string }> = {
 
 export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
   {
+    id: '2026.12.24',
+    date: '2026-12-24',
+    version: 'v2026.12.24',
+    title: 'daas-biz 权限治理闭环、Trace 审计与独立多模型评测框架',
+    summary: '打通「在线权限可视化编辑 → 校验 Diff → 原子热生效与一键回滚 → 模拟工号试跑 → Trace 导出 → 多模型评测」全链路闭环，并修复时区统计、侧边栏固定与多柱图坐标轴等问题。',
+    highlight: true,
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'daas-biz 权限总览、工号试跑与可视化 ACL 编辑器',
+        detail: 'MCP 服务列表为「业务数据分析助手」新增「权限与试跑」抽屉：支持按员工工号只读试跑数据范围与 SQL AST 改写结果；超级管理员专享「策略编辑」Tab（表单 / JSON 双模式切换、保存前强制校验与红绿 Diff 预览、历史备份一键回滚）。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '通用 admin-ext 透传通道与 daas-biz 可写策略 API (v1.0.3)',
+        detail: '新增受控管理扩展透传路由（RBAC 门控与 X-Admin-Operator 操作人留痕），daas-biz 落地只读规则查询、SQL 试跑及 business_acl.json 校验/原子写入/自动备份/可逆回滚接口，所有管理路由均对大模型 tools/list 不可见。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'MCP 在线调试支持按工号模拟身份',
+        detail: '全量 MCP 工具在线调试新增可选「模拟员工工号」输入，结果区直观回显真实员工画像与在职状态，便于管理员复现并排查权限拦截问题。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '审计日志 Trace 链路聚合视图与 L2 用例一键导出',
+        detail: '配套 ACH /audit-logs/traces 聚合接口，将同一次会话的多步工具调用聚合成可读链路，并支持一键导出兼容评测框架的 l2_case_*.json。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '独立评测框架 evals/（L1 回归 + L2 多模型对比矩阵）',
+        detail: '新增轻量级 CLI 评测套件，支持批量回归 daas-biz 规则边界，并基于行内 NewAPI 执行多模型 Function Calling 对比评测（内置只读工具白名单 Fail-Closed 拦截与词边界防护），产出 Markdown 与离线单文件 HTML 报告。',
+      },
+      {
+        kind: 'improve',
+        project: 'rgone',
+        title: '管理端固定侧边栏、门户顶栏与工程文档体系优化',
+        detail: '修复管理端长页面滚动时侧边栏及「返回员工门户」按钮随内容滑出视口的问题，优化门户顶栏紧凑布局；重构 README、PROJECT_MEMORY、架构与运维手册并新增 80+8001 双端口接入指南。',
+      },
+      {
+        kind: 'fix',
+        project: 'ach',
+        title: 'echarts-viz 组合图右 Y 轴修复与 daas-biz 名称更新',
+        detail: 'echarts-viz (v1.0.4) 改为仅折线系列绑定右侧 Y 轴，避免多柱组合图误映射；daas-biz 更名为「业务数据分析助手」并优化业务向描述。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '北京时间用量聚合对齐与前端稳定性修复',
+        detail: '修复日志同步与个人用量图表在容器 UTC 环境下的时区偏差，补齐审计 Trace 查询 AbortController 竞态守卫，修复 ACL 编辑器多值文本框交互与裸反引号渲染问题，清零全库 ESLint/TS 报错。',
+      },
+    ],
+  },
+  {
     id: '2026.12.21',
     date: '2026-12-21',
     version: 'v2026.12.21',
     title: '安全审计与 RBAC 体系、全景分析看板与部门 MCP 排行',
     summary: '补齐后台三权分立权限与安全审计闭环，上线分享内容治理、员工/工具 360° 全景抽屉及部门维度 MCP 渗透率统计排行。',
-    highlight: true,
     entries: [
       {
         kind: 'feat',
