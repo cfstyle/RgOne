@@ -3,7 +3,7 @@ import logging
 from datetime import timedelta
 from hmac import compare_digest
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, Request, HTTPException, status
+from fastapi import APIRouter, Depends, Header, Request, Response, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
@@ -245,6 +245,7 @@ async def send_code(
 async def unified_login(
     req: UnifiedLoginRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db)
 ):
     """
@@ -384,6 +385,17 @@ async def unified_login(
         request=request,
     )
 
+    # 同步下发同源 HttpOnly 会话 Cookie，供 /api/v1/oidc/authorize 无感静默单点登录
+    response.set_cookie(
+        key="rgone_emp_session",
+        value=jwt_token,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=(settings.app_mode == "production" and request.url.scheme == "https"),
+        max_age=emp_expires_in,
+    )
+
     return TokenResponse(
         access_token=jwt_token,
         token_type="bearer",
@@ -397,6 +409,12 @@ async def unified_login(
         admin_role=admin_role,
         admin_display_name=admin_display_name,
     )
+
+
+@router.post("/logout", summary="退出员工登录（清理同源 OIDC 会话 Cookie）")
+def employee_logout(response: Response):
+    response.delete_cookie("rgone_emp_session", path="/")
+    return {"ok": True}
 
 
 @router.post("/emp/lookup", response_model=EmpLookupResponse, summary="员工工号查验（脱敏核对）")

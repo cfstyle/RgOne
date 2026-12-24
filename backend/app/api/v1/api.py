@@ -18,6 +18,7 @@ from backend.app.api.v1.internal_mcp import router as internal_mcp_router
 from backend.app.api.v1.shares import router as shares_router
 from backend.app.api.v1.admin_shares import router as admin_shares_router
 from backend.app.api.v1.audit_logs import router as audit_logs_router
+from backend.app.api.v1.oidc import router as oidc_router
 
 api_router = APIRouter(prefix="/v1")
 api_router.include_router(auth_router)
@@ -39,3 +40,4 @@ api_router.include_router(internal_mcp_router)
 api_router.include_router(shares_router)
 api_router.include_router(admin_shares_router)
 api_router.include_router(audit_logs_router)
+api_router.include_router(oidc_router)

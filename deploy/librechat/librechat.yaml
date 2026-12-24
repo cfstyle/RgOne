@@ -1,0 +1,43 @@
+version: 1.2.1
+cache: true
+
+interface:
+  customWelcome: "欢迎使用行内 AI 对话工作台（Phase 1 POC）"
+  endpointsMenu: true
+  modelSelect: true
+  parameters: false
+  sidePanel: true
+  presets: false
+  prompts: true
+  bookmarks: true
+  multiConvo: false
+  agents: false
+  peoplePicker:
+    users: false
+    groups: false
+    roles: false
+
+endpoints:
+  custom:
+    - name: "NewAPI"
+      apiKey: "${NEW_API_API_KEY}"
+      baseURL: "${NEW_API_BASE_URL}/v1"
+      models:
+        default:
+          - "DeepSeek-V4-Flash-0731-INT8"
+          - "Qwen3.7-Plus-VL-Thinking-INT8"
+          - "Qwen3.8-27B-BF16"
+        fetch: false
+      titleConvo: true
+      titleModel: "DeepSeek-V4-Flash-0731-INT8"
+      summarize: false
+      modelDisplayLabel: "行内大模型"
+
+mcpServers:
+  ach-hub:
+    type: streamable-http
+    url: "${ACH_MCP_URL}"
+    headers:
+      Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
+    requestHeaders:
+      X-Hub-Conversation-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"

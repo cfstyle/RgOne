@@ -1,0 +1,252 @@
+"""轻量标准 OIDC Provider 路由（供内网 LibreChat 等受信任应用单点登录）。"""
+
+from __future__ import annotations
+
+import base64
+import hmac
+from typing import Any, Dict, Optional
+from urllib.parse import quote, urlencode
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.orm import Session
+
+from backend.app.core.config import settings
+from backend.app.core.database import get_db
+from backend.app.core.security import decode_access_token
+from backend.app.models.employee import Employee
+from backend.app.services.oidc_service import oidc_service
+
+router = APIRouter(prefix="/oidc", tags=["OIDC 单点登录"])
+
+
+def _require_enabled() -> None:
+    if not settings.OIDC_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OIDC Provider 未启用")
+
+
+def _get_issuer(request: Request) -> str:
+    configured = (settings.OIDC_ISSUER_URL or "").strip().rstrip("/")
+    if configured:
+        return configured
+    return f"{str(request.base_url).rstrip('/')}/api/v1/oidc"
+
+
+def _get_allowed_redirect_uris() -> set[str]:
+    return {
+        item.strip()
+        for item in (settings.OIDC_REDIRECT_URIS or "").split(",")
+        if item.strip()
+    }
+
+
+def _extract_emp_jwt(request: Request) -> str:
+    cookie_val = (request.cookies.get("rgone_emp_session") or "").strip()
+    if cookie_val:
+        return cookie_val
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    return ""
+
+
+def _resolve_active_employee_from_token(token: str, db: Session) -> Optional[Employee]:
+    if not token:
+        return None
+    payload = decode_access_token(token)
+    if not payload or payload.get("role") != "employee":
+        return None
+    sub = str(payload.get("sub") or "").strip()
+    if not sub:
+        return None
+    return db.query(Employee).filter(Employee.emp_no == sub, Employee.is_active.is_(True)).first()
+
+
+def _extract_client_credentials(request: Request, form_or_json: Dict[str, Any]) -> tuple[str, str]:
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    if auth_hdr.lower().startswith("basic "):
+        try:
+            decoded = base64.b64decode(auth_hdr[6:].strip()).decode("utf-8")
+            if ":" in decoded:
+                cid, csec = decoded.split(":", 1)
+                return cid, csec
+        except Exception:
+            pass
+    return (
+        str(form_or_json.get("client_id") or "").strip(),
+        str(form_or_json.get("client_secret") or ""),
+    )
+
+
+@router.get("/.well-known/openid-configuration", summary="OIDC Discovery 元数据")
+def openid_configuration(request: Request):
+    _require_enabled()
+    issuer = _get_issuer(request)
+    return {
+        "issuer": issuer,
+        "authorization_endpoint": f"{issuer}/authorize",
+        "token_endpoint": f"{issuer}/token",
+        "userinfo_endpoint": f"{issuer}/userinfo",
+        "jwks_uri": f"{issuer}/jwks",
+        "response_types_supported": ["code"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "scopes_supported": ["openid", "profile", "email"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "code_challenge_methods_supported": ["S256", "plain"],
+        "claims_supported": [
+            "sub",
+            "preferred_username",
+            "name",
+            "email",
+            "department",
+            "dept_code",
+        ],
+    }
+
+
+@router.get("/jwks", summary="OIDC RS256 公钥 JWKS")
+def jwks():
+    _require_enabled()
+    return oidc_service.get_jwks()
+
+
+@router.get("/authorize", summary="OIDC 授权端点（支持同源 Cookie 无感单点登录）")
+def authorize(
+    request: Request,
+    client_id: str = Query(...),
+    response_type: str = Query(...),
+    redirect_uri: str = Query(...),
+    scope: str = Query("openid profile email"),
+    state: str = Query(""),
+    nonce: str = Query(""),
+    code_challenge: str = Query(""),
+    code_challenge_method: str = Query(""),
+    db: Session = Depends(get_db),
+):
+    _require_enabled()
+    del scope
+    if client_id != settings.OIDC_CLIENT_ID:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid client_id")
+    if response_type != "code":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported response_type")
+    if redirect_uri not in _get_allowed_redirect_uris():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="redirect_uri not allowed")
+
+    emp = _resolve_active_employee_from_token(_extract_emp_jwt(request), db)
+    if not emp:
+        authorize_path = f"/api/v1/oidc/authorize?{request.url.query}" if request.url.query else "/api/v1/oidc/authorize"
+        login_url = f"/?oidc_next={quote(authorize_path, safe='')}"
+        return RedirectResponse(url=login_url, status_code=status.HTTP_302_FOUND)
+
+    code = oidc_service.issue_code(
+        emp_no=emp.emp_no,
+        client_id=client_id,
+        redirect_uri=redirect_uri,
+        nonce=nonce,
+        code_challenge=code_challenge,
+        code_challenge_method=code_challenge_method,
+    )
+    params = {"code": code}
+    if state:
+        params["state"] = state
+    sep = "&" if "?" in redirect_uri else "?"
+    return RedirectResponse(url=f"{redirect_uri}{sep}{urlencode(params)}", status_code=status.HTTP_302_FOUND)
+
+
+@router.post("/token", summary="OIDC 授权码换取 Token")
+async def token(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    _require_enabled()
+    data: Dict[str, Any] = {}
+    content_type = (request.headers.get("Content-Type") or "").lower()
+    if "application/json" in content_type:
+        try:
+            parsed = await request.json()
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload")
+    else:
+        form = await request.form()
+        data = {k: v for k, v in form.items()}
+
+    client_id, client_secret = _extract_client_credentials(request, data)
+    expected_secret = settings.OIDC_CLIENT_SECRET or ""
+    if (
+        not expected_secret
+        or client_id != settings.OIDC_CLIENT_ID
+        or not hmac.compare_digest(client_secret, expected_secret)
+    ):
+        return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"error": "invalid_client"})
+
+    grant_type = str(data.get("grant_type") or "").strip()
+    if grant_type != "authorization_code":
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": "unsupported_grant_type"},
+        )
+
+    code = str(data.get("code") or "").strip()
+    redirect_uri = str(data.get("redirect_uri") or "").strip()
+    code_verifier = str(data.get("code_verifier") or "").strip()
+
+    record = oidc_service.consume_code(code)
+    if not record:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "invalid_grant"})
+    if record["client_id"] != client_id or (redirect_uri and record["redirect_uri"] != redirect_uri):
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "invalid_grant"})
+    if not oidc_service.verify_pkce(
+        code_verifier,
+        record.get("code_challenge", ""),
+        record.get("code_challenge_method", ""),
+    ):
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "invalid_grant"})
+
+    emp = db.query(Employee).filter(
+        Employee.emp_no == record["emp_no"],
+        Employee.is_active.is_(True),
+    ).first()
+    if not emp:
+        return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"error": "invalid_grant"})
+
+    issuer = _get_issuer(request)
+    id_token = oidc_service.sign_id_token(
+        emp_no=emp.emp_no,
+        name=emp.name,
+        client_id=client_id,
+        issuer=issuer,
+        nonce=record.get("nonce", ""),
+    )
+    access_token, expires_in = oidc_service.sign_access_token(
+        emp_no=emp.emp_no,
+        name=emp.name,
+    )
+    return {
+        "access_token": access_token,
+        "id_token": id_token,
+        "token_type": "Bearer",
+        "expires_in": expires_in,
+    }
+
+
+@router.get("/userinfo", summary="OIDC 用户信息端点")
+def userinfo(request: Request, db: Session = Depends(get_db)):
+    _require_enabled()
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    if not auth_hdr.lower().startswith("bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token")
+    bearer = auth_hdr[7:].strip()
+    emp = _resolve_active_employee_from_token(bearer, db)
+    if not emp:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or inactive user token")
+    return {
+        "sub": emp.emp_no,
+        "preferred_username": emp.emp_no,
+        "name": emp.name,
+        "email": f"{emp.emp_no}@rgrcb.local",
+        "department": emp.department or "",
+        "dept_code": emp.dept_code or "",
+    }

@@ -1,0 +1,36 @@
+services:
+  librechat:
+    image: "${LIBRECHAT_IMAGE:-ghcr.io/danny-avila/librechat:latest}"
+    pull_policy: if_not_present
+    restart: unless-stopped
+    env_file:
+      - .env.librechat
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3080"
+      MONGO_URI: "mongodb://librechat-mongodb:27017/LibreChat"
+      CONFIG_PATH: "/app/librechat.yaml"
+    depends_on:
+      - librechat-mongodb
+    ports:
+      - "${LIBRECHAT_PORT:-3080}:3080"
+    volumes:
+      - ./librechat.yaml:/app/librechat.yaml:ro
+      - ./data/uploads:/app/uploads
+      - ./data/images:/app/client/public/images
+      - ./data/logs:/app/api/logs
+    networks:
+      - rgone-shared-net
+
+  librechat-mongodb:
+    image: "${LIBRECHAT_MONGO_IMAGE:-mongo:7}"
+    pull_policy: if_not_present
+    restart: unless-stopped
+    volumes:
+      - ./data/mongodb:/data/db
+    networks:
+      - rgone-shared-net
+
+networks:
+  rgone-shared-net:
+    external: true

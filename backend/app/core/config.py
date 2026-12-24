@@ -88,6 +88,15 @@ class Settings(BaseSettings):
     AUTH_MAX_FAILURES: int = 5
     AUTH_LOCKOUT_MINUTES: int = 10
 
+    # 轻量 OIDC Provider 配置（供内网 LibreChat 等受信任应用单点登录）
+    OIDC_ENABLED: bool = False
+    OIDC_ISSUER_URL: str = ""
+    OIDC_CLIENT_ID: str = "librechat"
+    OIDC_CLIENT_SECRET: str = ""
+    OIDC_REDIRECT_URIS: str = ""
+    OIDC_ACCESS_TOKEN_EXPIRE_HOURS: int = 12
+    OIDC_CODE_EXPIRE_SECONDS: int = 60
+
     @property
     def fernet_key(self) -> bytes:
         """

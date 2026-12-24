@@ -47,6 +47,12 @@ export const useAuthStore = defineStore('auth', () => {
       unauthorizedLockTimer = null
     }
     loginModalVisible.value = false
+    if (typeof window !== 'undefined') {
+      const oidcNext = new URLSearchParams(window.location.search).get('oidc_next') || ''
+      if (oidcNext.startsWith('/api/v1/oidc/authorize') && !/[\r\n\\]/.test(oidcNext)) {
+        window.location.assign(oidcNext)
+      }
+    }
   }
 
   function logoutEmployee() {
@@ -60,6 +66,9 @@ export const useAuthStore = defineStore('auth', () => {
     // 同一工号退出时同步清理管理会话，防止公用浏览器残留旧 Token
     if (currentEmp && adminUsername.value === currentEmp) {
       logoutAdmin()
+    }
+    if (typeof window !== 'undefined') {
+      void fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined)
     }
   }
 
