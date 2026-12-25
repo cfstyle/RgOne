@@ -364,3 +364,111 @@ def test_oidc_roles_claim_for_user_admin_and_bootstrap(client, db_session, oidc_
     finally:
         db_session.delete(adm)
         db_session.commit()
+
+
+def test_oidc_discovery_exposes_end_session_endpoint(client, oidc_env):
+    disc = client.get("/api/v1/oidc/.well-known/openid-configuration")
+    assert disc.status_code == 200
+    assert disc.json()["end_session_endpoint"] == "http://rgone.test/api/v1/oidc/end-session"
+
+
+def test_session_sync_logout_revocation_and_same_second_relogin(client, oidc_env):
+    emp_active, _ = oidc_env
+
+    # 1. 无 Cookie -> authenticated=false
+    r_empty = client.get("/api/v1/auth/session")
+    assert r_empty.status_code == 200
+    assert r_empty.json() == {"authenticated": False}
+
+    # 2. 携带有效 Cookie -> 恢复会话
+    emp_jwt = create_access_token(
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name},
+        expires_delta=timedelta(hours=1),
+    )
+    acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat")
+    ref_tok = oidc_service.sign_refresh_token(emp_no=emp_active.emp_no, client_id="librechat")
+
+    r_ok = client.get("/api/v1/auth/session", cookies={"rgone_emp_session": emp_jwt})
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    assert body["authenticated"] is True
+    assert body["access_token"] == emp_jwt
+    assert body["emp_no"] == emp_active.emp_no
+    assert body["name"] == emp_active.name
+
+    # 3. 登出后 Cookie 被清理，旧员工 JWT、OIDC access_token、refresh_token 全部立即失效
+    r_out = client.post("/api/v1/auth/logout", cookies={"rgone_emp_session": emp_jwt})
+    assert r_out.status_code == 200
+    assert r_out.json() == {"ok": True}
+    assert "rgone_emp_session=" in r_out.headers.get("set-cookie", "")
+
+    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": emp_jwt}).json() == {"authenticated": False}
+    assert oidc_service.verify_access_token(acc_tok, client_id="librechat") is None
+    assert oidc_service.verify_refresh_token(ref_tok, client_id="librechat") is None
+    assert (
+        client.get("/api/v1/oidc/userinfo", headers={"Authorization": f"Bearer {acc_tok}"}).status_code == 401
+    )
+    assert (
+        client.post(
+            "/api/v1/oidc/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": ref_tok,
+                "client_id": "librechat",
+                "client_secret": "oidc-secret-2026",
+            },
+        ).status_code
+        == 400
+    )
+
+    # 4. 同一秒内重新登录签发的新 Token（使用 min_iat）不被水位线误杀
+    min_iat = oidc_service.get_min_valid_iat(emp_active.emp_no) or None
+    new_emp_jwt = create_access_token(
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name},
+        expires_delta=timedelta(hours=1),
+        min_iat=min_iat,
+    )
+    new_acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat")
+    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": new_emp_jwt}).json()["authenticated"] is True
+    assert oidc_service.verify_access_token(new_acc_tok, client_id="librechat") is not None
+
+
+def test_oidc_end_session_slo_and_open_redirect_guard(client, oidc_env):
+    emp_active, _ = oidc_env
+    acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat")
+    id_tok = oidc_service.sign_id_token(
+        emp_no=emp_active.emp_no,
+        name=emp_active.name,
+        client_id="librechat",
+        issuer="http://rgone.test/api/v1/oidc",
+        expires_seconds=-10,  # 验证过期 id_token_hint 仍可用于登出
+    )
+
+    # 1. 合法同源 post_logout_redirect_uri（与 OIDC_REDIRECT_URIS 同源）
+    r_slo = client.get(
+        "/api/v1/oidc/end-session",
+        params={
+            "id_token_hint": id_tok,
+            "post_logout_redirect_uri": "http://librechat.test:3080/login",
+            "state": "bye-1",
+        },
+    )
+    assert r_slo.status_code == 200
+    assert r_slo.headers["cache-control"] == "no-store"
+    assert "rgone_emp_session=" in r_slo.headers.get("set-cookie", "")
+    assert "localStorage.removeItem('rgone_emp_token')" in r_slo.text
+    assert 'window.location.replace("http://librechat.test:3080/login?state=bye-1")' in r_slo.text
+    # 会话已被吊销
+    assert oidc_service.verify_access_token(acc_tok, client_id="librechat") is None
+
+    # 2. 非法外部域名 -> 回退到 "/"（防 Open Redirect）
+    r_evil = client.get(
+        "/api/v1/oidc/end-session",
+        params={
+            "id_token_hint": id_tok,
+            "post_logout_redirect_uri": "https://evil.example.com/phish",
+        },
+    )
+    assert r_evil.status_code == 200
+    assert 'window.location.replace("/")' in r_evil.text
+    assert "evil.example.com" not in r_evil.text

@@ -8,6 +8,7 @@ from backend.app.core.security import decode_access_token
 from backend.app.models.employee import Employee
 from backend.app.models.admin_user import AdminUser, normalize_admin_role
 from backend.app.services.audit_service import AuditService, resolve_client_ip
+from backend.app.services.oidc_service import oidc_service
 
 security_scheme = HTTPBearer(auto_error=False)
 
@@ -62,6 +63,12 @@ async def get_current_employee(
             detail="无效凭证载荷",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if oidc_service.is_token_revoked(str(emp_no), payload.get("iat")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="登录会话已注销，请重新登录",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     employee = db.query(Employee).filter(
         Employee.emp_no == emp_no,
@@ -93,6 +100,8 @@ async def get_optional_employee(
         return None
     emp_no = payload.get("sub")
     if not emp_no:
+        return None
+    if oidc_service.is_token_revoked(str(emp_no), payload.get("iat")):
         return None
     return (
         db.query(Employee)

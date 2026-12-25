@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import hmac
+import json
 from typing import Any, Dict, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
@@ -61,7 +62,30 @@ def _resolve_active_employee_from_token(token: str, db: Session) -> Optional[Emp
     sub = str(payload.get("sub") or "").strip()
     if not sub:
         return None
+    if oidc_service.is_token_revoked(sub, payload.get("iat")):
+        return None
     return db.query(Employee).filter(Employee.emp_no == sub, Employee.is_active.is_(True)).first()
+
+
+def _resolve_safe_logout_redirect(post_logout_redirect_uri: str, state: str = "") -> str:
+    candidate = (post_logout_redirect_uri or "").strip()
+    target = "/"
+    if candidate and not any(ch in candidate for ch in ("\r", "\n", "\\")):
+        if candidate.startswith("/") and not candidate.startswith("//"):
+            target = candidate
+        else:
+            parsed = urlparse(candidate)
+            if parsed.scheme.lower() in ("http", "https") and parsed.netloc:
+                allowed_origins = {
+                    (urlparse(u).scheme.lower(), urlparse(u).netloc.lower())
+                    for u in _get_allowed_redirect_uris()
+                }
+                if (parsed.scheme.lower(), parsed.netloc.lower()) in allowed_origins:
+                    target = candidate
+    if state:
+        sep = "&" if "?" in target else "?"
+        target = f"{target}{sep}{urlencode({'state': state})}"
+    return target
 
 
 def _resolve_oidc_roles(emp_no: str, db: Session) -> list[str]:
@@ -103,6 +127,7 @@ def openid_configuration(request: Request):
         "authorization_endpoint": f"{issuer}/authorize",
         "token_endpoint": f"{issuer}/token",
         "userinfo_endpoint": f"{issuer}/userinfo",
+        "end_session_endpoint": f"{issuer}/end-session",
         "jwks_uri": f"{issuer}/jwks",
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -317,3 +342,59 @@ def userinfo(request: Request, db: Session = Depends(get_db)):
         "dept_code": emp.dept_code or "",
         "roles": _resolve_oidc_roles(emp.emp_no, db),
     }
+
+
+@router.get("/end-session", summary="OIDC 单点登出端点（RP-Initiated SLO）")
+def end_session(
+    request: Request,
+    id_token_hint: str = Query(""),
+    post_logout_redirect_uri: str = Query(""),
+    client_id: str = Query(""),
+    state: str = Query(""),
+):
+    _require_enabled()
+    del client_id
+    cleared_emp_no = ""
+    cookie_jwt = (request.cookies.get("rgone_emp_session") or "").strip()
+    if cookie_jwt:
+        payload = decode_access_token(cookie_jwt)
+        if payload and payload.get("role") == "employee":
+            cleared_emp_no = str(payload.get("sub") or "").strip()
+    if not cleared_emp_no and id_token_hint:
+        cleared_emp_no = oidc_service.extract_emp_no_from_id_token_hint(id_token_hint) or ""
+    if cleared_emp_no:
+        oidc_service.revoke_employee(cleared_emp_no)
+
+    target_url = _resolve_safe_logout_redirect(post_logout_redirect_uri, state=state)
+    safe_target_js = json.dumps(target_url).replace("</", "<\\/")
+    safe_emp_js = json.dumps(cleared_emp_no).replace("</", "<\\/")
+    html = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Cache-Control" content="no-store" />
+  <title>正在退出登录...</title>
+</head>
+<body>
+  <script>
+    (function () {{
+      try {{
+        var emp = {safe_emp_js};
+        localStorage.removeItem('rgone_emp_token');
+        localStorage.removeItem('rgone_emp_no');
+        localStorage.removeItem('rgone_emp_name');
+        if (emp && localStorage.getItem('rgone_admin_username') === emp) {{
+          localStorage.removeItem('rgone_admin_token');
+          localStorage.removeItem('rgone_admin_username');
+          localStorage.removeItem('rgone_admin_role');
+          localStorage.removeItem('rgone_admin_display_name');
+        }}
+      }} catch (e) {{}}
+      window.location.replace({safe_target_js});
+    }})();
+  </script>
+</body>
+</html>"""
+    resp = HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+    resp.delete_cookie("rgone_emp_session", path="/")
+    return resp

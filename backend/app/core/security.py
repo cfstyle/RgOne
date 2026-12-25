@@ -41,7 +41,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def create_access_token(
     payload: Dict[str, Any],
-    expires_delta: Optional[timedelta] = None
+    expires_delta: Optional[timedelta] = None,
+    min_iat: Optional[int] = None,
 ) -> str:
     """生成统一 JWT Token（含 iss 标识用于跨系统严格验签路由）"""
     to_encode = payload.copy()
@@ -51,18 +52,26 @@ def create_access_token(
     else:
         expire = now + timedelta(days=settings.JWT_EXPIRE_DAYS)
 
+    now_ts = int(now.timestamp())
+    iat = max(now_ts, int(min_iat)) if min_iat is not None else now_ts
+    exp = int(expire.timestamp())
+    raw_ttl = int(expires_delta.total_seconds()) if expires_delta is not None else int(settings.JWT_EXPIRE_DAYS * 86400)
+    if min_iat is not None and iat > now_ts and raw_ttl > 0 and exp <= iat:
+        exp = iat + raw_ttl
+
     to_encode.setdefault("iss", settings.JWT_ISSUER)
-    to_encode.update({"iat": int(now.timestamp()), "exp": int(expire.timestamp())})
+    to_encode.update({"iat": iat, "exp": exp})
     return jwt.encode(to_encode, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
 
 def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
-    """解码与校验 JWT Token"""
+    """解码与校验 JWT Token（允许同秒登出后立即重登导致的 iat=+1s，仍严格校验 exp 与签名）"""
     try:
         decoded = jwt.decode(
             token,
             settings.JWT_SECRET,
-            algorithms=[settings.JWT_ALGORITHM]
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"verify_iat": False},
         )
         return decoded
     except Exception:

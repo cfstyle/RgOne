@@ -148,6 +148,7 @@ OPENID_SCOPE="openid profile email"
 OPENID_USERNAME_CLAIM=preferred_username
 OPENID_NAME_CLAIM=name
 OPENID_REUSE_TOKENS=true
+OPENID_USE_END_SESSION_ENDPOINT=true
 OPENID_BUTTON_LABEL="使用 One 工作台统一登录"
 
 # ===== 原生 RBAC 管理员自动映射 =====
@@ -175,8 +176,19 @@ ENVEOF
   echo "[INFO] 已生成 $LC_ENV"
 }
 
+ensure_librechat_env_defaults() {
+  if [ ! -f "$LC_ENV" ]; then
+    return 0
+  fi
+  if ! grep -q '^OPENID_USE_END_SESSION_ENDPOINT=' "$LC_ENV"; then
+    printf '\n# ===== 双向单点登出 (RP-Initiated SLO) =====\nOPENID_USE_END_SESSION_ENDPOINT=true\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 OPENID_USE_END_SESSION_ENDPOINT=true"
+  fi
+}
+
 if [ "$CHECK_ONLY" -eq 0 ]; then
   generate_env_if_missing
+  ensure_librechat_env_defaults
   LC_IMG_CUR=$(get_env "$LC_ENV" LIBRECHAT_IMAGE || true)
   ensure_oidc_http_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
 fi
@@ -282,6 +294,7 @@ L_MEILI=$(get_env "$LC_ENV" MEILI_MASTER_KEY || true)
 L_COOKIE=$(get_env "$LC_ENV" SESSION_COOKIE_SECURE || true)
 L_ADMIN_ROLE=$(get_env "$LC_ENV" OPENID_ADMIN_ROLE || true)
 L_TITLE=$(get_env "$LC_ENV" APP_TITLE || true)
+L_SLO=$(get_env "$LC_ENV" OPENID_USE_END_SESSION_ENDPOINT || true)
 
 [ "$R_OIDC_ON" = "true" ] && ok "RgOne OIDC_ENABLED=true" || fail "RgOne OIDC_ENABLED 不是 true"
 [ ${#R_PSEC} -ge 16 ] && ok "RgOne INTERNAL_PROXY_SECRET 已配置" || fail "RgOne .env 缺少或过短 INTERNAL_PROXY_SECRET"
@@ -298,6 +311,7 @@ echo ",$R_REDIR," | grep -q ",$EXPECTED_CB," && ok "RgOne OIDC_REDIRECT_URIS 包
 [ ${#L_SESS} -ge 16 ] && ok "OPENID_SESSION_SECRET 已配置" || fail "缺少 OPENID_SESSION_SECRET"
 [ ${#L_MEILI} -ge 16 ] && [[ "$L_MEILI" != *"<"* ]] && ok "MEILI_MASTER_KEY 已配置" || fail "MEILI_MASTER_KEY 无效"
 [ "$L_ADMIN_ROLE" = "ADMIN" ] && ok "OPENID_ADMIN_ROLE=ADMIN 已配置（原生 RBAC）" || warn "建议配置 OPENID_ADMIN_ROLE=ADMIN"
+[ "$L_SLO" = "true" ] && ok "OPENID_USE_END_SESSION_ENDPOINT=true 已配置（双向单点登出）" || warn "建议配置 OPENID_USE_END_SESSION_ENDPOINT=true 以启用双向单点登出"
 [ "$L_TITLE" = "OneChat" ] && ok "APP_TITLE=OneChat" || warn "APP_TITLE 当前为 '${L_TITLE:-未配置}'，建议设为 OneChat"
 
 echo "=== 4. 活体接口、内网代理隔离与鉴权检查 ==="

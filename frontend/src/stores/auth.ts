@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useToast } from '@/composables/useToast'
+import { getOneChatUrl } from '@/utils/onechat'
 
 export type AdminRole = 'super_admin' | 'operator' | 'auditor' | ''
 
@@ -57,7 +58,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function logoutEmployee() {
+  function clearEmployeeLocalOnly() {
     const currentEmp = empNo.value
     empToken.value = ''
     empNo.value = ''
@@ -69,8 +70,57 @@ export const useAuthStore = defineStore('auth', () => {
     if (currentEmp && adminUsername.value === currentEmp) {
       logoutAdmin()
     }
+  }
+
+  async function syncEmployeeSession() {
+    if (typeof window === 'undefined') return
+    try {
+      const res = await fetch('/api/v1/auth/session', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      })
+      if (!res.ok) return
+      const data = await res.json() as {
+        authenticated?: boolean
+        access_token?: string
+        emp_no?: string
+        name?: string
+      }
+      if (data.authenticated && data.access_token && data.emp_no) {
+        empToken.value = data.access_token
+        empNo.value = data.emp_no
+        empName.value = data.name || data.emp_no
+        localStorage.setItem('rgone_emp_token', data.access_token)
+        localStorage.setItem('rgone_emp_no', data.emp_no)
+        localStorage.setItem('rgone_emp_name', empName.value)
+      } else if (data.authenticated === false && empToken.value) {
+        clearEmployeeLocalOnly()
+      }
+    } catch {
+      // 网络波动时保持现有前端状态，避免误踢
+    }
+  }
+
+  function logoutEmployee() {
+    const prevToken = empToken.value
+    clearEmployeeLocalOnly()
     if (typeof window !== 'undefined') {
-      void fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined)
+      const headers: Record<string, string> = {}
+      if (prevToken) {
+        headers.Authorization = `Bearer ${prevToken}`
+      }
+      void fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+      }).catch(() => undefined)
+      // Best-effort 同步触发 OneChat 静默退出（与后端 revoke_employee 构成双重保障）
+      void fetch(`${getOneChatUrl()}/api/auth/logout`, {
+        method: 'POST',
+        mode: 'no-cors',
+        credentials: 'include',
+      }).catch(() => undefined)
     }
   }
 
@@ -176,6 +226,8 @@ export const useAuthStore = defineStore('auth', () => {
     openLoginModal,
     closeLoginModal,
     setEmployeeAuth,
+    clearEmployeeLocalOnly,
+    syncEmployeeSession,
     logoutEmployee,
     handleSessionExpired,
     handleAdminSessionExpired,

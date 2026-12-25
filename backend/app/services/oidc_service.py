@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -43,11 +44,120 @@ class OidcService:
         self._public_jwk: Optional[Dict[str, Any]] = None
         self._kid: Optional[str] = None
         self._codes: Dict[str, Dict[str, Any]] = {}
+        self._revocations_path: Optional[Path] = None
+        self._revocations: Dict[str, int] = {}
 
     @staticmethod
     def _resolve_key_path() -> Path:
         base = settings.deployment_data_dir or Path("./data")
         return base / "oidc_rsa_private.pem"
+
+    @staticmethod
+    def _resolve_revocations_path() -> Path:
+        base = settings.deployment_data_dir or Path("./data")
+        return base / "oidc_revocations.json"
+
+    def _load_revocations_locked(self) -> Path:
+        path = self._resolve_revocations_path()
+        if self._revocations_path == path:
+            return path
+        loaded: Dict[str, int] = {}
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    for k, v in raw.items():
+                        key = str(k).strip()
+                        if not key:
+                            continue
+                        try:
+                            loaded[key] = int(v)
+                        except (TypeError, ValueError):
+                            continue
+            except Exception as exc:
+                logger.warning("读取 OIDC 注销水位线失败 (%s): %s", path, exc)
+        self._revocations_path = path
+        self._revocations = loaded
+        return path
+
+    def _persist_revocations_locked(self, path: Path) -> None:
+        ttl_days = max(7, int(settings.JWT_EXPIRE_DAYS or 7))
+        cutoff = int(time.time()) - ttl_days * 86400
+        self._revocations = {k: v for k, v in self._revocations.items() if v >= cutoff}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(self._revocations, ensure_ascii=False, sort_keys=True)
+        tmp_path = path.with_suffix(".tmp")
+        try:
+            tmp_path.write_text(payload, encoding="utf-8")
+            os.replace(tmp_path, path)
+        except OSError:
+            tmp_path.unlink(missing_ok=True)
+            path.write_text(payload, encoding="utf-8")
+
+    def revoke_employee(self, emp_no: str) -> int:
+        key = (emp_no or "").strip()
+        if not key:
+            return 0
+        now_ts = int(time.time())
+        with self._lock:
+            path = self._load_revocations_locked()
+            prev = self._revocations.get(key, 0)
+            revoked_at = max(now_ts, prev)
+            self._revocations[key] = revoked_at
+            stale_codes = [c for c, rec in self._codes.items() if rec.get("emp_no") == key]
+            for c in stale_codes:
+                self._codes.pop(c, None)
+            try:
+                self._persist_revocations_locked(path)
+            except OSError as exc:
+                logger.warning("持久化 OIDC 注销水位线失败 (%s): %s", path, exc)
+        return revoked_at
+
+    def is_token_revoked(self, emp_no: str, iat: Any) -> bool:
+        key = (emp_no or "").strip()
+        if not key:
+            return True
+        with self._lock:
+            self._load_revocations_locked()
+            revoked_at = self._revocations.get(key)
+        if revoked_at is None:
+            return False
+        if iat is None:
+            return True
+        try:
+            iat_int = int(iat)
+        except (TypeError, ValueError):
+            return True
+        return iat_int <= revoked_at
+
+    def get_min_valid_iat(self, emp_no: str) -> int:
+        key = (emp_no or "").strip()
+        if not key:
+            return 0
+        with self._lock:
+            self._load_revocations_locked()
+            revoked_at = self._revocations.get(key)
+        if revoked_at is not None and int(time.time()) <= revoked_at:
+            return revoked_at + 1
+        return 0
+
+    def extract_emp_no_from_id_token_hint(self, id_token_hint: str) -> Optional[str]:
+        raw = (id_token_hint or "").strip()
+        if not raw:
+            return None
+        try:
+            private_pem, _jwk, _kid = self._ensure_keypair()
+            public_key = serialization.load_pem_private_key(private_pem, password=None).public_key()
+            claims = jwt.decode(
+                raw,
+                public_key,
+                algorithms=["RS256"],
+                options={"verify_exp": False, "verify_aud": False},
+            )
+            sub = str(claims.get("sub") or "").strip()
+            return sub or None
+        except Exception:
+            return None
 
     def _ensure_keypair(self) -> Tuple[bytes, Dict[str, Any], str]:
         key_path = self._resolve_key_path()
@@ -189,8 +299,8 @@ class OidcService:
             claims["nonce"] = nonce
         return jwt.encode(claims, private_pem, algorithm="RS256", headers={"kid": kid})
 
-    @staticmethod
     def sign_access_token(
+        self,
         *,
         emp_no: str,
         name: str,
@@ -200,6 +310,7 @@ class OidcService:
         hours = max(1, int(settings.OIDC_ACCESS_TOKEN_EXPIRE_HOURS or 12))
         expires_in = hours * 3600
         resolved_client_id = (client_id or settings.OIDC_CLIENT_ID or "librechat").strip()
+        min_iat = self.get_min_valid_iat(emp_no) or None
         token = create_access_token(
             {
                 "sub": emp_no,
@@ -210,11 +321,11 @@ class OidcService:
                 "client_id": resolved_client_id,
             },
             expires_delta=timedelta(hours=hours),
+            min_iat=min_iat,
         )
         return token, expires_in
 
-    @staticmethod
-    def verify_access_token(access_token: str, *, client_id: str) -> Optional[Dict[str, Any]]:
+    def verify_access_token(self, access_token: str, *, client_id: str) -> Optional[Dict[str, Any]]:
         if not access_token:
             return None
         payload = decode_access_token(access_token)
@@ -230,10 +341,12 @@ class OidcService:
         sub = str(payload.get("sub") or "").strip()
         if not sub:
             return None
+        if self.is_token_revoked(sub, payload.get("iat")):
+            return None
         return payload
 
-    @staticmethod
-    def sign_refresh_token(*, emp_no: str, client_id: str, days: int = 7) -> str:
+    def sign_refresh_token(self, *, emp_no: str, client_id: str, days: int = 7) -> str:
+        min_iat = self.get_min_valid_iat(emp_no) or None
         return create_access_token(
             {
                 "sub": emp_no,
@@ -241,10 +354,10 @@ class OidcService:
                 "client_id": client_id,
             },
             expires_delta=timedelta(days=days),
+            min_iat=min_iat,
         )
 
-    @staticmethod
-    def verify_refresh_token(refresh_token: str, *, client_id: str) -> Optional[str]:
+    def verify_refresh_token(self, refresh_token: str, *, client_id: str) -> Optional[str]:
         if not refresh_token:
             return None
         payload = decode_access_token(refresh_token)
@@ -253,7 +366,11 @@ class OidcService:
         if payload.get("typ") != "oidc_refresh" or payload.get("client_id") != client_id:
             return None
         sub = str(payload.get("sub") or "").strip()
-        return sub or None
+        if not sub:
+            return None
+        if self.is_token_revoked(sub, payload.get("iat")):
+            return None
+        return sub
 
     def reset_for_tests(self) -> None:
         with self._lock:
@@ -262,6 +379,8 @@ class OidcService:
             self._public_jwk = None
             self._kid = None
             self._codes.clear()
+            self._revocations_path = None
+            self._revocations.clear()
 
 
 oidc_service = OidcService()

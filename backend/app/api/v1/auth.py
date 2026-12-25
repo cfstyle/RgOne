@@ -24,6 +24,7 @@ from backend.app.schemas.auth import (
 from backend.app.services.auth_service import AuthService
 from backend.app.services.audit_service import AuditService
 from backend.app.services.init_db import ensure_bootstrap_admins
+from backend.app.services.oidc_service import oidc_service
 from backend.app.services.xiaomishu_service import XiaomishuService
 from backend.app.api.deps import get_client_ip, is_admin_record_effective
 
@@ -344,14 +345,19 @@ async def unified_login(
     ensure_bootstrap_admins(db, emp_no_only=employee.emp_no)
     db.commit()
 
-    # 签发员工 JWT（主 role 严格保持 "employee"）
+    # 签发员工 JWT（主 role 严格保持 "employee"；min_iat 避免同秒登出后立刻重登被水位线误杀）
     emp_expires_in = settings.JWT_EXPIRE_DAYS * 86400
-    jwt_token = create_access_token({
-        "sub": employee.emp_no,
-        "name": employee.name,
-        "department": employee.department,
-        "role": "employee",
-    }, expires_delta=timedelta(days=settings.JWT_EXPIRE_DAYS))
+    min_iat = oidc_service.get_min_valid_iat(employee.emp_no) or None
+    jwt_token = create_access_token(
+        {
+            "sub": employee.emp_no,
+            "name": employee.name,
+            "department": employee.department,
+            "role": "employee",
+        },
+        expires_delta=timedelta(days=settings.JWT_EXPIRE_DAYS),
+        min_iat=min_iat,
+    )
 
     # 若绑定了有效管理员权限，同时签发短时效管理员 JWT（主 role 严格保持 "admin"）
     admin_rec = db.query(AdminUser).filter(
@@ -411,9 +417,57 @@ async def unified_login(
     )
 
 
-@router.post("/logout", summary="退出员工登录（清理同源 OIDC 会话 Cookie）")
-def employee_logout(response: Response):
+@router.get("/session", summary="同步同源员工会话状态（基于 HttpOnly Cookie）")
+def employee_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    cookie_jwt = (request.cookies.get("rgone_emp_session") or "").strip()
+    if not cookie_jwt:
+        return {"authenticated": False}
+    payload = decode_access_token(cookie_jwt)
+    emp_no = str((payload or {}).get("sub") or "").strip()
+    if (
+        not payload
+        or payload.get("role") != "employee"
+        or not emp_no
+        or oidc_service.is_token_revoked(emp_no, payload.get("iat"))
+    ):
+        response.delete_cookie("rgone_emp_session", path="/")
+        return {"authenticated": False}
+    employee = (
+        db.query(Employee)
+        .filter(Employee.emp_no == emp_no, Employee.is_active.is_(True))
+        .first()
+    )
+    if not employee:
+        response.delete_cookie("rgone_emp_session", path="/")
+        return {"authenticated": False}
+    return {
+        "authenticated": True,
+        "access_token": cookie_jwt,
+        "emp_no": employee.emp_no,
+        "name": employee.name,
+    }
+
+
+@router.post("/logout", summary="退出员工登录（吊销水位线并清理同源 OIDC 会话 Cookie）")
+def employee_logout(request: Request, response: Response):
+    raw_token = (request.cookies.get("rgone_emp_session") or "").strip()
+    if not raw_token:
+        auth_hdr = (request.headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            raw_token = auth_hdr[7:].strip()
+    if raw_token:
+        payload = decode_access_token(raw_token)
+        if payload and payload.get("role") == "employee":
+            emp_no = str(payload.get("sub") or "").strip()
+            if emp_no:
+                oidc_service.revoke_employee(emp_no)
     response.delete_cookie("rgone_emp_session", path="/")
+    response.headers["Cache-Control"] = "no-store"
     return {"ok": True}
 
 

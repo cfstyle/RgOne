@@ -2,11 +2,14 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useThemeStore } from '@/stores/theme'
+import { useAuthStore } from '@/stores/auth'
 import MdSnackbar from '@/components/m3/MdSnackbar.vue'
 
 const themeStore = useThemeStore()
+const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+let lastSessionSyncAt = 0
 
 themeStore.initTheme()
 
@@ -29,12 +32,24 @@ function handleWorkbenchActivated(event: MessageEvent) {
   }
 }
 
+function handleVisibilityChange() {
+  if (document.visibilityState !== 'visible') return
+  const now = Date.now()
+  if (now - lastSessionSyncAt < 5000) return
+  lastSessionSyncAt = now
+  void authStore.syncEmployeeSession()
+}
+
 onMounted(() => {
+  lastSessionSyncAt = Date.now()
+  void authStore.syncEmployeeSession()
   window.addEventListener('message', handleWorkbenchActivated)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handleWorkbenchActivated)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 
