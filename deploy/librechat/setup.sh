@@ -149,6 +149,8 @@ OPENID_USERNAME_CLAIM=preferred_username
 OPENID_NAME_CLAIM=name
 OPENID_REUSE_TOKENS=true
 OPENID_USE_END_SESSION_ENDPOINT=true
+MCP_USER_CONNECTION_IDLE_TIMEOUT=60000
+MCP_REGISTRY_CACHE_TTL=30000
 OPENID_BUTTON_LABEL="使用 One 工作台统一登录"
 
 # ===== 原生 RBAC 管理员自动映射 =====
@@ -183,6 +185,14 @@ ensure_librechat_env_defaults() {
   if ! grep -q '^OPENID_USE_END_SESSION_ENDPOINT=' "$LC_ENV"; then
     printf '\n# ===== 双向单点登出 (RP-Initiated SLO) =====\nOPENID_USE_END_SESSION_ENDPOINT=true\n' >> "$LC_ENV"
     echo "[INFO] 已自动为 $LC_ENV 补齐 OPENID_USE_END_SESSION_ENDPOINT=true"
+  fi
+  if ! grep -q '^MCP_USER_CONNECTION_IDLE_TIMEOUT=' "$LC_ENV"; then
+    printf '\n# ===== MCP 工具列表自动刷新托底（默认 15 分钟 -> 60 秒） =====\nMCP_USER_CONNECTION_IDLE_TIMEOUT=60000\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 MCP_USER_CONNECTION_IDLE_TIMEOUT=60000"
+  fi
+  if ! grep -q '^MCP_REGISTRY_CACHE_TTL=' "$LC_ENV"; then
+    printf 'MCP_REGISTRY_CACHE_TTL=30000\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 MCP_REGISTRY_CACHE_TTL=30000"
   fi
 }
 
@@ -295,6 +305,8 @@ L_COOKIE=$(get_env "$LC_ENV" SESSION_COOKIE_SECURE || true)
 L_ADMIN_ROLE=$(get_env "$LC_ENV" OPENID_ADMIN_ROLE || true)
 L_TITLE=$(get_env "$LC_ENV" APP_TITLE || true)
 L_SLO=$(get_env "$LC_ENV" OPENID_USE_END_SESSION_ENDPOINT || true)
+L_MCP_IDLE=$(get_env "$LC_ENV" MCP_USER_CONNECTION_IDLE_TIMEOUT || true)
+L_MCP_TTL=$(get_env "$LC_ENV" MCP_REGISTRY_CACHE_TTL || true)
 
 [ "$R_OIDC_ON" = "true" ] && ok "RgOne OIDC_ENABLED=true" || fail "RgOne OIDC_ENABLED 不是 true"
 [ ${#R_PSEC} -ge 16 ] && ok "RgOne INTERNAL_PROXY_SECRET 已配置" || fail "RgOne .env 缺少或过短 INTERNAL_PROXY_SECRET"
@@ -312,6 +324,8 @@ echo ",$R_REDIR," | grep -q ",$EXPECTED_CB," && ok "RgOne OIDC_REDIRECT_URIS 包
 [ ${#L_MEILI} -ge 16 ] && [[ "$L_MEILI" != *"<"* ]] && ok "MEILI_MASTER_KEY 已配置" || fail "MEILI_MASTER_KEY 无效"
 [ "$L_ADMIN_ROLE" = "ADMIN" ] && ok "OPENID_ADMIN_ROLE=ADMIN 已配置（原生 RBAC）" || warn "建议配置 OPENID_ADMIN_ROLE=ADMIN"
 [ "$L_SLO" = "true" ] && ok "OPENID_USE_END_SESSION_ENDPOINT=true 已配置（双向单点登出）" || warn "建议配置 OPENID_USE_END_SESSION_ENDPOINT=true 以启用双向单点登出"
+[ -n "$L_MCP_IDLE" ] && [ "$L_MCP_IDLE" -le 120000 ] 2>/dev/null && ok "MCP_USER_CONNECTION_IDLE_TIMEOUT=${L_MCP_IDLE}ms（工具列表快速刷新）" || warn "建议配置 MCP_USER_CONNECTION_IDLE_TIMEOUT=60000（默认 15 分钟过长）"
+[ -n "$L_MCP_TTL" ] && [ "$L_MCP_TTL" -le 60000 ] 2>/dev/null && ok "MCP_REGISTRY_CACHE_TTL=${L_MCP_TTL}ms（注册表快速刷新）" || warn "建议配置 MCP_REGISTRY_CACHE_TTL=30000"
 [ "$L_TITLE" = "OneChat" ] && ok "APP_TITLE=OneChat" || warn "APP_TITLE 当前为 '${L_TITLE:-未配置}'，建议设为 OneChat"
 
 echo "=== 4. 活体接口、内网代理隔离与鉴权检查 ==="
