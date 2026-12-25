@@ -277,13 +277,15 @@ def test_verify_proxy_token_reasons_and_id_token_compat(client, proxy_env, tmp_p
     assert p is None and reason == "wrong_typ_unknown"
 
     # 4. 合法未过期 RS256 id_token -> ok_id_token & resolve-sk 返回 204
-    acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_no, name="老员工", client_id="librechat")
+    sid = "sid_proxy_compat_01"
+    acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_no, name="老员工", client_id="librechat", sid=sid)
     id_tok = oidc_service.sign_id_token(
         emp_no=emp_no,
         name="老员工",
         client_id="librechat",
         issuer="http://rgone.test/api/v1/oidc",
         expires_seconds=3600,
+        sid=sid,
     )
     p, reason = oidc_service.verify_proxy_token(id_tok, client_id="librechat")
     assert p is not None and p["sub"] == emp_no and reason == "ok_id_token"
@@ -291,11 +293,14 @@ def test_verify_proxy_token_reasons_and_id_token_compat(client, proxy_env, tmp_p
     assert r_id.status_code == 204
     assert r_id.headers["X-Upstream-Authorization"] == "Bearer sk-cached-personal-key-001"
 
-    # 5. 注销员工后，原 oidc_access 与原 id_token 均返回 revoked_session & 401
-    oidc_service.revoke_employee(emp_no)
+    # 5. 注销该 sid 后，原 oidc_access 与原 id_token 均返回 revoked_session & 401；其他 sid 不受影响
+    other_sid = "sid_proxy_other_02"
+    other_acc, _ = oidc_service.sign_access_token(emp_no=emp_no, name="老员工", client_id="librechat", sid=other_sid)
+    oidc_service.revoke_session(sid)
     p_acc, r_acc = oidc_service.verify_proxy_token(acc_tok, client_id="librechat")
     assert p_acc is None and r_acc == "revoked_session"
     p_id, r_id_rev = oidc_service.verify_proxy_token(id_tok, client_id="librechat")
     assert p_id is None and r_id_rev == "revoked_session"
     assert client.get(ENDPOINT, headers={**headers_base, "Authorization": f"Bearer {acc_tok}"}).status_code == 401
     assert client.get(ENDPOINT, headers={**headers_base, "Authorization": f"Bearer {id_tok}"}).status_code == 401
+    assert client.get(ENDPOINT, headers={**headers_base, "Authorization": f"Bearer {other_acc}"}).status_code == 204

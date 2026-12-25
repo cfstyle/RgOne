@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import secrets
 from datetime import timedelta
 from hmac import compare_digest
 from typing import Optional
@@ -345,18 +346,18 @@ async def unified_login(
     ensure_bootstrap_admins(db, emp_no_only=employee.emp_no)
     db.commit()
 
-    # 签发员工 JWT（主 role 严格保持 "employee"；min_iat 避免同秒登出后立刻重登被水位线误杀）
+    # 签发员工 JWT（主 role 严格保持 "employee"；每次独立登录分配唯一 sid 实现端级隔离）
     emp_expires_in = settings.JWT_EXPIRE_DAYS * 86400
-    min_iat = oidc_service.get_min_valid_iat(employee.emp_no) or None
+    session_id = secrets.token_hex(16)
     jwt_token = create_access_token(
         {
             "sub": employee.emp_no,
             "name": employee.name,
             "department": employee.department,
             "role": "employee",
+            "sid": session_id,
         },
         expires_delta=timedelta(days=settings.JWT_EXPIRE_DAYS),
-        min_iat=min_iat,
     )
 
     # 若绑定了有效管理员权限，同时签发短时效管理员 JWT（主 role 严格保持 "admin"）
@@ -433,7 +434,7 @@ def employee_session(
         not payload
         or payload.get("role") != "employee"
         or not emp_no
-        or oidc_service.is_token_revoked(emp_no, payload.get("iat"))
+        or oidc_service.is_session_revoked(payload.get("sid"))
     ):
         response.delete_cookie("rgone_emp_session", path="/")
         return {"authenticated": False}
@@ -453,7 +454,7 @@ def employee_session(
     }
 
 
-@router.post("/logout", summary="退出员工登录（吊销水位线并清理同源 OIDC 会话 Cookie）")
+@router.post("/logout", summary="退出员工登录（仅吊销当前 sid 并清理同源 OIDC 会话 Cookie）")
 def employee_logout(request: Request, response: Response):
     raw_token = (request.cookies.get("rgone_emp_session") or "").strip()
     if not raw_token:
@@ -463,9 +464,9 @@ def employee_logout(request: Request, response: Response):
     if raw_token:
         payload = decode_access_token(raw_token)
         if payload and payload.get("role") == "employee":
-            emp_no = str(payload.get("sub") or "").strip()
-            if emp_no:
-                oidc_service.revoke_employee(emp_no)
+            sid = str(payload.get("sid") or "").strip()
+            if sid:
+                oidc_service.revoke_session(sid)
     response.delete_cookie("rgone_emp_session", path="/")
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}
@@ -562,6 +563,8 @@ def internal_introspect(
         return {"active": False, "reason": "missing_sub"}
 
     if role == "employee":
+        if oidc_service.is_session_revoked(payload.get("sid")):
+            return {"active": False, "reason": "session_revoked"}
         emp = db.query(Employee).filter(Employee.emp_no == sub, Employee.is_active.is_(True)).first()
         if not emp:
             return {"active": False, "reason": "employee_inactive"}

@@ -32,7 +32,15 @@ function handleWorkbenchActivated(event: MessageEvent) {
   }
 }
 
+function isEmbeddedContext(): boolean {
+  if (isEmbeddedFrame()) return true
+  if (route.path.startsWith('/embed/')) return true
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/embed/')) return true
+  return false
+}
+
 function handleVisibilityChange() {
+  if (isEmbeddedContext()) return
   if (document.visibilityState !== 'visible') return
   const now = Date.now()
   if (now - lastSessionSyncAt < 5000) return
@@ -41,15 +49,19 @@ function handleVisibilityChange() {
 }
 
 onMounted(() => {
-  lastSessionSyncAt = Date.now()
-  void authStore.syncEmployeeSession()
   window.addEventListener('message', handleWorkbenchActivated)
-  document.addEventListener('visibilitychange', handleVisibilityChange)
+  if (!isEmbeddedContext()) {
+    lastSessionSyncAt = Date.now()
+    void authStore.syncEmployeeSession()
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('storage', authStore.syncFromStorageEvent)
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handleWorkbenchActivated)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  window.removeEventListener('storage', authStore.syncFromStorageEvent)
 })
 </script>
 

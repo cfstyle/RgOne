@@ -120,9 +120,9 @@ def test_oidc_full_flow_pkce_replay_and_inactive_guard(client, db_session, oidc_
     assert r_unauth.status_code == 302
     assert r_unauth.headers["location"].startswith("/?oidc_next=%2Fapi%2Fv1%2Foidc%2Fauthorize")
 
-    # 4. 携带有效 rgone_emp_session Cookie 访问 /authorize -> 静默签发 code 并 302 跳回白名单
+    # 4. 携带有效 rgone_emp_session Cookie（含 sid）访问 /authorize -> 静默签发 code 并 302 跳回白名单
     emp_cookie_jwt = create_access_token(
-        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name},
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name, "sid": "sid_flow_01"},
         expires_delta=timedelta(hours=1),
     )
     r_auth = client.get(
@@ -374,19 +374,23 @@ def test_oidc_discovery_exposes_end_session_endpoint(client, oidc_env):
 
 def test_session_sync_logout_revocation_and_same_second_relogin(client, oidc_env):
     emp_active, _ = oidc_env
+    sid_chrome = "sid_chrome_001"
+    sid_chrome_2 = "sid_chrome_002"
 
     # 1. 无 Cookie -> authenticated=false
     r_empty = client.get("/api/v1/auth/session")
     assert r_empty.status_code == 200
     assert r_empty.json() == {"authenticated": False}
 
-    # 2. 携带有效 Cookie -> 恢复会话
+    # 2. 携带有效 Cookie（带 sid）-> 恢复会话
     emp_jwt = create_access_token(
-        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name},
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name, "sid": sid_chrome},
         expires_delta=timedelta(hours=1),
     )
-    acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat")
-    ref_tok = oidc_service.sign_refresh_token(emp_no=emp_active.emp_no, client_id="librechat")
+    acc_tok, _ = oidc_service.sign_access_token(
+        emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat", sid=sid_chrome
+    )
+    ref_tok = oidc_service.sign_refresh_token(emp_no=emp_active.emp_no, client_id="librechat", sid=sid_chrome)
 
     r_ok = client.get("/api/v1/auth/session", cookies={"rgone_emp_session": emp_jwt})
     assert r_ok.status_code == 200
@@ -396,7 +400,7 @@ def test_session_sync_logout_revocation_and_same_second_relogin(client, oidc_env
     assert body["emp_no"] == emp_active.emp_no
     assert body["name"] == emp_active.name
 
-    # 3. 登出后 Cookie 被清理，旧员工 JWT、OIDC access_token、refresh_token 全部立即失效
+    # 3. 登出后 Cookie 被清理，该 sid 关联的员工 JWT、OIDC access_token、refresh_token 全部立即失效
     r_out = client.post("/api/v1/auth/logout", cookies={"rgone_emp_session": emp_jwt})
     assert r_out.status_code == 200
     assert r_out.json() == {"ok": True}
@@ -421,27 +425,31 @@ def test_session_sync_logout_revocation_and_same_second_relogin(client, oidc_env
         == 400
     )
 
-    # 4. 同一秒内重新登录签发的新 Token（使用 min_iat）不被水位线误杀
-    min_iat = oidc_service.get_min_valid_iat(emp_active.emp_no) or None
+    # 4. 同一秒内重新登录签发全新 sid_chrome_2 -> 全部接口正常（无需 min_iat hack）
     new_emp_jwt = create_access_token(
-        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name},
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name, "sid": sid_chrome_2},
         expires_delta=timedelta(hours=1),
-        min_iat=min_iat,
     )
-    new_acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat")
+    new_acc_tok, _ = oidc_service.sign_access_token(
+        emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat", sid=sid_chrome_2
+    )
     assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": new_emp_jwt}).json()["authenticated"] is True
     assert oidc_service.verify_access_token(new_acc_tok, client_id="librechat") is not None
 
 
 def test_oidc_end_session_slo_and_open_redirect_guard(client, oidc_env):
     emp_active, _ = oidc_env
-    acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat")
+    sid = "sid_slo_001"
+    acc_tok, _ = oidc_service.sign_access_token(
+        emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat", sid=sid
+    )
     id_tok = oidc_service.sign_id_token(
         emp_no=emp_active.emp_no,
         name=emp_active.name,
         client_id="librechat",
         issuer="http://rgone.test/api/v1/oidc",
         expires_seconds=-10,  # 验证过期 id_token_hint 仍可用于登出
+        sid=sid,
     )
 
     # 1. 合法同源 post_logout_redirect_uri（与 OIDC_REDIRECT_URIS 同源）
@@ -472,3 +480,109 @@ def test_oidc_end_session_slo_and_open_redirect_guard(client, oidc_env):
     assert r_evil.status_code == 200
     assert 'window.location.replace("/")' in r_evil.text
     assert "evil.example.com" not in r_evil.text
+
+
+def test_sid_isolation_between_chrome_and_dsh_and_legacy_compat(client, oidc_env, monkeypatch: pytest.MonkeyPatch):
+    emp_active, _ = oidc_env
+    callback_uri = "http://librechat.test:3080/oauth/openid/callback"
+    monkeypatch.setattr(settings, "CAPABILITY_HUB_INTERNAL_SECRET", "hub-secret-test")
+
+    sid_chrome = "sid_chrome_iso_1"
+    sid_dsh = "sid_dsh_iso_1"
+
+    chrome_jwt = create_access_token(
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name, "sid": sid_chrome},
+        expires_delta=timedelta(hours=1),
+    )
+    dsh_jwt = create_access_token(
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name, "sid": sid_dsh},
+        expires_delta=timedelta(hours=1),
+    )
+    legacy_jwt = create_access_token(
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name},
+        expires_delta=timedelta(hours=1),
+    )
+
+    # 1. 策略 A：旧 Cookie 无 sid 访问 /authorize 必须跳转重新登录
+    r_legacy_auth = client.get(
+        "/api/v1/oidc/authorize",
+        params={"client_id": "librechat", "response_type": "code", "redirect_uri": callback_uri},
+        cookies={"rgone_emp_session": legacy_jwt},
+        follow_redirects=False,
+    )
+    assert r_legacy_auth.status_code == 302
+    assert r_legacy_auth.headers["location"].startswith("/?oidc_next=")
+
+    # 2. Chrome 走 OIDC 继承 sid_chrome，并用 refresh_token 续期后仍保留 sid_chrome
+    r_auth = client.get(
+        "/api/v1/oidc/authorize",
+        params={"client_id": "librechat", "response_type": "code", "redirect_uri": callback_uri},
+        cookies={"rgone_emp_session": chrome_jwt},
+        follow_redirects=False,
+    )
+    assert r_auth.status_code == 302
+    code = parse_qs(urlparse(r_auth.headers["location"]).query)["code"][0]
+    r_tok = client.post(
+        "/api/v1/oidc/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": callback_uri,
+            "client_id": "librechat",
+            "client_secret": "oidc-secret-2026",
+        },
+    )
+    assert r_tok.status_code == 200
+    rt1 = r_tok.json()["refresh_token"]
+    r_ref = client.post(
+        "/api/v1/oidc/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": rt1,
+            "client_id": "librechat",
+            "client_secret": "oidc-secret-2026",
+        },
+    )
+    assert r_ref.status_code == 200
+    acc_after_refresh = r_ref.json()["access_token"]
+    rt_after_refresh = r_ref.json()["refresh_token"]
+    assert decode_access_token(acc_after_refresh)["sid"] == sid_chrome
+    assert decode_access_token(rt_after_refresh)["sid"] == sid_chrome
+
+    # 3. Chrome 端 /end-session 仅吊销 sid_chrome：Chrome 全部失效（含 introspect），DSH 与旧无 sid Token 不受影响
+    client.get("/api/v1/oidc/end-session", cookies={"rgone_emp_session": chrome_jwt})
+    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": chrome_jwt}).json() == {"authenticated": False}
+    assert oidc_service.verify_access_token(acc_after_refresh, client_id="librechat") is None
+    assert oidc_service.verify_refresh_token(rt_after_refresh, client_id="librechat") is None
+    assert (
+        client.post(
+            "/api/v1/auth/internal/introspect",
+            json={"token": acc_after_refresh},
+            headers={"X-Internal-Secret": "hub-secret-test"},
+        ).json()
+        == {"active": False, "reason": "session_revoked"}
+    )
+    assert client.get("/api/v1/me/token", headers={"Authorization": f"Bearer {dsh_jwt}"}).status_code == 200
+    assert (
+        client.post(
+            "/api/v1/auth/internal/introspect",
+            json={"token": dsh_jwt},
+            headers={"X-Internal-Secret": "hub-secret-test"},
+        ).json()["active"]
+        is True
+    )
+    assert client.get("/api/v1/me/token", headers={"Authorization": f"Bearer {legacy_jwt}"}).status_code == 200
+
+    # 4. 反向隔离：DSH 退出仅吊销 sid_dsh，不影响重新登录的 Chrome sid_chrome_2
+    sid_chrome_2 = "sid_chrome_iso_2"
+    chrome_jwt_2 = create_access_token(
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name, "sid": sid_chrome_2},
+        expires_delta=timedelta(hours=1),
+    )
+    chrome_acc_2, _ = oidc_service.sign_access_token(
+        emp_no=emp_active.emp_no, name=emp_active.name, client_id="librechat", sid=sid_chrome_2
+    )
+    client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {dsh_jwt}"})
+    assert client.get("/api/v1/me/token", headers={"Authorization": f"Bearer {dsh_jwt}"}).status_code == 401
+    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": chrome_jwt_2}).json()["authenticated"] is True
+    assert oidc_service.verify_access_token(chrome_acc_2, client_id="librechat") is not None

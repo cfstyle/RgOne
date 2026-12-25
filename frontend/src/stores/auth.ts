@@ -124,10 +124,32 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function syncFromStorageEvent(event: StorageEvent) {
+    if (
+      event.key !== null &&
+      event.key !== 'rgone_emp_token' &&
+      event.key !== 'rgone_emp_no' &&
+      event.key !== 'rgone_emp_name'
+    ) {
+      return
+    }
+    const prevEmp = empNo.value
+    const nextToken = localStorage.getItem('rgone_emp_token') || ''
+    const nextNo = localStorage.getItem('rgone_emp_no') || ''
+    const nextName = localStorage.getItem('rgone_emp_name') || ''
+    empToken.value = nextToken
+    empNo.value = nextNo
+    empName.value = nextName
+    if (!nextToken && prevEmp && adminUsername.value === prevEmp) {
+      logoutAdmin()
+    }
+  }
+
   function handleSessionExpired() {
     if (isHandlingUnauthorized.value) return
     isHandlingUnauthorized.value = true
-    logoutEmployee()
+    // 被动收到 401 仅清理当前端本地缓存，严禁调用 /logout 误杀其他端会话
+    clearEmployeeLocalOnly()
     useToast().warning('登录已过期，请重新登录')
     openLoginModal('employee')
     if (typeof window !== 'undefined') {
@@ -228,6 +250,7 @@ export const useAuthStore = defineStore('auth', () => {
     setEmployeeAuth,
     clearEmployeeLocalOnly,
     syncEmployeeSession,
+    syncFromStorageEvent,
     logoutEmployee,
     handleSessionExpired,
     handleAdminSessionExpired,

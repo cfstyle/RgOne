@@ -255,7 +255,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="logout-icon-btn"
                 title="退出当前工号"
-                @click="authStore.logoutEmployee"
+                @click="() => authStore.logoutEmployee()"
               >
                 <LogOut :size="14" />
               </button>
@@ -454,19 +454,25 @@ onBeforeUnmount(() => {
 }
 
 .nav-onechat-pill {
-  background-color: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-primary-container));
-  color: var(--md-sys-color-primary);
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface);
   font-weight: 600;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent);
+  border: none;
 }
 
 .nav-onechat-pill:hover {
-  background-color: color-mix(in srgb, var(--md-sys-color-primary) 20%, var(--md-sys-color-primary-container));
-  color: var(--md-sys-color-primary);
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-surface);
 }
 
 .nav-ext-icon {
-  opacity: 0.72;
+  opacity: 0.45;
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.nav-onechat-pill:hover .nav-ext-icon {
+  opacity: 0.85;
+  transform: translate(1px, -1px);
 }
 
 .nav-dropdown {

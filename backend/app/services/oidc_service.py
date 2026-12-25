@@ -35,7 +35,7 @@ def _b64url_bytes(raw: bytes) -> str:
 
 
 class OidcService:
-    """管理 RS256 签名密钥持久化、JWKS 导出、一次性授权码存储与 Token 签发。"""
+    """管理 RS256 签名密钥持久化、JWKS 导出、一次性授权码存储、sid 级吊销表与 Token 签发。"""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -44,8 +44,9 @@ class OidcService:
         self._public_jwk: Optional[Dict[str, Any]] = None
         self._kid: Optional[str] = None
         self._codes: Dict[str, Dict[str, Any]] = {}
-        self._revocations_path: Optional[Path] = None
-        self._revocations: Dict[str, int] = {}
+        self._revoked_sids_path: Optional[Path] = None
+        self._revoked_sids_mtime_ns: Optional[int] = None
+        self._revoked_sids: Dict[str, int] = {}
 
     @staticmethod
     def _resolve_key_path() -> Path:
@@ -53,13 +54,20 @@ class OidcService:
         return base / "oidc_rsa_private.pem"
 
     @staticmethod
-    def _resolve_revocations_path() -> Path:
+    def _resolve_revoked_sids_path() -> Path:
         base = settings.deployment_data_dir or Path("./data")
-        return base / "oidc_revocations.json"
+        return base / "oidc_revoked_sids.json"
 
-    def _load_revocations_locked(self) -> Path:
-        path = self._resolve_revocations_path()
-        if self._revocations_path == path:
+    def _load_revoked_sids_locked(self) -> Path:
+        path = self._resolve_revoked_sids_path()
+        cur_mtime_ns: Optional[int] = None
+        if path.is_file():
+            try:
+                cur_mtime_ns = path.stat().st_mtime_ns
+            except OSError:
+                cur_mtime_ns = None
+        # 路径变更或文件 mtime 变化时自动重加载（兼容多 worker 与单测切换 tmp_path）
+        if self._revoked_sids_path == path and self._revoked_sids_mtime_ns == cur_mtime_ns:
             return path
         loaded: Dict[str, int] = {}
         if path.is_file():
@@ -75,73 +83,59 @@ class OidcService:
                         except (TypeError, ValueError):
                             continue
             except Exception as exc:
-                logger.warning("读取 OIDC 注销水位线失败 (%s): %s", path, exc)
-        self._revocations_path = path
-        self._revocations = loaded
+                logger.warning("读取 OIDC sid 吊销表失败 (%s): %s", path, exc)
+        self._revoked_sids_path = path
+        self._revoked_sids_mtime_ns = cur_mtime_ns
+        self._revoked_sids = loaded
         return path
 
-    def _persist_revocations_locked(self, path: Path) -> None:
+    def _persist_revoked_sids_locked(self, path: Path) -> None:
         ttl_days = max(7, int(settings.JWT_EXPIRE_DAYS or 7))
         cutoff = int(time.time()) - ttl_days * 86400
-        self._revocations = {k: v for k, v in self._revocations.items() if v >= cutoff}
+        self._revoked_sids = {k: v for k, v in self._revoked_sids.items() if v >= cutoff}
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(self._revocations, ensure_ascii=False, sort_keys=True)
-        tmp_path = path.with_suffix(".tmp")
+        payload = json.dumps(self._revoked_sids, ensure_ascii=False, sort_keys=True)
+        tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             tmp_path.write_text(payload, encoding="utf-8")
             os.replace(tmp_path, path)
         except OSError:
             tmp_path.unlink(missing_ok=True)
             path.write_text(payload, encoding="utf-8")
+        try:
+            self._revoked_sids_mtime_ns = path.stat().st_mtime_ns
+        except OSError:
+            self._revoked_sids_mtime_ns = None
 
-    def revoke_employee(self, emp_no: str) -> int:
-        key = (emp_no or "").strip()
+    def revoke_session(self, sid: str) -> int:
+        key = (sid or "").strip()
         if not key:
             return 0
         now_ts = int(time.time())
         with self._lock:
-            path = self._load_revocations_locked()
-            prev = self._revocations.get(key, 0)
+            path = self._load_revoked_sids_locked()
+            prev = self._revoked_sids.get(key, 0)
             revoked_at = max(now_ts, prev)
-            self._revocations[key] = revoked_at
-            stale_codes = [c for c, rec in self._codes.items() if rec.get("emp_no") == key]
+            self._revoked_sids[key] = revoked_at
+            stale_codes = [c for c, rec in self._codes.items() if rec.get("sid") == key]
             for c in stale_codes:
                 self._codes.pop(c, None)
             try:
-                self._persist_revocations_locked(path)
+                self._persist_revoked_sids_locked(path)
             except OSError as exc:
-                logger.warning("持久化 OIDC 注销水位线失败 (%s): %s", path, exc)
+                logger.warning("持久化 OIDC sid 吊销表失败 (%s): %s", path, exc)
         return revoked_at
 
-    def is_token_revoked(self, emp_no: str, iat: Any) -> bool:
-        key = (emp_no or "").strip()
+    def is_session_revoked(self, sid: Optional[str]) -> bool:
+        key = (sid or "").strip()
+        # 兼容升级前不含 sid 的存量员工 Token，避免升级瞬间全员误杀
         if not key:
-            return True
-        with self._lock:
-            self._load_revocations_locked()
-            revoked_at = self._revocations.get(key)
-        if revoked_at is None:
             return False
-        if iat is None:
-            return True
-        try:
-            iat_int = int(iat)
-        except (TypeError, ValueError):
-            return True
-        return iat_int <= revoked_at
-
-    def get_min_valid_iat(self, emp_no: str) -> int:
-        key = (emp_no or "").strip()
-        if not key:
-            return 0
         with self._lock:
-            self._load_revocations_locked()
-            revoked_at = self._revocations.get(key)
-        if revoked_at is not None and int(time.time()) <= revoked_at:
-            return revoked_at + 1
-        return 0
+            self._load_revoked_sids_locked()
+            return key in self._revoked_sids
 
-    def extract_emp_no_from_id_token_hint(self, id_token_hint: str) -> Optional[str]:
+    def extract_sid_from_id_token_hint(self, id_token_hint: str) -> Optional[str]:
         raw = (id_token_hint or "").strip()
         if not raw:
             return None
@@ -152,10 +146,10 @@ class OidcService:
                 raw,
                 public_key,
                 algorithms=["RS256"],
-                options={"verify_exp": False, "verify_aud": False},
+                options={"verify_exp": False, "verify_aud": False, "verify_iat": False},
             )
-            sub = str(claims.get("sub") or "").strip()
-            return sub or None
+            sid = str(claims.get("sid") or "").strip()
+            return sid or None
         except Exception:
             return None
 
@@ -222,6 +216,7 @@ class OidcService:
         nonce: str = "",
         code_challenge: str = "",
         code_challenge_method: str = "",
+        sid: str = "",
     ) -> str:
         ttl = max(10, int(settings.OIDC_CODE_EXPIRE_SECONDS or 60))
         now_m = time.monotonic()
@@ -237,6 +232,7 @@ class OidcService:
                 "nonce": nonce,
                 "code_challenge": code_challenge,
                 "code_challenge_method": (code_challenge_method or "S256") if code_challenge else "",
+                "sid": (sid or "").strip(),
                 "expires_at": now_m + ttl,
             }
         return code
@@ -275,6 +271,7 @@ class OidcService:
         nonce: str = "",
         roles: Optional[list[str]] = None,
         expires_seconds: Optional[int] = None,
+        sid: str = "",
     ) -> str:
         private_pem, _jwk, kid = self._ensure_keypair()
         now = datetime.now(timezone.utc)
@@ -284,17 +281,12 @@ class OidcService:
             if expires_seconds is not None
             else max(1, int(settings.OIDC_ACCESS_TOKEN_EXPIRE_HOURS or 12)) * 3600
         )
-        min_iat = self.get_min_valid_iat(emp_no)
-        iat = max(now_ts, min_iat) if min_iat else now_ts
-        exp = now_ts + ttl_seconds
-        if min_iat and iat > now_ts and ttl_seconds > 0 and exp <= iat:
-            exp = iat + ttl_seconds
         claims: Dict[str, Any] = {
             "iss": issuer,
             "sub": emp_no,
             "aud": client_id,
-            "iat": iat,
-            "exp": exp,
+            "iat": now_ts,
+            "exp": now_ts + ttl_seconds,
             "preferred_username": emp_no,
             "name": name or emp_no,
             "email": f"{emp_no}@rgrcb.local",
@@ -303,6 +295,9 @@ class OidcService:
         }
         if nonce:
             claims["nonce"] = nonce
+        clean_sid = (sid or "").strip()
+        if clean_sid:
+            claims["sid"] = clean_sid
         return jwt.encode(claims, private_pem, algorithm="RS256", headers={"kid": kid})
 
     def sign_access_token(
@@ -312,23 +307,23 @@ class OidcService:
         name: str,
         roles: Optional[list[str]] = None,
         client_id: Optional[str] = None,
+        sid: str = "",
     ) -> Tuple[str, int]:
         hours = max(1, int(settings.OIDC_ACCESS_TOKEN_EXPIRE_HOURS or 12))
         expires_in = hours * 3600
         resolved_client_id = (client_id or settings.OIDC_CLIENT_ID or "librechat").strip()
-        min_iat = self.get_min_valid_iat(emp_no) or None
-        token = create_access_token(
-            {
-                "sub": emp_no,
-                "typ": "oidc_access",
-                "role": "employee",
-                "roles": list(roles) if roles else ["USER"],
-                "name": name or emp_no,
-                "client_id": resolved_client_id,
-            },
-            expires_delta=timedelta(hours=hours),
-            min_iat=min_iat,
-        )
+        claims: Dict[str, Any] = {
+            "sub": emp_no,
+            "typ": "oidc_access",
+            "role": "employee",
+            "roles": list(roles) if roles else ["USER"],
+            "name": name or emp_no,
+            "client_id": resolved_client_id,
+        }
+        clean_sid = (sid or "").strip()
+        if clean_sid:
+            claims["sid"] = clean_sid
+        token = create_access_token(claims, expires_delta=timedelta(hours=hours))
         return token, expires_in
 
     def verify_access_token(self, access_token: str, *, client_id: str) -> Optional[Dict[str, Any]]:
@@ -347,28 +342,16 @@ class OidcService:
         sub = str(payload.get("sub") or "").strip()
         if not sub:
             return None
-        if self.is_token_revoked(sub, payload.get("iat")):
+        if self.is_session_revoked(payload.get("sid")):
             return None
         return payload
-
-    def sign_refresh_token(self, *, emp_no: str, client_id: str, days: int = 7) -> str:
-        min_iat = self.get_min_valid_iat(emp_no) or None
-        return create_access_token(
-            {
-                "sub": emp_no,
-                "typ": "oidc_refresh",
-                "client_id": client_id,
-            },
-            expires_delta=timedelta(days=days),
-            min_iat=min_iat,
-        )
 
     def verify_proxy_token(self, token: str, *, client_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
         """校验内部代理传入的 OIDC Token，返回 (payload, reason_code)。
 
         支持：
-        - 本服务签发的 HS256 oidc_access（严格校验 typ/role/client_id/exp/注销水位线）
-        - 本服务签发的 RS256 id_token（严格验签/aud/exp/注销水位线，防部分分支误传 id_token）
+        - 本服务签发的 HS256 oidc_access（严格校验 typ/role/client_id/exp/sid 吊销表）
+        - 本服务签发的 RS256 id_token（严格验签/aud/exp/sid 吊销表，防部分分支误传 id_token）
         """
         raw = (token or "").strip()
         if not raw:
@@ -396,7 +379,7 @@ class OidcService:
                 or not sub
             ):
                 return None, "invalid_access_claims"
-            if self.is_token_revoked(sub, payload.get("iat")):
+            if self.is_session_revoked(payload.get("sid")):
                 return None, "revoked_session"
             return payload, "ok_access_token"
         except jwt.ExpiredSignatureError:
@@ -418,7 +401,7 @@ class OidcService:
             sub = str(payload.get("sub") or "").strip()
             if not sub:
                 return None, "invalid_signature"
-            if self.is_token_revoked(sub, payload.get("iat")):
+            if self.is_session_revoked(payload.get("sid")):
                 return None, "revoked_session"
             return payload, "ok_id_token"
         except jwt.ExpiredSignatureError:
@@ -426,7 +409,18 @@ class OidcService:
         except Exception:
             return None, "invalid_signature"
 
-    def verify_refresh_token(self, refresh_token: str, *, client_id: str) -> Optional[str]:
+    def sign_refresh_token(self, *, emp_no: str, client_id: str, days: int = 7, sid: str = "") -> str:
+        claims: Dict[str, Any] = {
+            "sub": emp_no,
+            "typ": "oidc_refresh",
+            "client_id": client_id,
+        }
+        clean_sid = (sid or "").strip()
+        if clean_sid:
+            claims["sid"] = clean_sid
+        return create_access_token(claims, expires_delta=timedelta(days=days))
+
+    def verify_refresh_token_claims(self, refresh_token: str, *, client_id: str) -> Optional[Dict[str, Any]]:
         if not refresh_token:
             return None
         payload = decode_access_token(refresh_token)
@@ -437,9 +431,15 @@ class OidcService:
         sub = str(payload.get("sub") or "").strip()
         if not sub:
             return None
-        if self.is_token_revoked(sub, payload.get("iat")):
+        if self.is_session_revoked(payload.get("sid")):
             return None
-        return sub
+        return payload
+
+    def verify_refresh_token(self, refresh_token: str, *, client_id: str) -> Optional[str]:
+        payload = self.verify_refresh_token_claims(refresh_token, client_id=client_id)
+        if not payload:
+            return None
+        return str(payload.get("sub") or "").strip() or None
 
     def reset_for_tests(self) -> None:
         with self._lock:
@@ -448,8 +448,9 @@ class OidcService:
             self._public_jwk = None
             self._kid = None
             self._codes.clear()
-            self._revocations_path = None
-            self._revocations.clear()
+            self._revoked_sids_path = None
+            self._revoked_sids_mtime_ns = None
+            self._revoked_sids.clear()
 
 
 oidc_service = OidcService()

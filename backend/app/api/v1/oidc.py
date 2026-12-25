@@ -53,18 +53,25 @@ def _extract_emp_jwt(request: Request) -> str:
     return ""
 
 
-def _resolve_active_employee_from_token(token: str, db: Session) -> Optional[Employee]:
+def _resolve_active_employee_and_sid(token: str, db: Session) -> tuple[Optional[Employee], str]:
     if not token:
-        return None
+        return None, ""
     payload = decode_access_token(token)
     if not payload or payload.get("role") != "employee":
-        return None
+        return None, ""
     sub = str(payload.get("sub") or "").strip()
     if not sub:
-        return None
-    if oidc_service.is_token_revoked(sub, payload.get("iat")):
-        return None
-    return db.query(Employee).filter(Employee.emp_no == sub, Employee.is_active.is_(True)).first()
+        return None, ""
+    sid = str(payload.get("sid") or "").strip()
+    if oidc_service.is_session_revoked(sid):
+        return None, ""
+    emp = db.query(Employee).filter(Employee.emp_no == sub, Employee.is_active.is_(True)).first()
+    return emp, sid
+
+
+def _resolve_active_employee_from_token(token: str, db: Session) -> Optional[Employee]:
+    emp, _sid = _resolve_active_employee_and_sid(token, db)
+    return emp
 
 
 def _resolve_safe_logout_redirect(post_logout_redirect_uri: str, state: str = "") -> str:
@@ -176,8 +183,9 @@ def authorize(
     if redirect_uri not in _get_allowed_redirect_uris():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="redirect_uri not allowed")
 
-    emp = _resolve_active_employee_from_token(_extract_emp_jwt(request), db)
-    if not emp:
+    emp, sid = _resolve_active_employee_and_sid(_extract_emp_jwt(request), db)
+    # 策略 A：若未登录或旧 Cookie 不含 sid，强制重新登录换发带 sid 的新会话（保证两端同步持有同一 sid）
+    if not emp or not sid:
         authorize_path = f"/api/v1/oidc/authorize?{request.url.query}" if request.url.query else "/api/v1/oidc/authorize"
         login_url = f"/?oidc_next={quote(authorize_path, safe='')}"
         return RedirectResponse(url=login_url, status_code=status.HTTP_302_FOUND)
@@ -189,6 +197,7 @@ def authorize(
         nonce=nonce,
         code_challenge=code_challenge,
         code_challenge_method=code_challenge_method,
+        sid=sid,
     )
     params = {"code": code}
     if state:
@@ -230,9 +239,11 @@ async def token(
 
     if grant_type == "refresh_token":
         raw_rt = str(data.get("refresh_token") or "").strip()
-        emp_no = oidc_service.verify_refresh_token(raw_rt, client_id=client_id)
-        if not emp_no:
+        rt_claims = oidc_service.verify_refresh_token_claims(raw_rt, client_id=client_id)
+        if not rt_claims:
             return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "invalid_grant"})
+        emp_no = str(rt_claims.get("sub") or "").strip()
+        sid = str(rt_claims.get("sid") or "").strip()
         emp = db.query(Employee).filter(
             Employee.emp_no == emp_no,
             Employee.is_active.is_(True),
@@ -246,16 +257,19 @@ async def token(
             client_id=client_id,
             issuer=issuer,
             roles=roles,
+            sid=sid,
         )
         access_token, expires_in = oidc_service.sign_access_token(
             emp_no=emp.emp_no,
             name=emp.name,
             roles=roles,
             client_id=client_id,
+            sid=sid,
         )
         refresh_token = oidc_service.sign_refresh_token(
             emp_no=emp.emp_no,
             client_id=client_id,
+            sid=sid,
         )
         return {
             "access_token": access_token,
@@ -295,6 +309,7 @@ async def token(
         return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"error": "invalid_grant"})
 
     roles = _resolve_oidc_roles(emp.emp_no, db)
+    sid = str(record.get("sid") or "").strip()
     id_token = oidc_service.sign_id_token(
         emp_no=emp.emp_no,
         name=emp.name,
@@ -302,16 +317,19 @@ async def token(
         issuer=issuer,
         nonce=record.get("nonce", ""),
         roles=roles,
+        sid=sid,
     )
     access_token, expires_in = oidc_service.sign_access_token(
         emp_no=emp.emp_no,
         name=emp.name,
         roles=roles,
         client_id=client_id,
+        sid=sid,
     )
     refresh_token = oidc_service.sign_refresh_token(
         emp_no=emp.emp_no,
         client_id=client_id,
+        sid=sid,
     )
     return {
         "access_token": access_token,
@@ -355,15 +373,17 @@ def end_session(
     _require_enabled()
     del client_id
     cleared_emp_no = ""
+    cleared_sid = ""
     cookie_jwt = (request.cookies.get("rgone_emp_session") or "").strip()
     if cookie_jwt:
         payload = decode_access_token(cookie_jwt)
         if payload and payload.get("role") == "employee":
             cleared_emp_no = str(payload.get("sub") or "").strip()
-    if not cleared_emp_no and id_token_hint:
-        cleared_emp_no = oidc_service.extract_emp_no_from_id_token_hint(id_token_hint) or ""
-    if cleared_emp_no:
-        oidc_service.revoke_employee(cleared_emp_no)
+            cleared_sid = str(payload.get("sid") or "").strip()
+    if not cleared_sid and id_token_hint:
+        cleared_sid = oidc_service.extract_sid_from_id_token_hint(id_token_hint) or ""
+    if cleared_sid:
+        oidc_service.revoke_session(cleared_sid)
 
     target_url = _resolve_safe_logout_redirect(post_logout_redirect_uri, state=state)
     safe_target_js = json.dumps(target_url).replace("</", "<\\/")

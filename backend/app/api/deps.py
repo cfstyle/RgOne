@@ -63,7 +63,7 @@ async def get_current_employee(
             detail="无效凭证载荷",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    if oidc_service.is_token_revoked(str(emp_no), payload.get("iat")):
+    if oidc_service.is_session_revoked(payload.get("sid")):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="登录会话已注销，请重新登录",
@@ -101,7 +101,7 @@ async def get_optional_employee(
     emp_no = payload.get("sub")
     if not emp_no:
         return None
-    if oidc_service.is_token_revoked(str(emp_no), payload.get("iat")):
+    if oidc_service.is_session_revoked(payload.get("sid")):
         return None
     return (
         db.query(Employee)
