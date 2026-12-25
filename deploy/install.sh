@@ -162,10 +162,10 @@ sync_librechat_bundle() {
         lc_running="$(docker ps --format '{{.Names}}' | grep -E 'librechat-librechat-1$|^librechat$' | head -n1 || true)"
         if [[ -n "$lc_running" ]]; then
             printf '==> [ONECHAT] Detected running container %s, validating and recreating librechat...\n' "$lc_running"
-            if (cd -- "$target_dir" && bash ./setup.sh --check-only); then
+            if (cd -- "$target_dir" && bash ./setup.sh); then
                 (cd -- "$target_dir" && "${compose[@]}" -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat)
             else
-                echo "WARNING: OneChat setup.sh --check-only reported issues; skipped automatic restart." >&2
+                echo "WARNING: OneChat setup.sh reported issues; skipped automatic restart." >&2
             fi
         fi
     fi
