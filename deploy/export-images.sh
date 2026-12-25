@@ -133,12 +133,28 @@ for component in "${components[@]}"; do
                 DOCKER_BUILDKIT=0 DOCKER_DEFAULT_PLATFORM= docker build \
                     "${build_args[@]}" --tag "$image" .
             fi
-            mkdir -p -- "$payload/verdaccio"
+            mkdir -p -- "$payload/verdaccio" "$payload/librechat/assets"
             cp -- compose.yaml .env.docker.example deploy/nginx.conf.template docs/DEPLOYMENT.md deploy/backup-sqlite.sh "$payload/"
             cp -- deploy/verdaccio/config.yaml "$payload/verdaccio/config.yaml"
+            # 仅打包受版本控制的 OneChat 模板与品牌静态资源，严禁打入 .env.librechat 或临时 patches/
+            cp -- deploy/librechat/librechat.yaml \
+                deploy/librechat/compose.librechat.yaml \
+                deploy/librechat/setup.sh \
+                deploy/librechat/.env.librechat.example \
+                deploy/librechat/README.md \
+                "$payload/librechat/"
+            cp -- deploy/librechat/assets/onechat-logo.svg \
+                deploy/librechat/assets/favicon-16x16.png \
+                deploy/librechat/assets/favicon-32x32.png \
+                deploy/librechat/assets/apple-touch-icon-180x180.png \
+                "$payload/librechat/assets/"
             printf '\nRGONE_PYTHON_IMAGE=%s\nRGONE_NGINX_IMAGE=%s\nRGONE_VERDACCIO_IMAGE=%s\n' \
                 "$python_image" "$nginx_image" "$verdaccio_image" >> "$payload/.env.docker.example"
-            package_files+=(compose.yaml .env.docker.example nginx.conf.template DEPLOYMENT.md backup-sqlite.sh verdaccio/config.yaml)
+            package_files+=(
+                compose.yaml .env.docker.example nginx.conf.template DEPLOYMENT.md backup-sqlite.sh verdaccio/config.yaml
+                librechat/librechat.yaml librechat/compose.librechat.yaml librechat/setup.sh librechat/.env.librechat.example librechat/README.md
+                librechat/assets/onechat-logo.svg librechat/assets/favicon-16x16.png librechat/assets/favicon-32x32.png librechat/assets/apple-touch-icon-180x180.png
+            )
             if [[ "$mode" == app ]]; then
                 cp -- deploy/install.sh "$payload/"
                 package_files+=(install.sh)

@@ -79,7 +79,7 @@ sed -i 's/\r$//' setup.sh
 bash setup.sh
 ```
 
-> **提示**：首次在 `rwpt` 部署时，请核对 LibreChat v0.8.7 镜像内 `.env.example` 中 Logo 变量名（`APP_LOGO_URL` / `APP_LOGO_DARK_URL` / `APP_ICON_URL`）是否与本模板一致。
+> **提示**：登录页与站内主 Logo 通过 `compose.librechat.yaml` 直接只读覆写 `/app/client/dist/assets/logo.svg:ro` 生效（无需重打镜像）；更新后需强刷浏览器清缓存。
 
 如需单独复检配置：
 
@@ -130,3 +130,31 @@ docker-compose -f compose.librechat.yaml --env-file .env.librechat --profile rag
 | `Blocked redirect to private/reserved address: .../mcp/` | ACH `/mcp` 返回 307 跳 `/mcp/` 被 SSRF 拦 | `librechat.yaml` URL 固定带末尾斜杠 `/mcp/` |
 | `mongo:7` 找不到镜像 | 离线包导出的是 `mongo:7.0` | `setup.sh` 固定写 `LIBRECHAT_MONGO_IMAGE=mongo:7.0` |
 | 反复登录触发 5 分钟限流 | LibreChat 内存登录限流 | `docker restart librechat-librechat-1` 立即清零 |
+
+---
+
+## 8. LibreChat 版本升级指南
+
+本部署方案坚持“零魔改镜像”，95% 的定制位于外部（`RgOne` OIDC、`rgone-nginx-1:8089`、`librechat.yaml`、`.env.librechat`），真正只读挂载覆写进 LibreChat 容器的**仅有 2 处**：
+
+1. **`patches/openidStrategy.js`**：纯内网 HTTP OIDC 必需的 1 行补丁（`execute: [client.allowInsecureRequests]`）。**二期全站切换 HTTPS 后可直接移除该挂载与补丁文件。**
+2. **`assets/onechat-logo.svg`**：只读覆写 `/app/client/dist/assets/logo.svg:ro` 替换原生 Logo。
+
+### 升级步骤
+
+1. **外网导出并内网导入新版镜像**：按第 1～2 节重新导出并执行 `import.sh`。
+2. **自动重打 OIDC 补丁与自检**：
+   ```bash
+   cd /home/projects/librechat
+   bash setup.sh
+   ```
+   `setup.sh` 会自动比对 `patches/.openidStrategy.image_id` 与新镜像 ID：发现镜像已更新时自动从新镜像重新提取并注入 `allowInsecureRequests`（若新版重构了 `openidStrategy.js` 导致匹配失败，脚本会立即报错终止，防止把旧版 JS 挂进新版容器）。
+3. **核对配置兼容性**：
+   - 对照新版 LibreChat Changelog 检查 `librechat.yaml` 的 `version`、`tokenConfig`、`modelSpecs`、`mcpSettings.allowedAddresses` 是否存在破坏性变更；
+   - 确认新镜像内 `/app/client/dist/assets/logo.svg` 路径未变更；
+   - 若新版已修复 Issue `#13861`（Agent 模式 OIDC header 占位符），可按需对开发者角色放开 `agents` 功能。
+4. **重建容器并验收**：
+   ```bash
+   docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat
+   ```
+   完成后按第 6 节核心链路抽检一次即可。

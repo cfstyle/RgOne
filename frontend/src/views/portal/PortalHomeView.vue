@@ -12,14 +12,15 @@ import {
   Maximize2,
   Network,
   Play,
-  Puzzle,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
   Volume2,
   VolumeX,
 } from 'lucide-vue-next'
 import { MdButton, MdCard } from '@/components/m3'
 import { api } from '@/api'
+import { useOneChat } from '@/composables/useOneChat'
 
 interface HeroVideoData {
   id: number
@@ -29,6 +30,7 @@ interface HeroVideoData {
 }
 
 const router = useRouter()
+const { launchOneChat } = useOneChat()
 const heroVideo = ref<HeroVideoData | null>(null)
 const videoLoading = ref(true)
 const isMuted = ref(true)
@@ -74,22 +76,22 @@ async function enterFullscreen() {
 
 const capabilityCards = [
   {
-    icon: LayoutGrid,
-    title: 'One 工作台与业务磁贴',
-    desc: '沉淀高频分析指令与提示词模板，全行经验一键共享、开箱即用。',
-    to: '/workspace',
+    icon: Sparkles,
+    title: 'OneChat 网页对话',
+    desc: '零安装免配置，默认挂载全行大模型与个人 MCP 能力，打开浏览器即刻使用。',
+    action: () => launchOneChat(),
   },
   {
     icon: Blocks,
     title: 'MCP 能力中心',
-    desc: '星环 DAAS、如E查图谱、TICM 资金、制度职责、OA 与小秘书按需装配。',
+    desc: '星环 DAAS、如E查图谱、TICM 资金、办公文档与图表等按需装配，OneChat 与桌面端同步生效。',
     to: '/capabilities',
   },
   {
-    icon: Puzzle,
-    title: '客户端插件生态',
-    desc: '工作台内嵌于 DeepSeek Harness，内置 ECharts 图表、企业图谱与股权穿透树。',
-    to: '/plugins',
+    icon: LayoutGrid,
+    title: 'One 工作台与业务磁贴',
+    desc: '沉淀高频分析指令与提示词模板，全行经验一键共享、开箱即用。',
+    to: '/workspace',
   },
 ]
 
@@ -147,14 +149,17 @@ onMounted(() => {
       <div class="hero-header">
         <h1 class="hero-title">One 工作台 · 让业务与数据开口说话</h1>
         <div class="hero-actions">
-          <MdButton variant="filled" @click="router.push('/quickstart')">
-            <span>立即快速上手</span>
+          <MdButton variant="filled" @click="launchOneChat">
+            <span>打开 OneChat 对话</span>
             <template #trailingIcon><ArrowRight :size="16" /></template>
           </MdButton>
           <MdButton variant="outlined" @click="router.push('/capabilities')">
-            <span>进入能力中心</span>
+            <span>装配 MCP 能力</span>
           </MdButton>
         </div>
+        <button type="button" class="hero-dsh-link" @click="router.push('/quickstart')">
+          <span>使用桌面端（DeepSeek Harness）？前往快速上手 →</span>
+        </button>
       </div>
 
       <div class="hero-video-container">
@@ -215,7 +220,7 @@ onMounted(() => {
           variant="outlined"
           clickable
           class="m3-flat-card"
-          @click="router.push(card.to)"
+          @click="card.action ? card.action() : card.to && router.push(card.to)"
         >
           <div class="card-icon-neutral">
             <component :is="card.icon" :size="20" />
@@ -332,6 +337,21 @@ onMounted(() => {
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
+}
+
+.hero-dsh-link {
+  background: transparent;
+  border: none;
+  padding: 2px 6px;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.hero-dsh-link:hover {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
 }
 
 .hero-video-container {

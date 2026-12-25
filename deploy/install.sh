@@ -100,7 +100,7 @@ upgrade_compose_and_nginx_if_legacy() {
         fi
         cp -- "$src_dir/nginx.conf.template" nginx.conf.template
         NGINX_UPGRADED=1
-    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template || ! grep -q 'auth_resolve_sk' nginx.conf.template; then
+    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template || ! grep -q 'auth_resolve_sk' nginx.conf.template || ! grep -q '/mcp-artifacts/' nginx.conf.template; then
         backup_nginx="nginx.conf.template.bak.${stamp}"
         while [[ -e "$backup_nginx" ]]; do
             backup_nginx="nginx.conf.template.bak.${stamp}.$$"
@@ -109,6 +109,65 @@ upgrade_compose_and_nginx_if_legacy() {
         cp -- "$src_dir/nginx.conf.template" nginx.conf.template
         NGINX_UPGRADED=1
         printf '==> [UPGRADE] Backed up legacy nginx.conf.template -> %s (replaced with new version)\n' "$backup_nginx"
+    fi
+}
+
+sync_librechat_bundle() {
+    local src_dir="$1"
+    local stamp="$2"
+    if [[ ! -d "$src_dir/librechat" ]]; then
+        return 0
+    fi
+    local target_dir=""
+    if [[ -n "${LIBRECHAT_DEPLOY_DIR:-}" ]]; then
+        target_dir="$LIBRECHAT_DEPLOY_DIR"
+    else
+        local candidate
+        for candidate in "$PWD/../librechat" "/opt/librechat" "$PWD/librechat"; do
+            if [[ -f "$candidate/.env.librechat" ]]; then
+                target_dir="$candidate"
+                break
+            fi
+        done
+        if [[ -z "$target_dir" ]]; then
+            target_dir="$PWD/librechat"
+        fi
+    fi
+    mkdir -p -- "$target_dir/assets"
+    local cfg_file backup_file
+    for cfg_file in librechat.yaml compose.librechat.yaml; do
+        if [[ -f "$target_dir/$cfg_file" && -f "$src_dir/librechat/$cfg_file" ]] &&
+            ! cmp -s "$target_dir/$cfg_file" "$src_dir/librechat/$cfg_file"; then
+            backup_file="$target_dir/${cfg_file}.bak.${stamp}"
+            cp -p -- "$target_dir/$cfg_file" "$backup_file"
+            printf '==> [ONECHAT] Backed up %s -> %s\n' "$cfg_file" "$backup_file"
+        fi
+    done
+    for cfg_file in librechat.yaml compose.librechat.yaml setup.sh .env.librechat.example README.md; do
+        if [[ -f "$src_dir/librechat/$cfg_file" ]]; then
+            cp -- "$src_dir/librechat/$cfg_file" "$target_dir/$cfg_file"
+        fi
+    done
+    if [[ -d "$src_dir/librechat/assets" ]]; then
+        cp -f -- "$src_dir/librechat/assets/"* "$target_dir/assets/"
+    fi
+    if [[ -f "$target_dir/setup.sh" ]]; then
+        sed -i 's/\r$//' "$target_dir/setup.sh"
+        chmod +x "$target_dir/setup.sh"
+    fi
+    printf '==> [ONECHAT] Synced librechat bundle to %s (.env.librechat preserved)\n' "$target_dir"
+
+    if [[ -f "$target_dir/.env.librechat" && "${LIBRECHAT_AUTO_RESTART:-1}" != "0" ]]; then
+        local lc_running
+        lc_running="$(docker ps --format '{{.Names}}' | grep -E 'librechat-librechat-1$|^librechat$' | head -n1 || true)"
+        if [[ -n "$lc_running" ]]; then
+            printf '==> [ONECHAT] Detected running container %s, validating and recreating librechat...\n' "$lc_running"
+            if (cd -- "$target_dir" && bash ./setup.sh --check-only); then
+                (cd -- "$target_dir" && "${compose[@]}" -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat)
+            else
+                echo "WARNING: OneChat setup.sh --check-only reported issues; skipped automatic restart." >&2
+            fi
+        fi
     fi
 }
 
@@ -211,6 +270,7 @@ if [[ "${1:-}" == app ]]; then
     "${compose[@]}" stop backend
     backup_rgone_db "$upgrade_stamp"
     start_and_check --force-recreate "${recreate_services[@]}"
+    sync_librechat_bundle "$stage/app" "$upgrade_stamp"
     echo "RgOne application updated. Published address:"
     "${compose[@]}" port nginx 80
     exit 0
@@ -439,6 +499,7 @@ with open(\"/app/data/verdaccio/storage/htpasswd\", \"w\", encoding=\"utf-8\") a
     echo "Initialized Verdaccio htpasswd for configured publisher account."
 fi
 start_and_check
+sync_librechat_bundle "incoming/app" "$upgrade_stamp"
 
 echo "RgOne installed. Published address:"
 "${compose[@]}" port nginx 80

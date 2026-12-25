@@ -164,16 +164,21 @@ class OidcService:
         issuer: str,
         nonce: str = "",
         roles: Optional[list[str]] = None,
-        expires_seconds: int = 3600,
+        expires_seconds: Optional[int] = None,
     ) -> str:
         private_pem, _jwk, kid = self._ensure_keypair()
         now = datetime.now(timezone.utc)
+        ttl_seconds = (
+            int(expires_seconds)
+            if expires_seconds is not None
+            else max(1, int(settings.OIDC_ACCESS_TOKEN_EXPIRE_HOURS or 12)) * 3600
+        )
         claims: Dict[str, Any] = {
             "iss": issuer,
             "sub": emp_no,
             "aud": client_id,
             "iat": int(now.timestamp()),
-            "exp": int((now + timedelta(seconds=expires_seconds)).timestamp()),
+            "exp": int((now + timedelta(seconds=ttl_seconds)).timestamp()),
             "preferred_username": emp_no,
             "name": name or emp_no,
             "email": f"{emp_no}@rgrcb.local",

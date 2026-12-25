@@ -28,6 +28,7 @@ services:
     env_file:
       - .env
     environment:
+      TZ: "Asia/Shanghai"
       APP_ENV: "${APP_ENV:-production}"
       MOCK_NEW_API: "false"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -89,6 +90,8 @@ services:
     image: "${RGONE_NGINX_IMAGE:-nginx:1.28-alpine}"
     pull_policy: never
     restart: unless-stopped
+    environment:
+      TZ: "Asia/Shanghai"
     depends_on:
       backend:
         condition: service_healthy

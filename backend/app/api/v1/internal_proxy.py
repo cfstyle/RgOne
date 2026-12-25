@@ -114,8 +114,15 @@ async def resolve_sk(
     _verify_proxy_secret(x_internal_proxy_secret)
 
     bearer = _extract_bearer(authorization)
+    if not bearer:
+        logger.warning("resolve-sk result=denied_401 reason=missing_bearer")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_token")
+    if "{{" in bearer or "}}" in bearer:
+        logger.warning("resolve-sk result=denied_401 reason=unexpanded_placeholder")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_token")
     payload = oidc_service.verify_access_token(bearer, client_id=settings.OIDC_CLIENT_ID)
     if not payload:
+        logger.warning("resolve-sk result=denied_401 reason=invalid_or_expired_token")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_token")
 
     emp_no = str(payload.get("sub") or "").strip()

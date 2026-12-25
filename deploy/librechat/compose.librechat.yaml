@@ -23,6 +23,9 @@ services:
       - ./librechat.yaml:/app/librechat.yaml:ro
       - ./patches/openidStrategy.js:/app/api/strategies/openidStrategy.js:ro
       - ./assets/onechat-logo.svg:/app/client/dist/assets/logo.svg:ro
+      - ./assets/favicon-16x16.png:/app/client/dist/assets/favicon-16x16.png:ro
+      - ./assets/favicon-32x32.png:/app/client/dist/assets/favicon-32x32.png:ro
+      - ./assets/apple-touch-icon-180x180.png:/app/client/dist/assets/apple-touch-icon-180x180.png:ro
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/uploads:/app/uploads"
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/images:/app/client/public/images"
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/logs:/app/api/logs"

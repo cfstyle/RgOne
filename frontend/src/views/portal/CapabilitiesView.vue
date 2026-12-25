@@ -40,6 +40,7 @@ import MdSwitch from '@/components/m3/MdSwitch.vue'
 import McpApplyModal from '@/components/mcp/McpApplyModal.vue'
 import McpQuickstartGuide from '@/components/mcp/McpQuickstartGuide.vue'
 import { useToast } from '@/composables/useToast'
+import { useOneChat } from '@/composables/useOneChat'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
 import { buildMcpPatchSnippet } from '@/utils/cordisPatch'
@@ -77,6 +78,7 @@ import {
 } from './mcpStatus'
 
 const toast = useToast()
+const { launchOneChat } = useOneChat()
 const authStore = useAuthStore()
 const router = useRouter()
 
@@ -836,7 +838,7 @@ async function handleToggleServiceEnabled(serviceId: string, enabled: boolean) {
     }
     const serviceName = cap?.name || myItem?.service_name || '该服务'
     toast.success(
-      `已${res.user_enabled ? '开启' : '关闭'}「${serviceName}」，服务端立即生效；刷新 DSH 对话工具列表请重启客户端`
+      `已${res.user_enabled ? '开启' : '关闭'}「${serviceName}」，权限已生效，在 OneChat 刷新或新建对话即可使用`
     )
   } catch (err: unknown) {
     toast.error(getMcpErrorMessage(err, '更新装配开关失败'))
@@ -984,7 +986,7 @@ onBeforeUnmount(() => {
       <div class="capabilities-compact-header">
         <div class="compact-header-main">
           <h1 class="compact-header-title">能力中心</h1>
-          <p class="compact-header-desc">开启所需业务能力，重启 DeepSeek Harness 后即可在对话中调用</p>
+          <p class="compact-header-desc">开启所需业务能力，OneChat 刷新对话或重启 DSH 后即可调用</p>
         </div>
         <div class="compact-header-stats">
           <span class="compact-stat-pill">
@@ -997,6 +999,18 @@ onBeforeUnmount(() => {
             <strong>{{ loadingOverview ? '—' : overview?.total_calls ?? 0 }}</strong> 次调用
           </span>
         </div>
+      </div>
+
+      <!-- OneChat 实时联动提示条 -->
+      <div class="onechat-sync-banner">
+        <div class="onechat-sync-text">
+          <Info :size="15" class="onechat-sync-icon" />
+          <span>在此启用或获批的 MCP 能力将实时同步到 OneChat 权限；开关变更后，在 OneChat 刷新页面或新建对话即可调用最新工具。</span>
+        </div>
+        <button type="button" class="onechat-sync-btn" @click="launchOneChat">
+          <span>打开 OneChat 体验</span>
+          <ArrowRight :size="14" />
+        </button>
       </div>
 
       <!-- 筛选栏 -->
@@ -2239,6 +2253,52 @@ onBeforeUnmount(() => {
 .mini-bar-day {
   font-size: 10px;
   color: var(--md-sys-color-on-surface-variant);
+}
+
+.onechat-sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background-color: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.onechat-sync-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.onechat-sync-icon {
+  color: var(--md-sys-color-primary);
+  flex-shrink: 0;
+}
+
+.onechat-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-primary-container));
+  color: var(--md-sys-color-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.onechat-sync-btn:hover {
+  background-color: color-mix(in srgb, var(--md-sys-color-primary) 20%, var(--md-sys-color-primary-container));
 }
 
 .discovery-filter-bar {

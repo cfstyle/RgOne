@@ -5,23 +5,31 @@ fi
 set -euo pipefail
 
 usage() {
-    echo "Usage: bash deploy/librechat/export-librechat-images.sh [all|core] [linux/amd64|linux/arm64]"
+    echo "Usage: bash deploy/librechat/export-librechat-images.sh [all|core] [linux/amd64|linux/arm64] [--with-rag]"
 }
 
-mode="${1:-all}"
+with_rag=0
+pos_args=()
+for arg in "$@"; do
+    case "$arg" in
+        --with-rag) with_rag=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) pos_args+=("$arg") ;;
+    esac
+done
+mode="${pos_args[0]:-all}"
 case "$mode" in
-    -h|--help) usage; exit 0 ;;
     all|core) ;;
     *) usage >&2; exit 2 ;;
 esac
 
-platform="${2:-linux/amd64}"
+platform="${pos_args[1]:-linux/amd64}"
 case "$platform" in
     linux/amd64|linux/arm64) ;;
     *) usage >&2; exit 2 ;;
 esac
 
-if (( $# > 2 )); then
+if (( ${#pos_args[@]} > 2 )); then
     usage >&2
     exit 2
 fi
@@ -37,6 +45,8 @@ LIBRECHAT_PGVECTOR_IMAGE="${LIBRECHAT_PGVECTOR_IMAGE:-pgvector/pgvector:0.8.0-pg
 images=("$LIBRECHAT_IMAGE" "$LIBRECHAT_MONGO_IMAGE")
 if [[ "$mode" == "all" ]]; then
     images+=("$LIBRECHAT_MEILI_IMAGE" "$LIBRECHAT_RAG_IMAGE" "$LIBRECHAT_PGVECTOR_IMAGE")
+elif (( with_rag == 1 )); then
+    images+=("$LIBRECHAT_RAG_IMAGE" "$LIBRECHAT_PGVECTOR_IMAGE")
 fi
 
 cd -- "$(dirname "${BASH_SOURCE[0]}")/../.."

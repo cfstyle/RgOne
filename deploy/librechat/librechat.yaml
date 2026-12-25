@@ -59,20 +59,41 @@ modelSpecs:
   addedEndpoints:
     - "行内大模型"
   list:
-    - name: "onechat-default"
+    - name: "qwen37-vl-thinking"
       label: "Qwen3.7-Plus-VL-Thinking"
-      description: "行内默认主力模型，已自动接入 One 能力中心（OA、企业画像、图表等）"
+      description: "主力思考与多模态模型（1M 上下文，默认接入 One Hub）"
       default: true
-      showOnLanding: true
+      showOnLanding: false
       mcpServers:
         - "ach"
       preset:
         endpoint: "行内大模型"
         model: "Qwen3.7-Plus-VL-Thinking-INT8"
+        modelLabel: "Qwen3.7-Plus-VL-Thinking"
+    - name: "deepseek-v4-flash"
+      label: "DeepSeek-V4-Flash"
+      description: "高速通用与问答模型（1M 上下文，默认接入 One Hub）"
+      showOnLanding: false
+      mcpServers:
+        - "ach"
+      preset:
+        endpoint: "行内大模型"
+        model: "DeepSeek-V4-Flash-0731-INT8"
+        modelLabel: "DeepSeek-V4-Flash"
+    - name: "qwen38-27b"
+      label: "Qwen3.8-27B"
+      description: "轻量快速响应模型（1M 上下文，默认接入 One Hub）"
+      showOnLanding: false
+      mcpServers:
+        - "ach"
+      preset:
+        endpoint: "行内大模型"
+        model: "Qwen3.8-27B-BF16"
+        modelLabel: "Qwen3.8-27B"
 
 mcpServers:
   ach:
-    title: "One 能力中心"
+    title: "One Hub"
     type: streamable-http
     # 注意：LibreChat 0.8.4+ 不再在 MCP url 中展开 ${ENV_VAR}，且 ACH /mcp 无尾斜杠会 307 重定向被 SSRF 拦截，
     # 因此此处必须使用字面量完整路径（带末尾 /）。
@@ -81,6 +102,7 @@ mcpServers:
     requiresOAuth: false
     headers:
       Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
+      X-Hub-Client: "onechat"
     requestHeaders:
       X-Hub-Conversation-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"
 

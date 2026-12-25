@@ -16,21 +16,55 @@ import {
   Puzzle,
   MessageSquarePlus,
   History,
+  Sparkles,
+  ExternalLink,
+  ChevronDown,
+  Monitor,
 } from 'lucide-vue-next'
 import { useThemeStore } from '@/stores/theme'
 import { useAuthStore } from '@/stores/auth'
+import { useOneChat } from '@/composables/useOneChat'
 import { PLATFORM_CURRENT_VERSION } from '@/constants/platformReleases'
 import LoginModal from '@/components/LoginModal.vue'
 import FeedbackModal from '@/components/FeedbackModal.vue'
+import OneChatBrowserGuardModal from '@/components/OneChatBrowserGuardModal.vue'
 import OneLogo from '@/components/OneLogo.vue'
 
 const route = useRoute()
 const router = useRouter()
 const themeStore = useThemeStore()
 const authStore = useAuthStore()
+const { launchOneChat } = useOneChat()
 
 const showFeedbackModal = ref(false)
 const hasUnseenRelease = ref(false)
+const dshMenuOpen = ref(false)
+const dshMenuRef = ref<HTMLElement | null>(null)
+const dshPanelStyle = ref<Record<string, string>>({})
+
+function toggleDshMenu() {
+  dshMenuOpen.value = !dshMenuOpen.value
+  if (dshMenuOpen.value && dshMenuRef.value) {
+    const rect = dshMenuRef.value.getBoundingClientRect()
+    const rightOffset = Math.max(12, window.innerWidth - rect.right)
+    dshPanelStyle.value = {
+      top: `${rect.bottom + 6}px`,
+      right: `${rightOffset}px`,
+    }
+  }
+}
+
+function handleDocumentClick(event: MouseEvent) {
+  if (!dshMenuOpen.value || !dshMenuRef.value) return
+  if (!dshMenuRef.value.contains(event.target as Node)) {
+    dshMenuOpen.value = false
+  }
+}
+
+function goDshRoute(path: string) {
+  dshMenuOpen.value = false
+  void router.push(path)
+}
 
 function syncReleaseSeenState() {
   try {
@@ -49,14 +83,20 @@ function openFeedback() {
 }
 
 const navItems = [
-  { label: '首页', path: '/', icon: Home },
-  { label: '快速上手', path: '/quickstart', icon: Compass },
   { label: '能力中心 (MCP)', path: '/capabilities', icon: Blocks },
-  { label: '插件市场', path: '/plugins', icon: Puzzle },
   { label: '我的工作台', path: '/workspace', icon: LayoutDashboard },
   { label: '下载中心', path: '/downloads', icon: Download },
   { label: '案例广场', path: '/articles', icon: BookOpen },
 ]
+
+const dshSubItems = [
+  { label: '快速上手', path: '/quickstart', icon: Compass },
+  { label: '插件市场', path: '/plugins', icon: Puzzle },
+]
+
+function isDshActive(): boolean {
+  return route.path === '/quickstart' || route.path === '/plugins'
+}
 
 function handleNavClick(path: string) {
   router.push(path)
@@ -75,6 +115,7 @@ onMounted(() => {
   syncReleaseSeenState()
   window.addEventListener('rgone:open-login', handleGlobalOpenLogin)
   window.addEventListener('rgone:release-seen', syncReleaseSeenState)
+  document.addEventListener('click', handleDocumentClick)
   const oidcNext = typeof route.query.oidc_next === 'string' ? route.query.oidc_next : ''
   if (oidcNext.startsWith('/api/v1/oidc/authorize') && !/[\r\n\\]/.test(oidcNext)) {
     openLogin('employee')
@@ -84,6 +125,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('rgone:open-login', handleGlobalOpenLogin)
   window.removeEventListener('rgone:release-seen', syncReleaseSeenState)
+  document.removeEventListener('click', handleDocumentClick)
 })
 </script>
 
@@ -106,6 +148,28 @@ onBeforeUnmount(() => {
         <!-- 导航菜单 -->
         <nav class="nav-links">
           <button
+            type="button"
+            class="nav-tab md-state-layer"
+            :class="{ active: route.path === '/' }"
+            title="首页"
+            @click="handleNavClick('/')"
+          >
+            <Home :size="16" />
+            <span>首页</span>
+          </button>
+
+          <button
+            type="button"
+            class="nav-tab nav-onechat-pill md-state-layer"
+            title="打开 OneChat 网页对话"
+            @click="launchOneChat"
+          >
+            <Sparkles :size="15" />
+            <span>OneChat</span>
+            <ExternalLink :size="12" class="nav-ext-icon" />
+          </button>
+
+          <button
             v-for="item in navItems"
             :key="item.path"
             type="button"
@@ -117,6 +181,35 @@ onBeforeUnmount(() => {
             <component :is="item.icon" :size="16" />
             <span>{{ item.label }}</span>
           </button>
+
+          <div ref="dshMenuRef" class="nav-dropdown">
+            <button
+              type="button"
+              class="nav-tab md-state-layer"
+              :class="{ active: isDshActive() || dshMenuOpen }"
+              title="桌面端 (DSH)"
+              @click.stop="toggleDshMenu"
+            >
+              <Monitor :size="16" />
+              <span>桌面端 (DSH)</span>
+              <ChevronDown :size="14" class="nav-chevron" :class="{ rotated: dshMenuOpen }" />
+            </button>
+            <Teleport to="body">
+              <div v-if="dshMenuOpen" class="nav-dropdown-panel" :style="dshPanelStyle">
+                <button
+                  v-for="sub in dshSubItems"
+                  :key="sub.path"
+                  type="button"
+                  class="nav-dropdown-item"
+                  :class="{ active: route.path === sub.path }"
+                  @click="goDshRoute(sub.path)"
+                >
+                  <component :is="sub.icon" :size="15" />
+                  <span>{{ sub.label }}</span>
+                </button>
+              </div>
+            </Teleport>
+          </div>
         </nav>
 
         <!-- 右侧操作栏 -->
@@ -239,6 +332,7 @@ onBeforeUnmount(() => {
       v-model="showFeedbackModal"
       :page-context="route.fullPath"
     />
+    <OneChatBrowserGuardModal />
   </div>
 </template>
 
@@ -357,6 +451,70 @@ onBeforeUnmount(() => {
   background-color: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-surface);
   font-weight: 600;
+}
+
+.nav-onechat-pill {
+  background-color: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-primary-container));
+  color: var(--md-sys-color-primary);
+  font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent);
+}
+
+.nav-onechat-pill:hover {
+  background-color: color-mix(in srgb, var(--md-sys-color-primary) 20%, var(--md-sys-color-primary-container));
+  color: var(--md-sys-color-primary);
+}
+
+.nav-ext-icon {
+  opacity: 0.72;
+}
+
+.nav-dropdown {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.nav-chevron {
+  transition: transform 0.18s ease;
+}
+
+.nav-chevron.rotated {
+  transform: rotate(180deg);
+}
+
+.nav-dropdown-panel {
+  position: fixed;
+  top: 58px;
+  z-index: 200;
+  min-width: 156px;
+  padding: 6px;
+  border-radius: 12px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.nav-dropdown-item:hover,
+.nav-dropdown-item.active {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-surface);
 }
 
 .header-actions {

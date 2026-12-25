@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   Download,
   Layers,
@@ -9,6 +10,8 @@ import {
   Check,
   Copy,
   Sparkles,
+  AlertTriangle,
+  X,
 } from 'lucide-vue-next'
 import { api } from '@/api'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -29,10 +32,12 @@ interface DownloadFileItem {
   is_recommended?: boolean
 }
 
+const route = useRoute()
 const activeCategory = ref<string>('')
 const files = ref<DownloadFileItem[]>([])
 const loading = ref(false)
 const copiedSha = ref<string>('')
+const chromeBannerDismissed = ref(false)
 
 const categories = [
   { label: '全部资料', val: '' },
@@ -42,6 +47,18 @@ const categories = [
   { label: '插件工具', val: 'plugin' },
   { label: '其他文件', val: 'other' },
 ]
+
+const validCategoryValues = new Set(categories.map((c) => c.val))
+
+const showChromeHighlight = computed(
+  () => !chromeBannerDismissed.value && String(route.query.highlight || '').toLowerCase() === 'chrome'
+)
+
+function isChromeRecommended(item: DownloadFileItem): boolean {
+  if (String(route.query.highlight || '').toLowerCase() !== 'chrome') return false
+  const haystack = `${item.title || ''} ${item.file_name || ''} ${item.description || ''}`.toLowerCase()
+  return haystack.includes('chrome') || haystack.includes('109')
+}
 
 async function loadFiles() {
   loading.value = true
@@ -78,7 +95,26 @@ function formatBytes(bytes: number) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
 }
 
+function syncCategoryFromRoute() {
+  const queryCat = typeof route.query.category === 'string' ? route.query.category : ''
+  if (queryCat && validCategoryValues.has(queryCat)) {
+    activeCategory.value = queryCat
+  }
+  if (String(route.query.highlight || '').toLowerCase() === 'chrome') {
+    chromeBannerDismissed.value = false
+  }
+}
+
+watch(
+  () => [route.query.category, route.query.highlight],
+  () => {
+    syncCategoryFromRoute()
+    void loadFiles()
+  }
+)
+
 onMounted(() => {
+  syncCategoryFromRoute()
   loadFiles()
 })
 </script>
@@ -109,6 +145,24 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- Chrome 升级引导高亮条 -->
+    <div v-if="showChromeHighlight" class="chrome-highlight-banner">
+      <div class="chrome-banner-main">
+        <AlertTriangle :size="18" class="chrome-banner-icon" />
+        <span>
+          升级浏览器以使用 OneChat：请在下方下载 <strong>Chrome 109</strong> 离线安装包，安装完成后重新打开 One 工作台即可。
+        </span>
+      </div>
+      <button
+        type="button"
+        class="chrome-banner-close"
+        aria-label="关闭提示"
+        @click="chromeBannerDismissed = true"
+      >
+        <X :size="16" />
+      </button>
+    </div>
+
     <!-- 文件卡片网格 -->
     <div v-if="loading" class="loading-state">
       <span>正在检索资料列表...</span>
@@ -121,7 +175,10 @@ onMounted(() => {
         v-for="item in files"
         :key="item.id"
         class="file-card studio-elevated-card"
-        :class="{ 'is-recommended': item.is_recommended }"
+        :class="{
+          'is-recommended': item.is_recommended,
+          'is-chrome-highlight': isChromeRecommended(item),
+        }"
       >
         <div class="file-card-top">
           <div class="file-icon-box">
@@ -131,6 +188,9 @@ onMounted(() => {
             <Package v-else :size="20" />
           </div>
           <div class="file-badges">
+            <span v-if="isChromeRecommended(item)" class="badge-onechat">
+              OneChat 推荐
+            </span>
             <span v-if="item.is_recommended" class="badge-rec">
               <Sparkles :size="12" />
               <span>官方主推</span>
@@ -396,6 +456,63 @@ onMounted(() => {
 
 .download-action-btn:hover {
   opacity: 0.9;
+}
+
+.file-card.is-chrome-highlight {
+  border: 2px solid #d97706;
+  box-shadow: 0 0 0 4px color-mix(in srgb, #f59e0b 14%, transparent);
+}
+
+.chrome-highlight-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background-color: color-mix(in srgb, #f59e0b 12%, var(--md-sys-color-surface-container));
+  border: 1px solid color-mix(in srgb, #f59e0b 40%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.chrome-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.chrome-banner-icon {
+  color: #d97706;
+  flex-shrink: 0;
+}
+
+.chrome-banner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.chrome-banner-close:hover {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+}
+
+.badge-onechat {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: #d97706;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 :root[data-theme="dark"] .download-action-btn {

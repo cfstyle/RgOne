@@ -28,7 +28,7 @@ fail() { echo -e "\033[31m[FAIL]\033[0m $*"; FAIL=$((FAIL+1)); }
 warn() { echo -e "\033[33m[WARN]\033[0m $*"; WARN=$((WARN+1)); }
 
 get_env() {
-  grep -E "^$2=" "$1" 2>/dev/null | tail -n1 | cut -d= -f2- \
+  { grep -E "^$2=" "$1" 2>/dev/null || true; } | tail -n1 | cut -d= -f2- \
     | sed -e 's/\r$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
 }
 md5_of() { printf '%s' "$1" | md5sum | awk '{print $1}'; }
@@ -45,23 +45,31 @@ ensure_oidc_http_patch() {
   local img="$1"
   mkdir -p "$SCRIPT_DIR/patches"
   local target="$SCRIPT_DIR/patches/openidStrategy.js"
-  if [ -f "$target" ] && grep -q 'allowInsecureRequests' "$target"; then
-    echo "[INFO] 已存在内网 HTTP OIDC 补丁: $target"
-    return 0
-  fi
+  local stamp="$SCRIPT_DIR/patches/.openidStrategy.image_id"
   if ! docker image inspect "$img" >/dev/null 2>&1; then
     echo "[ERROR] 本地尚未导入镜像 $img，请先执行离线包里的 import.sh" >&2
     exit 1
+  fi
+  local img_id saved_id=""
+  img_id=$(docker image inspect --format '{{.Id}}' "$img")
+  [ -f "$stamp" ] && saved_id=$(cat "$stamp" 2>/dev/null | tr -d '\r\n' || true)
+  if [ -f "$target" ] && grep -q 'allowInsecureRequests' "$target" && [ "$saved_id" = "$img_id" ]; then
+    echo "[INFO] 内网 HTTP OIDC 补丁已是当前镜像最新版本: $target"
+    return 0
+  fi
+  if [ -f "$target" ] && [ "$saved_id" != "$img_id" ]; then
+    echo "[INFO] 检测到 LibreChat 镜像已更新，正在从新镜像重新提取并生成 openidStrategy.js 补丁..."
   fi
   local cid
   cid=$(docker create "$img")
   trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' RETURN
   docker cp "$cid:/app/api/strategies/openidStrategy.js" "$target"
   if ! grep -q '\[client\.customFetch\]: customFetch,' "$target"; then
-    echo "[ERROR] openidStrategy.js 结构与预期不符，请人工检查 client.discovery 调用点" >&2
+    echo "[ERROR] openidStrategy.js 结构与预期不符（上游版本可能已重构），请人工检查 client.discovery 调用点" >&2
     exit 1
   fi
   sed -i 's|\[client\.customFetch\]: customFetch,|&\n        execute: [client.allowInsecureRequests],|' "$target"
+  printf '%s\n' "$img_id" > "$stamp"
   echo "[INFO] 已生成内网 HTTP OIDC 补丁: $target"
 }
 
@@ -100,7 +108,7 @@ generate_env_if_missing() {
 
 # ===== 品牌与界面 =====
 APP_TITLE=OneChat
-CUSTOM_FOOTER="OneChat · 如皋农商银行 One 工作台"
+CUSTOM_FOOTER="[返回 One 工作台](${RGONE_BASE}) · [管理我的 MCP 能力](${RGONE_BASE}/capabilities)"
 # 上线前请在 rwpt 核对 LibreChat v0.8.7 镜像内 .env.example 确认 Logo 变量名
 APP_LOGO_URL=/assets/onechat-logo.svg
 APP_LOGO_DARK_URL=/assets/onechat-logo.svg
@@ -152,12 +160,16 @@ SEARCH=true
 MEILI_HOST=http://librechat-meilisearch:7700
 MEILI_MASTER_KEY=$(openssl rand -hex 16)
 
-# ===== 启用 --profile rag 时取消注释 =====
+# ===== 启用 --profile rag（bge-m3 向量知识库）时取消注释 =====
 # RAG_API_URL=http://librechat-rag-api:8000
 # EMBEDDINGS_PROVIDER=openai
-# RAG_OPENAI_API_KEY=<内网NewAPI Key>
-# RAG_OPENAI_BASEURL=<内网NewAPI地址>/v1
-# EMBEDDINGS_MODEL=<内网Embedding模型名>
+# RAG_OPENAI_BASEURL=http://30.20.4.144:3001/v1
+# RAG_OPENAI_API_KEY=<行内 NewAPI 专用 Embedding Key>
+# EMBEDDINGS_MODEL=bge-m3
+# CHUNK_SIZE=1500
+# CHUNK_OVERLAP=100
+# RAG_USE_FULL_CONTEXT=false
+# DEBUG_RAG_API=false
 ENVEOF
   chmod 600 "$LC_ENV"
   echo "[INFO] 已生成 $LC_ENV"
@@ -184,6 +196,14 @@ done
 grep -q 'allowInsecureRequests' "$SCRIPT_DIR/patches/openidStrategy.js" 2>/dev/null \
   && ok "openidStrategy.js 已启用 allowInsecureRequests" \
   || fail "openidStrategy.js 缺少 allowInsecureRequests 补丁"
+CUR_IMG_NAME=$(get_env "$LC_ENV" LIBRECHAT_IMAGE || true); CUR_IMG_NAME="${CUR_IMG_NAME:-$LC_IMG_DEFAULT}"
+CUR_IMG_ID=$(docker image inspect --format '{{.Id}}' "$CUR_IMG_NAME" 2>/dev/null || true)
+SAVED_PATCH_ID=$(cat "$SCRIPT_DIR/patches/.openidStrategy.image_id" 2>/dev/null | tr -d '\r\n' || true)
+if [ -n "$CUR_IMG_ID" ] && [ "$SAVED_PATCH_ID" = "$CUR_IMG_ID" ]; then
+  ok "openidStrategy.js 补丁与当前 LibreChat 镜像版本一致"
+elif [ -n "$CUR_IMG_ID" ]; then
+  fail "openidStrategy.js 补丁版本与当前镜像不一致（升级镜像后请执行 bash setup.sh 自动重打补丁）"
+fi
 grep -q "http://${PROXY_CONTAINER}:${PROXY_PORT}/v1" "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
   && ok "librechat.yaml 已切换至一人一 Key 代理 (${PROXY_CONTAINER}:${PROXY_PORT}/v1)" \
   || fail "librechat.yaml 未指向 http://${PROXY_CONTAINER}:${PROXY_PORT}/v1"
@@ -214,6 +234,30 @@ if [ -d /data/librechat/tiktoken_cache ] && [ "$(ls -A /data/librechat/tiktoken_
   ok "tiktoken 离线缓存就绪 (/data/librechat/tiktoken_cache)"
 else
   warn "tiktoken 缓存目录为空，请确认已执行离线包 import.sh"
+fi
+
+# 条件自检：启用 RAG 时校验离线镜像、bge-m3 参数与服务健康
+L_RAG_URL=$(get_env "$LC_ENV" RAG_API_URL || true)
+if [ -n "$L_RAG_URL" ]; then
+  echo "=== 2b. RAG (bge-m3) 条件自检 ==="
+  RAG_IMG=$(get_env "$LC_ENV" LIBRECHAT_RAG_IMAGE || true); RAG_IMG=${RAG_IMG:-ghcr.io/danny-avila/librechat-rag-api-dev-lite:latest}
+  PGV_IMG=$(get_env "$LC_ENV" LIBRECHAT_PGVECTOR_IMAGE || true); PGV_IMG=${PGV_IMG:-pgvector/pgvector:0.8.0-pg15-trixie}
+  for img in "$PGV_IMG" "$RAG_IMG"; do
+    docker image inspect "$img" >/dev/null 2>&1 && ok "RAG 镜像已导入: $img" || fail "缺少 RAG 镜像: $img"
+  done
+  L_RAG_KEY=$(get_env "$LC_ENV" RAG_OPENAI_API_KEY || true)
+  L_RAG_BASE=$(get_env "$LC_ENV" RAG_OPENAI_BASEURL || true)
+  L_EMB_MODEL=$(get_env "$LC_ENV" EMBEDDINGS_MODEL || true)
+  [ -n "$L_RAG_KEY" ] && [[ "$L_RAG_KEY" != *"<"* ]] && ok "RAG_OPENAI_API_KEY 已配置" || fail "RAG_OPENAI_API_KEY 为空或仍为占位符"
+  [ -n "$L_RAG_BASE" ] && ok "RAG_OPENAI_BASEURL 已配置: $L_RAG_BASE" || fail "缺少 RAG_OPENAI_BASEURL"
+  [ -n "$L_EMB_MODEL" ] && ok "EMBEDDINGS_MODEL 已配置: $L_EMB_MODEL" || fail "缺少 EMBEDDINGS_MODEL"
+  RAG_CONTAINER=$(docker ps --format '{{.Names}}' | grep -E 'librechat-rag-api' | head -n1 || true)
+  if [ -n "$RAG_CONTAINER" ]; then
+    R_CODE=$(docker exec "$RAG_CONTAINER" python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status)" 2>/dev/null || echo "000")
+    [ "$R_CODE" = "200" ] && ok "RAG API /health 探活通过 (HTTP 200)" || fail "RAG API /health 异常 (HTTP $R_CODE)"
+  else
+    warn "RAG 容器未运行（启动命令：docker-compose -f compose.librechat.yaml --env-file .env.librechat --profile rag up -d）"
+  fi
 fi
 
 echo "=== 3. 三方 .env 对齐与密钥格式（脱敏） ==="

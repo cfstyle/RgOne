@@ -18,7 +18,7 @@ export interface ReleaseMilestone {
   entries: ReleaseEntry[]
 }
 
-export const PLATFORM_CURRENT_VERSION = '2026.12.24'
+export const PLATFORM_CURRENT_VERSION = '2026.12.25'
 
 export const PLATFORM_ORIGIN_INFO = {
   achCreatedDate: '2026-11-12',
@@ -43,12 +43,63 @@ export const KIND_META: Record<ChangeKind, { label: string }> = {
 
 export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
   {
+    id: '2026.12.25',
+    date: '2026-12-25',
+    version: 'v2026.12.25',
+    title: 'OneChat 全面上线：门户融合、一人一 Key 代理、bge-m3 RAG 与多端出图/办公文档 MCP',
+    summary: '完成 OneChat（LibreChat）P0 鉴权代理与 P1 门户融合升级：门户顶栏与首页以 OneChat 为主角并内置 Chrome < 105 升级引导；ACH 新增临时产物服务与客户端来源透传，上线 echarts-viz v1.1.0 多端出图与通用办公插件 office-doc v1.0.0。',
+    highlight: true,
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '门户导航重构、OneChat 统一入口与 Chrome 109 升级引导',
+        detail: '顶栏突出 OneChat 胶囊入口并将「快速上手 / 插件市场」收纳至「桌面端 (DSH)」下拉菜单（原直链路由 100% 保留）；首页主按钮切换为打开 OneChat；内置 Chromium < 105 检测弹窗并联动下载中心高亮 Chrome 109 离线安装包。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'MCP 能力中心与 OneChat 实时联动及页脚双向闭环',
+        detail: '能力中心顶部新增实时联动提示条与一键打开 OneChat 按钮，开关变更后刷新或新建对话即见最新工具；OneChat 页脚直链返回 One 工作台与能力中心，并向 ACH 透传 X-Hub-Client: onechat。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'bge-m3 RAG 向量知识库配置模板与条件自检',
+        detail: '升级 setup.sh 与 .env.librechat.example 对接行内 bge-m3；启用 RAG_API_URL 后自动校验 pgvector/rag-api 离线镜像、Embedding 参数与健康探活；export-librechat-images.sh 支持 --with-rag 选项。',
+      },
+      {
+        kind: 'improve',
+        project: 'rgone',
+        title: 'librechat/ 并入一体化增量打包与 /mcp-artifacts/ 同源反代',
+        detail: 'export-images.sh app 自动打包受控 librechat/ 模板与品牌静态资源（严格排除 .env.librechat 与 patches/）；install.sh 新增 sync_librechat_bundle 自动备份同步并保留生产环境变量；Nginx 新增 /mcp-artifacts/ 反代并加固 OIDC 代理诊断日志与容器上海时区。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: 'hub-core 临时产物端点 (/artifacts) 与客户端来源透传',
+        detail: '新增 GET /artifacts/{artifact_id}/{filename}（32 位 hex UUID、防路径穿越、白名单后缀、图片 inline / Office attachment RFC 5987 编码、TTL 自动清理及零配置 /mcp-artifacts 基址推导），向可信内部端点透传 X-Hub-Caller-Source 与 X-Hub-Client。',
+      },
+      {
+        kind: 'feat',
+        project: 'plugins',
+        title: 'echarts-viz v1.1.0 多端自适应出图（DSH 零回归）',
+        detail: '新增 output_mode=auto|echarts|image 与 matplotlib Agg 高清 PNG 渲染器（覆盖 11 类图表，支持内置开源中文字体）；OneChat/LibreChat 自动输出 ![标题](image_url)，DSH 端 100% 保持原样返回 ```echarts 交互代码块。',
+      },
+      {
+        kind: 'feat',
+        project: 'plugins',
+        title: '新增通用办公文档助手 office-doc v1.0.0',
+        detail: '提供 read_office_document（.pptx/.pdf/.docx/.xlsx/.xls 解析与扫描件 PDF 识别）、generate_word_doc、generate_excel_workbook（含 =SUM 汇总行）、generate_ppt_deck（16:9 三主题五版式）及 transform_excel_data 确定性清洗汇总导出能力。',
+      },
+    ],
+  },
+  {
     id: '2026.12.24',
     date: '2026-12-24',
     version: 'v2026.12.24',
     title: 'daas-biz 权限治理闭环、OIDC 单点登录与独立多模型评测框架',
     summary: '打通「在线权限可视化编辑 → 校验 Diff → 原子热生效与一键回滚 → 模拟工号试跑 → Trace 导出 → 多模型评测」全链路闭环，上线轻量级 OIDC SSO 与 LibreChat 一期模板，并加固 OA 离职同步与管理端鉴权体验。',
-    highlight: true,
     entries: [
       {
         kind: 'feat',
