@@ -1,73 +1,132 @@
-# LibreChat 内网离线一步部署与联调说明
+# OneChat（LibreChat）内网离线生产部署手册（零魔改镜像 + 一人一 Key 鉴权代理）
 
-本目录提供零魔改 LibreChat 源码的内网离线部署模板，与 `RgOne`（OIDC Provider）及 `ai-capability-hub`（统一 MCP 网关）通过共享 Docker 网络 `rgone-shared-net` 互通。
+本目录用于在内网无公网服务器（如 `rwpt`，仅支持 `docker-compose` 命令）与 `RgOne`（OIDC Provider + `rgone-nginx-1:8089` 鉴权代理）及 `ai-capability-hub`（统一 MCP 网关）同机共网部署 OneChat，共享 Docker 网络 `rgone-shared-net`。
 
-## 1. 外网机一键导出全套离线包（单文件摆渡）
+> **重要提醒**：`rwpt` 仅支持带连字符的 `docker-compose`（v5.0.0），请勿使用 `docker compose`。
 
-在外网可访问镜像仓库的机器上执行（默认导出 `linux/amd64` 全套 5 镜像 + `tiktoken` 离线缓存，约 1.8–2.0 GB）：
+---
+
+## 0. 前置条件
+
+1. `RgOne` 已升级到包含 OIDC Provider（含 `refresh_token`、`roles` 声明）及 `GET /api/v1/internal/resolve-sk` 的版本，且 `deploy/nginx.conf.template` 已启用 `8089` 内部鉴权代理。
+2. `ai-capability-hub` 已升级到包含 `auth_resolvers` 的版本并运行健康。
+3. 两者共享网络 `rgone-shared-net` 已存在，且 `RgOne/.env` 的 `JWT_SECRET` 与 `ai-capability-hub/.env` 的 `HUB_RGONE_JWT_SECRET` 一致。
+
+---
+
+## 1. 外网机打包全套离线镜像（仅首次或升级镜像时执行）
+
+在外网可访问镜像仓库的 Linux 机器执行（导出 5 个镜像 + `tiktoken` 离线缓存，约 1.9 GB）：
 
 ```bash
 bash deploy/librechat/export-librechat-images.sh all linux/amd64
 ```
 
-产出位于 `build/librechat-offline-all-amd64.tar.gz`（含 `sha256` 校验文件与内网一键导入脚本 `import.sh`）。
+产出 `build/librechat-offline-all-amd64.tar.gz`（内置 `import.sh`）。
 
-## 2. 内网机导入镜像与初始化目录
+---
 
-将离线包传到内网服务器 `/data/offline-images/` 后执行：
+## 2. 内网机导入镜像与初始化数据盘
 
 ```bash
+mkdir -p /data/offline-images
+mv librechat-offline-all-amd64.tar.gz /data/offline-images/
 cd /data/offline-images
-sha256sum -c librechat-offline-all-amd64.tar.gz.sha256
 tar -xzf librechat-offline-all-amd64.tar.gz
 bash librechat-offline-all-amd64/import.sh
 ```
 
-`import.sh` 会自动完成 `docker load`、创建 `/data/librechat/{uploads,images,logs,mongodb,meili_data,pgdata,tiktoken_cache}` 并写入离线 `tiktoken` 编码缓存。
+---
 
-## 3. 开启 RgOne 轻量 OIDC Provider
+## 3. 在 `RgOne` 开启 OIDC Provider 与内部代理密钥
 
-在 `RgOne/.env` 中配置并重启 `backend`：
+在 `/home/projects/rgone/.env` 中追加（`<RWPT_IP>` 换成浏览器访问 One 工作台的真实内网 IP，**不要写 `127.0.0.1` 或容器名**）：
 
 ```env
 OIDC_ENABLED=true
-OIDC_ISSUER_URL=http://<RGONE_HOST>:<RGONE_PORT>/api/v1/oidc
+OIDC_ISSUER_URL=http://<RWPT_IP>:8001/api/v1/oidc
 OIDC_CLIENT_ID=librechat
-OIDC_CLIENT_SECRET=<与 .env.librechat 一致的强随机密钥>
-OIDC_REDIRECT_URIS=http://<LIBRECHAT_HOST>:3080/oauth/openid/callback
+OIDC_CLIENT_SECRET=<用 openssl rand -hex 24 生成>
+OIDC_REDIRECT_URIS=http://<RWPT_IP>:3080/oauth/openid/callback
 OIDC_ACCESS_TOKEN_EXPIRE_HOURS=12
 OIDC_CODE_EXPIRE_SECONDS=60
+INTERNAL_PROXY_SECRET=<用 openssl rand -hex 32 生成>
 ```
 
-验证 Discovery 与 JWKS：
-- `curl http://<RGONE_HOST>:<RGONE_PORT>/api/v1/oidc/.well-known/openid-configuration`
-- `curl http://<RGONE_HOST>:<RGONE_PORT>/api/v1/oidc/jwks`
+执行 `bash install.sh app` 或重渲染 `nginx.conf` 并重启 `backend` 与 `nginx`（**切勿**在 `compose.yaml` 暴露 `8089` 到宿主机）。
 
-> 注意：`RgOne` 与 `ACH` 的 `JWT_SECRET` / `HUB_RGONE_JWT_SECRET` 必须一致，确保 LibreChat 透传的 `access_token` 可被 `ACH` 原生零信任验签。
-
-## 4. 配置并启动 LibreChat
+上线前确认 Nginx 已编译 `auth_request` 模块：
 
 ```bash
-cd deploy/librechat
-cp .env.librechat.example .env.librechat
-# 编辑 .env.librechat：
-# - 填入 OIDC_ISSUER / OIDC_CLIENT_SECRET / MEILI_MASTER_KEY / NEW_API_* / ACH_MCP_URL
-# - 注意：容器间通过 rgone-shared-net 直连 ACH 时，端口为容器内 8080（非宿主机映射的 8002），
-#   即 ACH_MCP_URL=http://ai-capability-hub-hub-core-1:8080/mcp
-
-# 方式 A：基础对话 + 全文检索（3 容器：librechat + mongodb + meilisearch）
-docker compose -f compose.librechat.yaml --env-file .env.librechat up -d
-
-# 方式 B：全套 5 容器一起启（额外启用文档向量 RAG：pgvector + rag_api）
-# 需在 .env.librechat 中配置 RAG_API_URL=http://librechat-rag-api:8000 与内网 Embedding 参数
-docker compose -f compose.librechat.yaml --env-file .env.librechat --profile rag up -d
+docker exec rgone-nginx-1 nginx -V 2>&1 | grep auth_request
 ```
 
-## 5. 端到端验收步骤
+---
 
-1. 浏览器先登录 One 工作台（确保同源下发 `rgone_emp_session` Cookie）。
-2. 访问 `http://<LIBRECHAT_HOST>:3080` → 点击「使用 One 工作台统一登录」。
-3. 已登录员工应无感静默完成登录（未登录则自动跳回 One 工作台并自动弹出 OTP 登录框，登录后通过 `oidc_next` 跳回）。
-4. 在对话中选择 `ach-hub` 工具（如 `daas-biz` 业务数据分析助手）发起查询：
-   - 核验 `daas-biz` 按该员工真实工号与部门执行行级隔离；
-   - 核验 `ACH` 审计日志中 `client_id` 显示为 `librechat`，且请求头已携带 `X-Hub-Conversation-Id`。
+## 4. 上传部署文件并一键初始化 + 自检
+
+将本目录以下文件上传到内网 `/home/projects/librechat/`：
+- `compose.librechat.yaml`
+- `librechat.yaml`
+- `setup.sh`
+- `assets/onechat-logo.svg`
+
+执行一键初始化（无需再填写共享 `NEW_API_API_KEY`，大模型流量统一经 `http://rgone-nginx-1:8089/v1` 按个人 `sk-...` 转发）：
+
+```bash
+cd /home/projects/librechat
+sed -i 's/\r$//' setup.sh
+bash setup.sh
+```
+
+> **提示**：首次在 `rwpt` 部署时，请核对 LibreChat v0.8.7 镜像内 `.env.example` 中 Logo 变量名（`APP_LOGO_URL` / `APP_LOGO_DARK_URL` / `APP_ICON_URL`）是否与本模板一致。
+
+如需单独复检配置：
+
+```bash
+bash setup.sh --check-only
+```
+
+---
+
+## 5. 启动 OneChat
+
+确认 `setup.sh` 输出 `FAIL=0` 后启动：
+
+```bash
+cd /home/projects/librechat
+
+# 方式 A：基础 3 容器（librechat + mongodb + meilisearch，默认推荐）
+docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d
+
+# 方式 B：全套 5 容器（额外启用长文档 RAG：pgvector + rag_api）
+docker-compose -f compose.librechat.yaml --env-file .env.librechat --profile rag up -d
+```
+
+---
+
+## 6. 端到端验收清单（P0 灰度）
+
+1. **端口隔离与 `auth_request`**：宿主机 `curl -i http://127.0.0.1:8089/v1/models` 不可达；容器内无 Token 请求 `http://rgone-nginx-1:8089/v1/models` 返回 `401`。
+2. **一人一 Key 与静默签发**：
+   - 已有 Key 员工登录 OneChat 对话 → NewAPI 日志命中本人 `sk-...`；
+   - 未领 Key 的在职白名单员工登录并首条对话 → 自动静默签发并落库 `UserToken`；
+   - One 工作台禁用该 Key 后再次对话 → 立刻返回 `403`，不会自动复活。
+3. **Issue `#13861` 回归**：分别验证普通对话、`modelSpecs` 默认预设、Agent 模式三条路径均正确替换 `{{LIBRECHAT_OPENID_ACCESS_TOKEN}}`。
+4. **体验与品牌**：浏览器标题/登录页/页脚均为 **OneChat** + One Logo；聊天回复头动态显示真实模型名；默认预设自动绑定 **One 能力中心**（`ach`）；管理员账号（`roles` 含 `ADMIN`）自动拥有原生管理权限；`Projects` 菜单正常可用。
+5. **收尾清理**：全部通过后，在 NewAPI 删除临时共享 Key `SYS_librechat_poc`。
+
+---
+
+## 7. 已知内网生产避坑记录
+
+| 现象 | 根因 | 已固化的解法 |
+| :--- | :--- | :--- |
+| `[openidStrategy] only requests to HTTPS are allowed` | `openid-client` 默认拒绝 `http://` Discovery | `setup.sh` 自动提取 `openidStrategy.js` 并加 `execute: [client.allowInsecureRequests]` 只读挂回 |
+| `Unable to verify authorization request state` | 生产模式 HTTP 下 `Secure` Cookie 被浏览器丢弃 | `.env.librechat` 固定 `SESSION_COOKIE_SECURE=false` |
+| `[setOpenIDAuthTokens] No refresh token available` | `OPENID_REUSE_TOKENS=true` 强依赖 `/token` 返回 `refresh_token` | `RgOne` `oidc.py` / `oidc_service.py` 已补齐 `refresh_token` 签发与刷新 |
+| `[MCP][ach] URL: [invalid URL]` | LibreChat 0.8.4+ 不再在 MCP `url` 展开 `${ENV_VAR}` | `librechat.yaml` 直接写字面量 URL |
+| `Domain "http://ai-capability-hub-hub-core-1:8080" is not allowed` | LibreChat 1.3.x SSRF 拦截内网容器域名 | `librechat.yaml` 已配 `mcpSettings.allowedAddresses` |
+| `Blocked redirect to private/reserved address: .../mcp/` | ACH `/mcp` 返回 307 跳 `/mcp/` 被 SSRF 拦 | `librechat.yaml` URL 固定带末尾斜杠 `/mcp/` |
+| `mongo:7` 找不到镜像 | 离线包导出的是 `mongo:7.0` | `setup.sh` 固定写 `LIBRECHAT_MONGO_IMAGE=mongo:7.0` |
+| 反复登录触发 5 分钟限流 | LibreChat 内存登录限流 | `docker restart librechat-librechat-1` 立即清零 |

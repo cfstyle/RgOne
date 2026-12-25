@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from backend.app.core.config import settings
-from backend.app.core.security import create_access_token
+from backend.app.core.security import create_access_token, decode_access_token
 
 logger = logging.getLogger("oidc_service")
 
@@ -163,6 +163,7 @@ class OidcService:
         client_id: str,
         issuer: str,
         nonce: str = "",
+        roles: Optional[list[str]] = None,
         expires_seconds: int = 3600,
     ) -> str:
         private_pem, _jwk, kid = self._ensure_keypair()
@@ -177,25 +178,77 @@ class OidcService:
             "name": name or emp_no,
             "email": f"{emp_no}@rgrcb.local",
             "email_verified": True,
+            "roles": list(roles) if roles else ["USER"],
         }
         if nonce:
             claims["nonce"] = nonce
         return jwt.encode(claims, private_pem, algorithm="RS256", headers={"kid": kid})
 
     @staticmethod
-    def sign_access_token(*, emp_no: str, name: str) -> Tuple[str, int]:
+    def sign_access_token(
+        *,
+        emp_no: str,
+        name: str,
+        roles: Optional[list[str]] = None,
+        client_id: Optional[str] = None,
+    ) -> Tuple[str, int]:
         hours = max(1, int(settings.OIDC_ACCESS_TOKEN_EXPIRE_HOURS or 12))
         expires_in = hours * 3600
+        resolved_client_id = (client_id or settings.OIDC_CLIENT_ID or "librechat").strip()
         token = create_access_token(
             {
                 "sub": emp_no,
+                "typ": "oidc_access",
                 "role": "employee",
+                "roles": list(roles) if roles else ["USER"],
                 "name": name or emp_no,
-                "client_id": "librechat",
+                "client_id": resolved_client_id,
             },
             expires_delta=timedelta(hours=hours),
         )
         return token, expires_in
+
+    @staticmethod
+    def verify_access_token(access_token: str, *, client_id: str) -> Optional[Dict[str, Any]]:
+        if not access_token:
+            return None
+        payload = decode_access_token(access_token)
+        if not payload:
+            return None
+        if payload.get("typ") != "oidc_access":
+            return None
+        if payload.get("role") != "employee":
+            return None
+        expected_client = (client_id or "").strip()
+        if not expected_client or payload.get("client_id") != expected_client:
+            return None
+        sub = str(payload.get("sub") or "").strip()
+        if not sub:
+            return None
+        return payload
+
+    @staticmethod
+    def sign_refresh_token(*, emp_no: str, client_id: str, days: int = 7) -> str:
+        return create_access_token(
+            {
+                "sub": emp_no,
+                "typ": "oidc_refresh",
+                "client_id": client_id,
+            },
+            expires_delta=timedelta(days=days),
+        )
+
+    @staticmethod
+    def verify_refresh_token(refresh_token: str, *, client_id: str) -> Optional[str]:
+        if not refresh_token:
+            return None
+        payload = decode_access_token(refresh_token)
+        if not payload:
+            return None
+        if payload.get("typ") != "oidc_refresh" or payload.get("client_id") != client_id:
+            return None
+        sub = str(payload.get("sub") or "").strip()
+        return sub or None
 
     def reset_for_tests(self) -> None:
         with self._lock:

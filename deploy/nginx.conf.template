@@ -104,3 +104,53 @@ server {
         add_header Expires "0" always;
     }
 }
+
+# OneChat (LibreChat) 内部一人一 Key 鉴权代理：仅监听 Docker 内网端口，不在 compose.yaml 映射至宿主机
+server {
+    listen 8089;
+    server_name _;
+
+    # 严禁将上游 sk-... 或 Authorization 头写入任何访问日志
+    access_log off;
+
+    resolver 127.0.0.11 valid=30s ipv6=off;
+    set $rgone_backend backend:8000;
+
+    # 1. 内部子请求：向 RgOne 验签 OIDC Token 并换回个人 sk-...
+    location = /_internal/auth_resolve_sk {
+        internal;
+        proxy_pass http://$rgone_backend/api/v1/internal/resolve-sk;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Internal-Proxy-Secret "${INTERNAL_PROXY_SECRET}";
+        proxy_set_header X-Original-URI $request_uri;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 10s;
+    }
+
+    # 2. 大模型代理入口：换头后直连 NewAPI（SSE 零缓冲）
+    location /v1/ {
+        auth_request /_internal/auth_resolve_sk;
+        auth_request_set $upstream_auth $upstream_http_x_upstream_authorization;
+
+        # 覆盖为个人 sk-...，不透传 OIDC JWT 给 NewAPI
+        proxy_set_header Authorization $upstream_auth;
+        proxy_set_header Host 30.20.4.144:3001;
+        proxy_set_header X-Real-IP $remote_addr;
+
+        # 静态 IP 直连，规避开源版 Nginx 动态域名 DNS 缓存问题
+        proxy_pass http://30.20.4.144:3001/v1/;
+
+        # SSE 长连接流式必配
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 600s;
+        proxy_read_timeout 600s;
+        client_max_body_size 50m;
+    }
+}

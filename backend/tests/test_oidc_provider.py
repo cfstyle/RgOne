@@ -14,6 +14,7 @@ from jwt.algorithms import RSAAlgorithm
 
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token, decode_access_token
+from backend.app.models.admin_user import AdminUser
 from backend.app.models.employee import Employee
 from backend.app.services.oidc_service import oidc_service
 
@@ -265,3 +266,101 @@ def test_oidc_full_flow_pkce_replay_and_inactive_guard(client, db_session, oidc_
         },
     )
     assert r_tok_inact.status_code == 401
+
+
+def test_oidc_roles_claim_for_user_admin_and_bootstrap(client, db_session, oidc_env, monkeypatch: pytest.MonkeyPatch):
+    emp_active, _ = oidc_env
+    callback_uri = "http://librechat.test:3080/oauth/openid/callback"
+    jwks_pub = RSAAlgorithm.from_jwk(json.dumps(client.get("/api/v1/oidc/jwks").json()["keys"][0]))
+
+    def _exchange_for(emp_no: str) -> tuple[dict, dict, dict]:
+        code = oidc_service.issue_code(emp_no=emp_no, client_id="librechat", redirect_uri=callback_uri)
+        resp = client.post(
+            "/api/v1/oidc/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": callback_uri,
+                "client_id": "librechat",
+                "client_secret": "oidc-secret-2026",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        id_claims = jwt.decode(
+            body["id_token"],
+            jwks_pub,
+            algorithms=["RS256"],
+            audience="librechat",
+            issuer="http://rgone.test/api/v1/oidc",
+        )
+        acc_claims = decode_access_token(body["access_token"])
+        assert acc_claims is not None
+        assert acc_claims["typ"] == "oidc_access"
+        ui = client.get("/api/v1/oidc/userinfo", headers={"Authorization": f"Bearer {body['access_token']}"}).json()
+        return id_claims, acc_claims, ui
+
+    # 1. 普通员工 -> ["USER"]
+    monkeypatch.setattr(settings, "ADMIN_BOOTSTRAP_EMP_NOS", "")
+    id_c, acc_c, ui = _exchange_for(emp_active.emp_no)
+    assert id_c["roles"] == ["USER"]
+    assert acc_c["roles"] == ["USER"]
+    assert ui["roles"] == ["USER"]
+
+    # 2. bootstrap 管理员 -> ["ADMIN", "USER"]
+    monkeypatch.setattr(settings, "ADMIN_BOOTSTRAP_EMP_NOS", emp_active.emp_no)
+    id_c, acc_c, ui = _exchange_for(emp_active.emp_no)
+    assert id_c["roles"] == ["ADMIN", "USER"]
+    assert acc_c["roles"] == ["ADMIN", "USER"]
+    assert ui["roles"] == ["ADMIN", "USER"]
+
+    # 3. AdminUser 表启用 -> ["ADMIN", "USER"]，停用 -> ["USER"]，且 refresh_token 分支一致
+    monkeypatch.setattr(settings, "ADMIN_BOOTSTRAP_EMP_NOS", "")
+    adm = AdminUser(
+        username=emp_active.emp_no,
+        emp_no=emp_active.emp_no,
+        display_name=emp_active.name,
+        password_hash="",
+        role="operator",
+        is_active=True,
+    )
+    db_session.add(adm)
+    db_session.commit()
+    try:
+        id_c, acc_c, ui = _exchange_for(emp_active.emp_no)
+        assert id_c["roles"] == ["ADMIN", "USER"]
+        assert acc_c["roles"] == ["ADMIN", "USER"]
+        assert ui["roles"] == ["ADMIN", "USER"]
+
+        rt = oidc_service.sign_refresh_token(emp_no=emp_active.emp_no, client_id="librechat")
+        r_ref = client.post(
+            "/api/v1/oidc/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": rt,
+                "client_id": "librechat",
+                "client_secret": "oidc-secret-2026",
+            },
+        )
+        assert r_ref.status_code == 200
+        ref_id = jwt.decode(
+            r_ref.json()["id_token"],
+            jwks_pub,
+            algorithms=["RS256"],
+            audience="librechat",
+            issuer="http://rgone.test/api/v1/oidc",
+        )
+        ref_acc = decode_access_token(r_ref.json()["access_token"])
+        assert ref_id["roles"] == ["ADMIN", "USER"]
+        assert ref_acc is not None and ref_acc["typ"] == "oidc_access"
+        assert ref_acc["roles"] == ["ADMIN", "USER"]
+
+        adm.is_active = False
+        db_session.commit()
+        id_c, acc_c, ui = _exchange_for(emp_active.emp_no)
+        assert id_c["roles"] == ["USER"]
+        assert acc_c["roles"] == ["USER"]
+        assert ui["roles"] == ["USER"]
+    finally:
+        db_session.delete(adm)
+        db_session.commit()

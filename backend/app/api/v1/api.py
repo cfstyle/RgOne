@@ -15,6 +15,7 @@ from backend.app.api.v1.workbench import router as workbench_router
 from backend.app.api.v1.feedback import admin_router as admin_feedback_router
 from backend.app.api.v1.feedback import router as feedback_router
 from backend.app.api.v1.internal_mcp import router as internal_mcp_router
+from backend.app.api.v1.internal_proxy import router as internal_proxy_router
 from backend.app.api.v1.shares import router as shares_router
 from backend.app.api.v1.admin_shares import router as admin_shares_router
 from backend.app.api.v1.audit_logs import router as audit_logs_router
@@ -37,6 +38,7 @@ api_router.include_router(admin_workbench_router)
 api_router.include_router(feedback_router)
 api_router.include_router(admin_feedback_router)
 api_router.include_router(internal_mcp_router)
+api_router.include_router(internal_proxy_router)
 api_router.include_router(shares_router)
 api_router.include_router(admin_shares_router)
 api_router.include_router(audit_logs_router)

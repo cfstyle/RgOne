@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# OneChat (LibreChat) 内网一键初始化与配置自检脚本（适用于无公网、HTTP 内网、仅支持 docker-compose 的服务器）
+# 用法：
+#   cd /home/projects/librechat
+#   bash setup.sh              # 交互式生成 .env.librechat + 自动提取内网 HTTP OIDC 补丁 + 全量自检
+#   bash setup.sh --check-only # 仅执行配置与连通性自检（不修改任何文件）
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+RGONE_ENV="${RGONE_ENV:-/home/projects/rgone/.env}"
+ACH_ENV="${ACH_ENV:-/home/projects/ai-capability-hub/.env}"
+LC_ENV="$SCRIPT_DIR/.env.librechat"
+LC_IMG_DEFAULT="ghcr.io/danny-avila/librechat:latest"
+PROXY_CONTAINER="${RGONE_NGINX_CONTAINER:-rgone-nginx-1}"
+PROXY_PORT="8089"
+
+CHECK_ONLY=0
+if [ "${1:-}" = "--check-only" ]; then
+  CHECK_ONLY=1
+fi
+
+PASS=0; FAIL=0; WARN=0
+ok()   { echo -e "\033[32m[OK]\033[0m   $*"; PASS=$((PASS+1)); }
+fail() { echo -e "\033[31m[FAIL]\033[0m $*"; FAIL=$((FAIL+1)); }
+warn() { echo -e "\033[33m[WARN]\033[0m $*"; WARN=$((WARN+1)); }
+
+get_env() {
+  grep -E "^$2=" "$1" 2>/dev/null | tail -n1 | cut -d= -f2- \
+    | sed -e 's/\r$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+}
+md5_of() { printf '%s' "$1" | md5sum | awk '{print $1}'; }
+
+# 1. 清理 Windows 上传可能带来的 CRLF
+if [ "$CHECK_ONLY" -eq 0 ]; then
+  for f in compose.librechat.yaml librechat.yaml; do
+    [ -f "$f" ] && sed -i 's/\r$//' "$f"
+  done
+fi
+
+# 2. 自动从已导入镜像提取 openidStrategy.js 并注入 allowInsecureRequests（纯内网 HTTP OIDC 必需）
+ensure_oidc_http_patch() {
+  local img="$1"
+  mkdir -p "$SCRIPT_DIR/patches"
+  local target="$SCRIPT_DIR/patches/openidStrategy.js"
+  if [ -f "$target" ] && grep -q 'allowInsecureRequests' "$target"; then
+    echo "[INFO] 已存在内网 HTTP OIDC 补丁: $target"
+    return 0
+  fi
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    echo "[ERROR] 本地尚未导入镜像 $img，请先执行离线包里的 import.sh" >&2
+    exit 1
+  fi
+  local cid
+  cid=$(docker create "$img")
+  trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' RETURN
+  docker cp "$cid:/app/api/strategies/openidStrategy.js" "$target"
+  if ! grep -q '\[client\.customFetch\]: customFetch,' "$target"; then
+    echo "[ERROR] openidStrategy.js 结构与预期不符，请人工检查 client.discovery 调用点" >&2
+    exit 1
+  fi
+  sed -i 's|\[client\.customFetch\]: customFetch,|&\n        execute: [client.allowInsecureRequests],|' "$target"
+  echo "[INFO] 已生成内网 HTTP OIDC 补丁: $target"
+}
+
+# 3. 交互式生成 .env.librechat（如果不存在）
+generate_env_if_missing() {
+  if [ -f "$LC_ENV" ]; then
+    echo "[INFO] 检测到已有 $LC_ENV，跳过生成（如需重新生成请先备份或删除该文件）。"
+    return 0
+  fi
+
+  local default_host=""
+  default_host=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+  local default_secret=""
+  if [ -f "$RGONE_ENV" ]; then
+    default_secret=$(get_env "$RGONE_ENV" OIDC_CLIENT_SECRET || true)
+  fi
+
+  read -rp "请输入本机内网 IP（例如 ${default_host:-32.13.26.153}）: " INPUT_HOST
+  INPUT_HOST="${INPUT_HOST:-$default_host}"
+  read -rp "请输入 One 工作台访问端口（默认 8001，80端口请留空）: " RGONE_PORT
+  RGONE_PORT="${RGONE_PORT:-8001}"
+  local RGONE_BASE="http://${INPUT_HOST}"
+  [ -n "$RGONE_PORT" ] && [ "$RGONE_PORT" != "80" ] && RGONE_BASE="http://${INPUT_HOST}:${RGONE_PORT}"
+
+  echo "[INFO] 大模型推理已切换为 RgOne 内部代理 (${PROXY_CONTAINER}:${PROXY_PORT}) 一人一 Key 模式，无需填写共享 NEW_API_API_KEY。"
+  if [ -n "$default_secret" ]; then
+    echo "[INFO] 已自动读取 $RGONE_ENV 中的 OIDC_CLIENT_SECRET"
+    OIDC_SECRET="$default_secret"
+  else
+    OIDC_SECRET="$(openssl rand -hex 24)"
+    echo "[INFO] 已生成新的 OIDC_CLIENT_SECRET（请同步填入 $RGONE_ENV）"
+  fi
+
+  cat > "$LC_ENV" << ENVEOF
+# OneChat (LibreChat) 内网离线部署配置（由 setup.sh 自动生成，严禁提交到 Git）
+
+# ===== 品牌与界面 =====
+APP_TITLE=OneChat
+CUSTOM_FOOTER="OneChat · 如皋农商银行 One 工作台"
+# 上线前请在 rwpt 核对 LibreChat v0.8.7 镜像内 .env.example 确认 Logo 变量名
+APP_LOGO_URL=/assets/onechat-logo.svg
+APP_LOGO_DARK_URL=/assets/onechat-logo.svg
+APP_ICON_URL=/assets/onechat-logo.svg
+
+# ===== 镜像与端口 =====
+LIBRECHAT_IMAGE=ghcr.io/danny-avila/librechat:latest
+LIBRECHAT_MONGO_IMAGE=mongo:7.0
+LIBRECHAT_MEILI_IMAGE=getmeili/meilisearch:v1.12.3
+LIBRECHAT_PORT=3080
+LIBRECHAT_DATA_DIR=/data/librechat
+
+# ===== 基础安全密钥（自动随机生成） =====
+CREDS_KEY=$(openssl rand -hex 32)
+CREDS_IV=$(openssl rand -hex 16)
+JWT_SECRET=$(openssl rand -hex 32)
+JWT_REFRESH_SECRET=$(openssl rand -hex 32)
+DOMAIN_CLIENT=http://${INPUT_HOST}:3080
+DOMAIN_SERVER=http://${INPUT_HOST}:3080
+
+# ===== 内网纯 HTTP 会话 Cookie 开关（切 HTTPS 后改为 true） =====
+SESSION_COOKIE_SECURE=false
+
+# ===== 登录策略：仅走 RgOne OIDC 单点登录 =====
+ALLOW_EMAIL_LOGIN=false
+ALLOW_REGISTRATION=false
+ALLOW_SOCIAL_LOGIN=true
+ALLOW_SOCIAL_REGISTRATION=true
+
+# ===== RgOne OIDC Provider 对接 =====
+OPENID_ISSUER=${RGONE_BASE}/api/v1/oidc
+OPENID_CLIENT_ID=librechat
+OPENID_CLIENT_SECRET=${OIDC_SECRET}
+OPENID_CALLBACK_URL=/oauth/openid/callback
+OPENID_SESSION_SECRET=$(openssl rand -hex 32)
+OPENID_SCOPE="openid profile email"
+OPENID_USERNAME_CLAIM=preferred_username
+OPENID_NAME_CLAIM=name
+OPENID_REUSE_TOKENS=true
+OPENID_BUTTON_LABEL="使用 One 工作台统一登录"
+
+# ===== 原生 RBAC 管理员自动映射 =====
+OPENID_ADMIN_ROLE=ADMIN
+OPENID_ADMIN_ROLE_PARAMETER_PATH=roles
+OPENID_ADMIN_ROLE_TOKEN_KIND=id
+
+# ===== 历史对话全文检索 (Meilisearch) =====
+SEARCH=true
+MEILI_HOST=http://librechat-meilisearch:7700
+MEILI_MASTER_KEY=$(openssl rand -hex 16)
+
+# ===== 启用 --profile rag 时取消注释 =====
+# RAG_API_URL=http://librechat-rag-api:8000
+# EMBEDDINGS_PROVIDER=openai
+# RAG_OPENAI_API_KEY=<内网NewAPI Key>
+# RAG_OPENAI_BASEURL=<内网NewAPI地址>/v1
+# EMBEDDINGS_MODEL=<内网Embedding模型名>
+ENVEOF
+  chmod 600 "$LC_ENV"
+  echo "[INFO] 已生成 $LC_ENV"
+}
+
+if [ "$CHECK_ONLY" -eq 0 ]; then
+  generate_env_if_missing
+  LC_IMG_CUR=$(get_env "$LC_ENV" LIBRECHAT_IMAGE || true)
+  ensure_oidc_http_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
+fi
+
+# 4. 全量配置与连通性自检（脱敏，绝不打印明文密钥）
+echo ""
+echo "=== 1. 文件、补丁、品牌资源与 CRLF 检查 ==="
+for f in "$SCRIPT_DIR/compose.librechat.yaml" "$SCRIPT_DIR/librechat.yaml" "$LC_ENV" "$SCRIPT_DIR/patches/openidStrategy.js" "$SCRIPT_DIR/assets/onechat-logo.svg"; do
+  if [ ! -f "$f" ]; then
+    fail "缺少文件: $f"
+  elif grep -q $'\r' "$f"; then
+    fail "存在 CRLF 换行符: $f（执行 sed -i 's/\r$//' $f）"
+  else
+    ok "文件正常: $f"
+  fi
+done
+grep -q 'allowInsecureRequests' "$SCRIPT_DIR/patches/openidStrategy.js" 2>/dev/null \
+  && ok "openidStrategy.js 已启用 allowInsecureRequests" \
+  || fail "openidStrategy.js 缺少 allowInsecureRequests 补丁"
+grep -q "http://${PROXY_CONTAINER}:${PROXY_PORT}/v1" "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
+  && ok "librechat.yaml 已切换至一人一 Key 代理 (${PROXY_CONTAINER}:${PROXY_PORT}/v1)" \
+  || fail "librechat.yaml 未指向 http://${PROXY_CONTAINER}:${PROXY_PORT}/v1"
+grep -q '/mcp/' "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
+  && ok "librechat.yaml MCP URL 已带末尾斜杠 (/mcp/)" \
+  || fail "librechat.yaml MCP URL 缺少末尾斜杠（会被 307 重定向拦截）"
+grep -q 'allowedAddresses:' "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
+  && ok "librechat.yaml 已配置 mcpSettings.allowedAddresses" \
+  || fail "librechat.yaml 缺少 mcpSettings.allowedAddresses"
+grep -q '^  ach:' "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
+  && ok "librechat.yaml MCP 键名已精简为 ach" \
+  || warn "librechat.yaml MCP 键名尚未重命名为 ach"
+grep -q '^modelSpecs:' "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
+  && ok "librechat.yaml 已配置默认 modelSpecs 预设" \
+  || warn "librechat.yaml 缺少 modelSpecs 默认预设"
+grep -q 'modelDisplayLabel:' "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
+  && warn "librechat.yaml 仍保留写死的 modelDisplayLabel" \
+  || ok "librechat.yaml 已移除写死的 modelDisplayLabel（动态显示真实模型名）"
+
+echo "=== 2. 离线镜像与 tiktoken 缓存 ==="
+LC_IMG=$(get_env "$LC_ENV" LIBRECHAT_IMAGE); LC_IMG=${LC_IMG:-$LC_IMG_DEFAULT}
+MONGO_IMG=$(get_env "$LC_ENV" LIBRECHAT_MONGO_IMAGE); MONGO_IMG=${MONGO_IMG:-mongo:7.0}
+MEILI_IMG=$(get_env "$LC_ENV" LIBRECHAT_MEILI_IMAGE); MEILI_IMG=${MEILI_IMG:-getmeili/meilisearch:v1.12.3}
+for img in "$LC_IMG" "$MONGO_IMG" "$MEILI_IMG"; do
+  docker image inspect "$img" >/dev/null 2>&1 && ok "镜像已导入: $img" || fail "缺少镜像: $img"
+done
+if [ -d /data/librechat/tiktoken_cache ] && [ "$(ls -A /data/librechat/tiktoken_cache 2>/dev/null | wc -l)" -gt 0 ]; then
+  ok "tiktoken 离线缓存就绪 (/data/librechat/tiktoken_cache)"
+else
+  warn "tiktoken 缓存目录为空，请确认已执行离线包 import.sh"
+fi
+
+echo "=== 3. 三方 .env 对齐与密钥格式（脱敏） ==="
+R_OIDC_ON=$(get_env "$RGONE_ENV" OIDC_ENABLED || true)
+R_ISSUER=$(get_env "$RGONE_ENV" OIDC_ISSUER_URL || true)
+R_CID=$(get_env "$RGONE_ENV" OIDC_CLIENT_ID || true)
+R_CSEC=$(get_env "$RGONE_ENV" OIDC_CLIENT_SECRET || true)
+R_REDIR=$(get_env "$RGONE_ENV" OIDC_REDIRECT_URIS || true)
+R_JWT=$(get_env "$RGONE_ENV" JWT_SECRET || true)
+R_PSEC=$(get_env "$RGONE_ENV" INTERNAL_PROXY_SECRET || true)
+A_JWT=$(get_env "$ACH_ENV" HUB_RGONE_JWT_SECRET || true)
+
+L_ISSUER=$(get_env "$LC_ENV" OPENID_ISSUER || true)
+L_CID=$(get_env "$LC_ENV" OPENID_CLIENT_ID || true)
+L_CSEC=$(get_env "$LC_ENV" OPENID_CLIENT_SECRET || true)
+L_CB=$(get_env "$LC_ENV" OPENID_CALLBACK_URL || true)
+L_DS=$(get_env "$LC_ENV" DOMAIN_SERVER || true)
+L_SESS=$(get_env "$LC_ENV" OPENID_SESSION_SECRET || true)
+L_CKEY=$(get_env "$LC_ENV" CREDS_KEY || true)
+L_CIV=$(get_env "$LC_ENV" CREDS_IV || true)
+L_MEILI=$(get_env "$LC_ENV" MEILI_MASTER_KEY || true)
+L_COOKIE=$(get_env "$LC_ENV" SESSION_COOKIE_SECURE || true)
+L_ADMIN_ROLE=$(get_env "$LC_ENV" OPENID_ADMIN_ROLE || true)
+L_TITLE=$(get_env "$LC_ENV" APP_TITLE || true)
+
+[ "$R_OIDC_ON" = "true" ] && ok "RgOne OIDC_ENABLED=true" || fail "RgOne OIDC_ENABLED 不是 true"
+[ ${#R_PSEC} -ge 16 ] && ok "RgOne INTERNAL_PROXY_SECRET 已配置" || fail "RgOne .env 缺少或过短 INTERNAL_PROXY_SECRET"
+[ -n "$R_ISSUER" ] && [ "$R_ISSUER" = "$L_ISSUER" ] && ok "OIDC Issuer 两端一致: $L_ISSUER" || fail "Issuer 不一致: RgOne='$R_ISSUER' vs LC='$L_ISSUER'"
+[ -n "$R_CID" ] && [ "$R_CID" = "$L_CID" ] && ok "OIDC Client ID 两端一致: $L_CID" || fail "Client ID 不一致"
+[ -n "$R_CSEC" ] && [ "$(md5_of "$R_CSEC")" = "$(md5_of "$L_CSEC")" ] && ok "OIDC Client Secret 两端一致" || fail "OIDC Client Secret 为空或不一致"
+[ "$L_CB" = "/oauth/openid/callback" ] && ok "OPENID_CALLBACK_URL 为相对路径" || fail "OPENID_CALLBACK_URL 必须为 /oauth/openid/callback"
+EXPECTED_CB="${L_DS%/}${L_CB}"
+echo ",$R_REDIR," | grep -q ",$EXPECTED_CB," && ok "RgOne OIDC_REDIRECT_URIS 包含 $EXPECTED_CB" || fail "RgOne OIDC_REDIRECT_URIS 未包含 $EXPECTED_CB"
+[ -n "$R_JWT" ] && [ "$(md5_of "$R_JWT")" = "$(md5_of "$A_JWT")" ] && ok "RgOne JWT_SECRET 与 ACH HUB_RGONE_JWT_SECRET 一致" || fail "RgOne 与 ACH 的 JWT_SECRET 不一致"
+[[ "$L_DS" == http://* ]] && [ "$L_COOKIE" = "false" ] && ok "HTTP 模式已配置 SESSION_COOKIE_SECURE=false" || { [[ "$L_DS" == https://* ]] && ok "HTTPS 模式" || fail "HTTP 模式必须设置 SESSION_COOKIE_SECURE=false"; }
+[[ "$L_CKEY" =~ ^[0-9a-fA-F]{64}$ ]] && ok "CREDS_KEY 格式正确 (64 hex)" || fail "CREDS_KEY 必须为 64 位 hex"
+[[ "$L_CIV"  =~ ^[0-9a-fA-F]{32}$ ]] && ok "CREDS_IV 格式正确 (32 hex)"  || fail "CREDS_IV 必须为 32 位 hex"
+[ ${#L_SESS} -ge 16 ] && ok "OPENID_SESSION_SECRET 已配置" || fail "缺少 OPENID_SESSION_SECRET"
+[ ${#L_MEILI} -ge 16 ] && [[ "$L_MEILI" != *"<"* ]] && ok "MEILI_MASTER_KEY 已配置" || fail "MEILI_MASTER_KEY 无效"
+[ "$L_ADMIN_ROLE" = "ADMIN" ] && ok "OPENID_ADMIN_ROLE=ADMIN 已配置（原生 RBAC）" || warn "建议配置 OPENID_ADMIN_ROLE=ADMIN"
+[ "$L_TITLE" = "OneChat" ] && ok "APP_TITLE=OneChat" || warn "APP_TITLE 当前为 '${L_TITLE:-未配置}'，建议设为 OneChat"
+
+echo "=== 4. 活体接口、内网代理隔离与鉴权检查 ==="
+docker network inspect rgone-shared-net >/dev/null 2>&1 && ok "共享网络 rgone-shared-net 存在" || fail "缺少网络 rgone-shared-net"
+if curl -fsS --max-time 5 "${L_ISSUER}/.well-known/openid-configuration" | grep -q '"refresh_token"'; then
+  ok "OIDC Discovery 可访问且支持 refresh_token"
+else
+  fail "OIDC Discovery 不可访问或 RgOne 版本未包含 refresh_token 支持"
+fi
+curl -fsS --max-time 5 "${L_ISSUER}/jwks" | grep -q '"keys"' && ok "OIDC JWKS 可访问" || fail "OIDC JWKS 不可访问"
+
+# 宿主机不得直连内部代理端口 8089
+HOST_PROXY_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://127.0.0.1:${PROXY_PORT}/v1/models" 2>/dev/null || true)
+HOST_PROXY_CODE="${HOST_PROXY_CODE:-000}"
+if [ "$HOST_PROXY_CODE" = "000" ]; then
+  ok "宿主机 127.0.0.1:${PROXY_PORT} 不可达（内部端口隔离正常）"
+else
+  fail "宿主机 127.0.0.1:${PROXY_PORT} 可达 (HTTP $HOST_PROXY_CODE)，请立即移除宿主机端口映射"
+fi
+
+# 内网容器无 Token 访问 rgone-nginx-1:8089 必须返回 401
+LC_CONTAINER=$(docker ps --format '{{.Names}}' | grep -E 'librechat-librechat-1$|^librechat$' | head -n1 || true)
+if [ -n "$LC_CONTAINER" ]; then
+  P_CODE=$(docker exec "$LC_CONTAINER" node -e "fetch('http://${PROXY_CONTAINER}:${PROXY_PORT}/v1/models').then(r=>console.log(r.status)).catch(()=>console.log('000'))" 2>/dev/null || echo "000")
+  if [ "$P_CODE" = "401" ]; then
+    ok "内网 ${PROXY_CONTAINER}:${PROXY_PORT} 无 Token 返回 401（auth_request 生效）"
+  else
+    fail "内网 ${PROXY_CONTAINER}:${PROXY_PORT} 无 Token 返回 HTTP $P_CODE（预期 401）"
+  fi
+elif docker inspect "$PROXY_CONTAINER" >/dev/null 2>&1; then
+  P_CODE=$({ docker exec "$PROXY_CONTAINER" wget -S -O /dev/null "http://127.0.0.1:${PROXY_PORT}/v1/models" 2>&1 || true; } | awk '/HTTP\//{print $2}' | tail -n1)
+  if [ "$P_CODE" = "401" ]; then
+    ok "${PROXY_CONTAINER} 本地 ${PROXY_PORT} 无 Token 返回 401（auth_request 生效）"
+  else
+    fail "${PROXY_CONTAINER} 本地 ${PROXY_PORT} 无 Token 返回 HTTP ${P_CODE:-000}（预期 401）"
+  fi
+else
+  warn "未检测到 ${PROXY_CONTAINER} 或 LibreChat 运行容器，跳过 8089 活体鉴权探测"
+fi
+
+echo "==============================="
+echo "检查完成: PASS=$PASS  WARN=$WARN  FAIL=$FAIL"
+if [ "$FAIL" -eq 0 ]; then
+  echo ""
+  echo "全部通过！可直接启动："
+  echo "  docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d"
+else
+  exit 1
+fi

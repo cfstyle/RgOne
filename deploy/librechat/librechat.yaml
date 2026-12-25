@@ -1,8 +1,8 @@
-version: 1.2.1
+version: 1.3.13
 cache: true
 
 interface:
-  customWelcome: "欢迎使用行内 AI 对话工作台（Phase 1 POC）"
+  customWelcome: "你好，{{user.name}}！欢迎使用 OneChat"
   endpointsMenu: true
   modelSelect: true
   parameters: false
@@ -12,6 +12,10 @@ interface:
   bookmarks: true
   multiConvo: false
   agents: false
+  webSearch: false
+  runCode: false
+  artifacts: false
+  # 注：Projects 默认保持开启（在 LibreChat 中属根级配置对象，勿在 interface 下写布尔值）
   peoplePicker:
     users: false
     groups: false
@@ -19,9 +23,12 @@ interface:
 
 endpoints:
   custom:
-    - name: "NewAPI"
-      apiKey: "${NEW_API_API_KEY}"
-      baseURL: "${NEW_API_BASE_URL}/v1"
+    - name: "行内大模型"
+      # 必填校验占位；实际鉴权由下方 headers.Authorization 透传 OIDC Token，并由 rgone-nginx-1:8089 换为个人 sk-...
+      apiKey: "dummy-proxy-auth"
+      baseURL: "http://rgone-nginx-1:8089/v1"
+      headers:
+        Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
       models:
         default:
           - "DeepSeek-V4-Flash-0731-INT8"
@@ -31,14 +38,53 @@ endpoints:
       titleConvo: true
       titleModel: "DeepSeek-V4-Flash-0731-INT8"
       summarize: false
-      modelDisplayLabel: "行内大模型"
+      maxToolResultChars: 100000
+      tokenConfig:
+        DeepSeek-V4-Flash-0731-INT8:
+          prompt: 0
+          completion: 0
+          context: 1000000
+        Qwen3.7-Plus-VL-Thinking-INT8:
+          prompt: 0
+          completion: 0
+          context: 1000000
+        Qwen3.8-27B-BF16:
+          prompt: 0
+          completion: 0
+          context: 1000000
+
+modelSpecs:
+  enforce: false
+  prioritize: true
+  addedEndpoints:
+    - "行内大模型"
+  list:
+    - name: "onechat-default"
+      label: "Qwen3.7-Plus-VL-Thinking"
+      description: "行内默认主力模型，已自动接入 One 能力中心（OA、企业画像、图表等）"
+      default: true
+      showOnLanding: true
+      mcpServers:
+        - "ach"
+      preset:
+        endpoint: "行内大模型"
+        model: "Qwen3.7-Plus-VL-Thinking-INT8"
 
 mcpServers:
-  ach-hub:
+  ach:
+    title: "One 能力中心"
     type: streamable-http
-    url: "${ACH_MCP_URL}"
+    # 注意：LibreChat 0.8.4+ 不再在 MCP url 中展开 ${ENV_VAR}，且 ACH /mcp 无尾斜杠会 307 重定向被 SSRF 拦截，
+    # 因此此处必须使用字面量完整路径（带末尾 /）。
+    url: "http://ai-capability-hub-hub-core-1:8080/mcp/"
+    startup: false
     requiresOAuth: false
     headers:
       Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
     requestHeaders:
       X-Hub-Conversation-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"
+
+mcpSettings:
+  # LibreChat 1.3.x 强制要求对内网/Docker 容器 MCP 显式配置 host:port（不能带 http://）
+  allowedAddresses:
+    - "ai-capability-hub-hub-core-1:8080"

@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.security import decode_access_token
+from backend.app.models.admin_user import AdminUser
 from backend.app.models.employee import Employee
+from backend.app.services.init_db import parse_bootstrap_admin_emp_nos
 from backend.app.services.oidc_service import oidc_service
 
 router = APIRouter(prefix="/oidc", tags=["OIDC 单点登录"])
@@ -62,6 +64,20 @@ def _resolve_active_employee_from_token(token: str, db: Session) -> Optional[Emp
     return db.query(Employee).filter(Employee.emp_no == sub, Employee.is_active.is_(True)).first()
 
 
+def _resolve_oidc_roles(emp_no: str, db: Session) -> list[str]:
+    if emp_no in set(parse_bootstrap_admin_emp_nos()):
+        return ["ADMIN", "USER"]
+    admin = (
+        db.query(AdminUser)
+        .filter(
+            (AdminUser.emp_no == emp_no) | (AdminUser.username == emp_no),
+            AdminUser.is_active.is_(True),
+        )
+        .first()
+    )
+    return ["ADMIN", "USER"] if admin else ["USER"]
+
+
 def _extract_client_credentials(request: Request, form_or_json: Dict[str, Any]) -> tuple[str, str]:
     auth_hdr = (request.headers.get("Authorization") or "").strip()
     if auth_hdr.lower().startswith("basic "):
@@ -89,6 +105,7 @@ def openid_configuration(request: Request):
         "userinfo_endpoint": f"{issuer}/userinfo",
         "jwks_uri": f"{issuer}/jwks",
         "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["RS256"],
         "scopes_supported": ["openid", "profile", "email"],
@@ -101,6 +118,7 @@ def openid_configuration(request: Request):
             "email",
             "department",
             "dept_code",
+            "roles",
         ],
     }
 
@@ -183,6 +201,45 @@ async def token(
         return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"error": "invalid_client"})
 
     grant_type = str(data.get("grant_type") or "").strip()
+    issuer = _get_issuer(request)
+
+    if grant_type == "refresh_token":
+        raw_rt = str(data.get("refresh_token") or "").strip()
+        emp_no = oidc_service.verify_refresh_token(raw_rt, client_id=client_id)
+        if not emp_no:
+            return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "invalid_grant"})
+        emp = db.query(Employee).filter(
+            Employee.emp_no == emp_no,
+            Employee.is_active.is_(True),
+        ).first()
+        if not emp:
+            return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"error": "invalid_grant"})
+        roles = _resolve_oidc_roles(emp.emp_no, db)
+        id_token = oidc_service.sign_id_token(
+            emp_no=emp.emp_no,
+            name=emp.name,
+            client_id=client_id,
+            issuer=issuer,
+            roles=roles,
+        )
+        access_token, expires_in = oidc_service.sign_access_token(
+            emp_no=emp.emp_no,
+            name=emp.name,
+            roles=roles,
+            client_id=client_id,
+        )
+        refresh_token = oidc_service.sign_refresh_token(
+            emp_no=emp.emp_no,
+            client_id=client_id,
+        )
+        return {
+            "access_token": access_token,
+            "id_token": id_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "expires_in": expires_in,
+        }
+
     if grant_type != "authorization_code":
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -212,21 +269,29 @@ async def token(
     if not emp:
         return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"error": "invalid_grant"})
 
-    issuer = _get_issuer(request)
+    roles = _resolve_oidc_roles(emp.emp_no, db)
     id_token = oidc_service.sign_id_token(
         emp_no=emp.emp_no,
         name=emp.name,
         client_id=client_id,
         issuer=issuer,
         nonce=record.get("nonce", ""),
+        roles=roles,
     )
     access_token, expires_in = oidc_service.sign_access_token(
         emp_no=emp.emp_no,
         name=emp.name,
+        roles=roles,
+        client_id=client_id,
+    )
+    refresh_token = oidc_service.sign_refresh_token(
+        emp_no=emp.emp_no,
+        client_id=client_id,
     )
     return {
         "access_token": access_token,
         "id_token": id_token,
+        "refresh_token": refresh_token,
         "token_type": "Bearer",
         "expires_in": expires_in,
     }
@@ -250,4 +315,5 @@ def userinfo(request: Request, db: Session = Depends(get_db)):
         "email_verified": True,
         "department": emp.department or "",
         "dept_code": emp.dept_code or "",
+        "roles": _resolve_oidc_roles(emp.emp_no, db),
     }

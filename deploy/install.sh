@@ -51,15 +51,21 @@ read_env_var() {
 }
 
 render_nginx_conf() {
-    local upstream
+    local upstream proxy_secret
     upstream="$(read_env_var CAPABILITY_HUB_UPSTREAM)"
     upstream="${upstream:-hub-core:8080}"
+    proxy_secret="$(read_env_var INTERNAL_PROXY_SECRET)"
+    if [[ -z "$proxy_secret" ]]; then
+        echo "WARNING: INTERNAL_PROXY_SECRET is empty in .env. Internal proxy port 8089 will deny all requests (403) until configured." >&2
+    fi
     export CAPABILITY_HUB_UPSTREAM="$upstream"
+    export INTERNAL_PROXY_SECRET="$proxy_secret"
     if ! command -v envsubst >/dev/null 2>&1; then
         echo "envsubst is required to render nginx.conf from nginx.conf.template." >&2
         exit 1
     fi
-    envsubst '${CAPABILITY_HUB_UPSTREAM}' < nginx.conf.template > nginx.conf
+    envsubst '${CAPABILITY_HUB_UPSTREAM} ${INTERNAL_PROXY_SECRET}' < nginx.conf.template > nginx.conf
+    chmod 600 nginx.conf || true
 }
 
 upgrade_compose_and_nginx_if_legacy() {
@@ -72,7 +78,7 @@ upgrade_compose_and_nginx_if_legacy() {
     if [[ ! -e compose.yaml ]]; then
         cp -- "$src_dir/compose.yaml" compose.yaml
         COMPOSE_UPGRADED=1
-    elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-shared-net' compose.yaml; then
+    elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-shared-net' compose.yaml || ! grep -q 'INTERNAL_PROXY_SECRET' compose.yaml; then
         backup_compose="compose.yaml.bak.${stamp}"
         while [[ -e "$backup_compose" ]]; do
             backup_compose="compose.yaml.bak.${stamp}.$$"
@@ -94,7 +100,7 @@ upgrade_compose_and_nginx_if_legacy() {
         fi
         cp -- "$src_dir/nginx.conf.template" nginx.conf.template
         NGINX_UPGRADED=1
-    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template; then
+    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template || ! grep -q 'auth_resolve_sk' nginx.conf.template; then
         backup_nginx="nginx.conf.template.bak.${stamp}"
         while [[ -e "$backup_nginx" ]]; do
             backup_nginx="nginx.conf.template.bak.${stamp}.$$"
@@ -347,6 +353,10 @@ if [[ ! -e .env ]]; then
                 ;;
             CAPABILITY_HUB_INTERNAL_SECRET=)
                 value="$(od -An -v -N16 -tx1 /dev/urandom | tr -d '[:space:]')"
+                printf '%s%s\n' "$line" "$value"
+                ;;
+            INTERNAL_PROXY_SECRET=)
+                value="$(od -An -v -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
                 printf '%s%s\n' "$line" "$value"
                 ;;
             INIT_ADMIN_PASSWORD=)

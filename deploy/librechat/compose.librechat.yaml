@@ -21,6 +21,8 @@ services:
       - "${LIBRECHAT_PORT:-3080}:3080"
     volumes:
       - ./librechat.yaml:/app/librechat.yaml:ro
+      - ./patches/openidStrategy.js:/app/api/strategies/openidStrategy.js:ro
+      - ./assets/onechat-logo.svg:/app/client/dist/assets/logo.svg:ro
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/uploads:/app/uploads"
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/images:/app/client/public/images"
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/logs:/app/api/logs"
