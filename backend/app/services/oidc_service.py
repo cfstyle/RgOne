@@ -278,17 +278,23 @@ class OidcService:
     ) -> str:
         private_pem, _jwk, kid = self._ensure_keypair()
         now = datetime.now(timezone.utc)
+        now_ts = int(now.timestamp())
         ttl_seconds = (
             int(expires_seconds)
             if expires_seconds is not None
             else max(1, int(settings.OIDC_ACCESS_TOKEN_EXPIRE_HOURS or 12)) * 3600
         )
+        min_iat = self.get_min_valid_iat(emp_no)
+        iat = max(now_ts, min_iat) if min_iat else now_ts
+        exp = now_ts + ttl_seconds
+        if min_iat and iat > now_ts and ttl_seconds > 0 and exp <= iat:
+            exp = iat + ttl_seconds
         claims: Dict[str, Any] = {
             "iss": issuer,
             "sub": emp_no,
             "aud": client_id,
-            "iat": int(now.timestamp()),
-            "exp": int((now + timedelta(seconds=ttl_seconds)).timestamp()),
+            "iat": iat,
+            "exp": exp,
             "preferred_username": emp_no,
             "name": name or emp_no,
             "email": f"{emp_no}@rgrcb.local",
@@ -356,6 +362,69 @@ class OidcService:
             expires_delta=timedelta(days=days),
             min_iat=min_iat,
         )
+
+    def verify_proxy_token(self, token: str, *, client_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
+        """校验内部代理传入的 OIDC Token，返回 (payload, reason_code)。
+
+        支持：
+        - 本服务签发的 HS256 oidc_access（严格校验 typ/role/client_id/exp/注销水位线）
+        - 本服务签发的 RS256 id_token（严格验签/aud/exp/注销水位线，防部分分支误传 id_token）
+        """
+        raw = (token or "").strip()
+        if not raw:
+            return None, "missing_bearer"
+        if raw == "dummy-proxy-auth":
+            return None, "fallback_dummy_key"
+
+        expected_client = (client_id or "").strip()
+        # 1. 优先按 HS256 oidc_access 验签
+        try:
+            payload = jwt.decode(
+                raw,
+                settings.JWT_SECRET,
+                algorithms=[settings.JWT_ALGORITHM],
+                options={"verify_iat": False},
+            )
+            typ = payload.get("typ")
+            if typ != "oidc_access":
+                return None, f"wrong_typ_{typ or 'unknown'}"
+            sub = str(payload.get("sub") or "").strip()
+            if (
+                payload.get("role") != "employee"
+                or not expected_client
+                or payload.get("client_id") != expected_client
+                or not sub
+            ):
+                return None, "invalid_access_claims"
+            if self.is_token_revoked(sub, payload.get("iat")):
+                return None, "revoked_session"
+            return payload, "ok_access_token"
+        except jwt.ExpiredSignatureError:
+            return None, "expired_access_token"
+        except jwt.InvalidTokenError:
+            pass
+
+        # 2. 兼容本服务签发的合法未注销 RS256 id_token
+        try:
+            private_pem, _jwk, _kid = self._ensure_keypair()
+            public_key = serialization.load_pem_private_key(private_pem, password=None).public_key()
+            payload = jwt.decode(
+                raw,
+                public_key,
+                algorithms=["RS256"],
+                audience=expected_client,
+                options={"verify_iat": False},
+            )
+            sub = str(payload.get("sub") or "").strip()
+            if not sub:
+                return None, "invalid_signature"
+            if self.is_token_revoked(sub, payload.get("iat")):
+                return None, "revoked_session"
+            return payload, "ok_id_token"
+        except jwt.ExpiredSignatureError:
+            return None, "expired_id_token"
+        except Exception:
+            return None, "invalid_signature"
 
     def verify_refresh_token(self, refresh_token: str, *, client_id: str) -> Optional[str]:
         if not refresh_token:

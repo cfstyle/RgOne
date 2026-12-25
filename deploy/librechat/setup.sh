@@ -149,6 +149,9 @@ OPENID_USERNAME_CLAIM=preferred_username
 OPENID_NAME_CLAIM=name
 OPENID_REUSE_TOKENS=true
 OPENID_USE_END_SESSION_ENDPOINT=true
+SESSION_EXPIRY=43200000
+REFRESH_TOKEN_EXPIRY=604800000
+OPENID_REUSE_MAX_SESSION_AGE_MS=21600000
 MCP_USER_CONNECTION_IDLE_TIMEOUT=60000
 MCP_REGISTRY_CACHE_TTL=30000
 OPENID_BUTTON_LABEL="使用 One 工作台统一登录"
@@ -193,6 +196,18 @@ ensure_librechat_env_defaults() {
   if ! grep -q '^MCP_REGISTRY_CACHE_TTL=' "$LC_ENV"; then
     printf 'MCP_REGISTRY_CACHE_TTL=30000\n' >> "$LC_ENV"
     echo "[INFO] 已自动为 $LC_ENV 补齐 MCP_REGISTRY_CACHE_TTL=30000"
+  fi
+  if ! grep -q '^SESSION_EXPIRY=' "$LC_ENV"; then
+    printf '\n# ===== 会话生命周期对齐（消除默认 15 分钟边界中途 401） =====\nSESSION_EXPIRY=43200000\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 SESSION_EXPIRY=43200000 (12h)"
+  fi
+  if ! grep -q '^REFRESH_TOKEN_EXPIRY=' "$LC_ENV"; then
+    printf 'REFRESH_TOKEN_EXPIRY=604800000\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 REFRESH_TOKEN_EXPIRY=604800000 (7d)"
+  fi
+  if ! grep -q '^OPENID_REUSE_MAX_SESSION_AGE_MS=' "$LC_ENV"; then
+    printf 'OPENID_REUSE_MAX_SESSION_AGE_MS=21600000\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 OPENID_REUSE_MAX_SESSION_AGE_MS=21600000 (6h)"
   fi
 }
 
@@ -307,6 +322,8 @@ L_TITLE=$(get_env "$LC_ENV" APP_TITLE || true)
 L_SLO=$(get_env "$LC_ENV" OPENID_USE_END_SESSION_ENDPOINT || true)
 L_MCP_IDLE=$(get_env "$LC_ENV" MCP_USER_CONNECTION_IDLE_TIMEOUT || true)
 L_MCP_TTL=$(get_env "$LC_ENV" MCP_REGISTRY_CACHE_TTL || true)
+L_SESSION_EXP=$(get_env "$LC_ENV" SESSION_EXPIRY || true)
+L_OIDC_MAX_AGE=$(get_env "$LC_ENV" OPENID_REUSE_MAX_SESSION_AGE_MS || true)
 
 [ "$R_OIDC_ON" = "true" ] && ok "RgOne OIDC_ENABLED=true" || fail "RgOne OIDC_ENABLED 不是 true"
 [ ${#R_PSEC} -ge 16 ] && ok "RgOne INTERNAL_PROXY_SECRET 已配置" || fail "RgOne .env 缺少或过短 INTERNAL_PROXY_SECRET"
@@ -326,6 +343,8 @@ echo ",$R_REDIR," | grep -q ",$EXPECTED_CB," && ok "RgOne OIDC_REDIRECT_URIS 包
 [ "$L_SLO" = "true" ] && ok "OPENID_USE_END_SESSION_ENDPOINT=true 已配置（双向单点登出）" || warn "建议配置 OPENID_USE_END_SESSION_ENDPOINT=true 以启用双向单点登出"
 [ -n "$L_MCP_IDLE" ] && [ "$L_MCP_IDLE" -le 120000 ] 2>/dev/null && ok "MCP_USER_CONNECTION_IDLE_TIMEOUT=${L_MCP_IDLE}ms（工具列表快速刷新）" || warn "建议配置 MCP_USER_CONNECTION_IDLE_TIMEOUT=60000（默认 15 分钟过长）"
 [ -n "$L_MCP_TTL" ] && [ "$L_MCP_TTL" -le 60000 ] 2>/dev/null && ok "MCP_REGISTRY_CACHE_TTL=${L_MCP_TTL}ms（注册表快速刷新）" || warn "建议配置 MCP_REGISTRY_CACHE_TTL=30000"
+[ -n "$L_SESSION_EXP" ] && [ "$L_SESSION_EXP" -ge 3600000 ] 2>/dev/null && ok "SESSION_EXPIRY=${L_SESSION_EXP}ms（会话生命周期已对齐）" || warn "建议配置 SESSION_EXPIRY=43200000 (12h)"
+[ -n "$L_OIDC_MAX_AGE" ] && [ "$L_OIDC_MAX_AGE" -ge 3600000 ] 2>/dev/null && ok "OPENID_REUSE_MAX_SESSION_AGE_MS=${L_OIDC_MAX_AGE}ms（避免 15 分钟中途 401）" || warn "建议配置 OPENID_REUSE_MAX_SESSION_AGE_MS=21600000 (6h)"
 [ "$L_TITLE" = "OneChat" ] && ok "APP_TITLE=OneChat" || warn "APP_TITLE 当前为 '${L_TITLE:-未配置}'，建议设为 OneChat"
 
 echo "=== 4. 活体接口、内网代理隔离与鉴权检查 ==="

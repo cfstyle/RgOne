@@ -250,3 +250,52 @@ def test_resolve_sk_auto_provision_concurrent_creates_single_key(
     saved = db_session.query(UserToken).filter(UserToken.emp_no == proxy_env["conc"].emp_no).all()
     assert len(saved) == 1
     assert saved[0].status == "active"
+
+
+def test_verify_proxy_token_reasons_and_id_token_compat(client, proxy_env, tmp_path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "DEPLOYMENT_DATA_DIR", tmp_path)
+    oidc_service.reset_for_tests()
+    emp_no = proxy_env["cached"].emp_no
+    headers_base = {"X-Internal-Proxy-Secret": PROXY_SECRET}
+
+    # 1. dummy-proxy-auth -> fallback_dummy_key & 401
+    p, reason = oidc_service.verify_proxy_token("dummy-proxy-auth", client_id="librechat")
+    assert p is None and reason == "fallback_dummy_key"
+    assert client.get(ENDPOINT, headers={**headers_base, "Authorization": "Bearer dummy-proxy-auth"}).status_code == 401
+
+    # 2. 过期 oidc_access -> expired_access_token
+    expired_acc = create_access_token(
+        {"sub": emp_no, "typ": "oidc_access", "role": "employee", "client_id": "librechat"},
+        expires_delta=timedelta(seconds=-10),
+    )
+    p, reason = oidc_service.verify_proxy_token(expired_acc, client_id="librechat")
+    assert p is None and reason == "expired_access_token"
+
+    # 3. 错误 typ -> wrong_typ_...
+    portal_jwt = create_access_token({"sub": emp_no, "role": "employee"}, expires_delta=timedelta(hours=1))
+    p, reason = oidc_service.verify_proxy_token(portal_jwt, client_id="librechat")
+    assert p is None and reason == "wrong_typ_unknown"
+
+    # 4. 合法未过期 RS256 id_token -> ok_id_token & resolve-sk 返回 204
+    acc_tok, _ = oidc_service.sign_access_token(emp_no=emp_no, name="老员工", client_id="librechat")
+    id_tok = oidc_service.sign_id_token(
+        emp_no=emp_no,
+        name="老员工",
+        client_id="librechat",
+        issuer="http://rgone.test/api/v1/oidc",
+        expires_seconds=3600,
+    )
+    p, reason = oidc_service.verify_proxy_token(id_tok, client_id="librechat")
+    assert p is not None and p["sub"] == emp_no and reason == "ok_id_token"
+    r_id = client.get(ENDPOINT, headers={**headers_base, "Authorization": f"Bearer {id_tok}"})
+    assert r_id.status_code == 204
+    assert r_id.headers["X-Upstream-Authorization"] == "Bearer sk-cached-personal-key-001"
+
+    # 5. 注销员工后，原 oidc_access 与原 id_token 均返回 revoked_session & 401
+    oidc_service.revoke_employee(emp_no)
+    p_acc, r_acc = oidc_service.verify_proxy_token(acc_tok, client_id="librechat")
+    assert p_acc is None and r_acc == "revoked_session"
+    p_id, r_id_rev = oidc_service.verify_proxy_token(id_tok, client_id="librechat")
+    assert p_id is None and r_id_rev == "revoked_session"
+    assert client.get(ENDPOINT, headers={**headers_base, "Authorization": f"Bearer {acc_tok}"}).status_code == 401
+    assert client.get(ENDPOINT, headers={**headers_base, "Authorization": f"Bearer {id_tok}"}).status_code == 401
