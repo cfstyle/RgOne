@@ -193,6 +193,36 @@ if [[ -f "$RGONE_ENV" ]]; then
   upsert_env_key "$RGONE_ENV" "ONECHAT_SERVER_NAME" "$ONECHAT_HOST"
   upsert_env_key "$RGONE_ENV" "OIDC_ISSUER_URL" "$OIDC_ISSUER"
   upsert_env_key "$RGONE_ENV" "OIDC_REDIRECT_URIS" "$OIDC_REDIRECT"
+
+  RGONE_DIR="$(dirname "$RGONE_ENV")"
+  NGINX_TPL="${RGONE_DIR}/nginx.conf.template"
+  NGINX_CONF="${RGONE_DIR}/nginx.conf"
+  if [[ -f "$NGINX_TPL" ]]; then
+    if [[ "$MODE" == "check" ]]; then
+      echo "  [RENDER] 将基于 ${NGINX_TPL} 安全重渲染 ${NGINX_CONF}（CAPABILITY_HUB_UPSTREAM / INTERNAL_PROXY_SECRET / ONECHAT_SERVER_NAME）"
+    elif command -v envsubst >/dev/null 2>&1; then
+      CAP_UPSTREAM="$(get_env_val "$RGONE_ENV" "CAPABILITY_HUB_UPSTREAM")"
+      CAP_UPSTREAM="${CAP_UPSTREAM:-hub-core:8080}"
+      PROXY_SECRET="$(get_env_val "$RGONE_ENV" "INTERNAL_PROXY_SECRET")"
+      OC_SERVER_NAME="$(get_env_val "$RGONE_ENV" "ONECHAT_SERVER_NAME")"
+      OC_SERVER_NAME="${OC_SERVER_NAME:-$ONECHAT_HOST}"
+      if [[ -z "$PROXY_SECRET" ]]; then
+        echo "  [WARN]   INTERNAL_PROXY_SECRET 为空，渲染后 OneChat 一人一 Key 内部代理将无法鉴权，请检查 ${RGONE_ENV}"
+      fi
+      [[ -f "$NGINX_CONF" ]] && backup_once "$NGINX_CONF"
+      tmp_nginx="$(mktemp "${NGINX_CONF}.tmp.XXXXXX")"
+      CAPABILITY_HUB_UPSTREAM="$CAP_UPSTREAM" \
+      INTERNAL_PROXY_SECRET="$PROXY_SECRET" \
+      ONECHAT_SERVER_NAME="$OC_SERVER_NAME" \
+        envsubst '${CAPABILITY_HUB_UPSTREAM} ${INTERNAL_PROXY_SECRET} ${ONECHAT_SERVER_NAME}' \
+        < "$NGINX_TPL" > "$tmp_nginx"
+      chmod 600 "$tmp_nginx"
+      mv -f -- "$tmp_nginx" "$NGINX_CONF"
+      echo "  [RENDER] 已安全重渲染 ${NGINX_CONF} (chmod 600, ONECHAT_SERVER_NAME=${OC_SERVER_NAME}, CAPABILITY_HUB_UPSTREAM=${CAP_UPSTREAM})"
+    else
+      echo "  [WARN]   未检测到 envsubst，跳过自动重渲染 ${NGINX_CONF}，请手动执行 bash install.sh app"
+    fi
+  fi
 else
   echo "  [SKIP] 文件不存在: ${RGONE_ENV}"
 fi
@@ -200,9 +230,13 @@ fi
 # 2. OneChat .env.librechat + 可选 compose.extra-hosts.yaml
 LC_ENV="${LC_DIR}/.env.librechat"
 EXTRA_HOSTS_FILE="${LC_DIR}/compose.extra-hosts.yaml"
+OLD_OPENID_ISSUER=""
 echo ""
 echo "--- [2/3] OneChat: ${LC_ENV} ---"
 if [[ -f "$LC_ENV" ]]; then
+  if has_env_key "$LC_ENV" "OPENID_ISSUER"; then
+    OLD_OPENID_ISSUER="$(get_env_val "$LC_ENV" "OPENID_ISSUER")"
+  fi
   [[ "$MODE" == "apply" ]] && backup_once "$LC_ENV"
   upsert_env_key "$LC_ENV" "DOMAIN_CLIENT" "$ONECHAT_URL"
   upsert_env_key "$LC_ENV" "DOMAIN_SERVER" "$ONECHAT_URL"
@@ -247,12 +281,17 @@ fi
 echo ""
 if [[ "$MODE" == "check" ]]; then
   echo "预演完成：检测到 ${CHANGES_COUNT} 处待更新（未写入任何文件）。确认无误后加 --apply 执行。"
+  if [[ -n "$OLD_OPENID_ISSUER" && "$OLD_OPENID_ISSUER" != "$OIDC_ISSUER" ]]; then
+    echo ""
+    echo "  4) 迁移后请同步更新 OneChat MongoDB 存量用户 openidIssuer（避免 stored openidIssuer does not match token issuer）:"
+    echo "     cd \"${LC_DIR}\" && docker-compose -f compose.librechat.yaml --env-file .env.librechat exec -T librechat-mongodb mongosh LibreChat --eval 'db.users.updateMany({openidIssuer: \"${OLD_OPENID_ISSUER}\"}, {\$set: {openidIssuer: \"${OIDC_ISSUER}\"}})'"
+  fi
 else
   echo "更新完成：共写入 ${CHANGES_COUNT} 处变更。"
   echo ""
-  echo "请按以下三步依次重启生效（注意使用带连字符的 docker-compose）："
-  echo "  1) RgOne (重渲染 nginx.conf 并重启 backend/nginx):"
-  echo "     cd \"$(dirname "$RGONE_ENV")\" && bash install.sh app || (envsubst '\${CAPABILITY_HUB_UPSTREAM} \${INTERNAL_PROXY_SECRET} \${ONECHAT_SERVER_NAME}' < nginx.conf.template > nginx.conf && docker-compose up -d --force-recreate backend nginx)"
+  echo "请按以下步骤依次重启生效（注意使用带连字符的 docker-compose）："
+  echo "  1) RgOne:"
+  echo "     cd \"$(dirname "$RGONE_ENV")\" && docker-compose up -d --force-recreate backend nginx"
   echo "  2) AI Capability Hub:"
   echo "     cd \"$(dirname "$ACH_ENV")\" && docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d --force-recreate hub-core"
   if [[ -n "$HOST_IP" ]]; then
@@ -261,5 +300,9 @@ else
   else
     echo "  3) OneChat:"
     echo "     cd \"${LC_DIR}\" && docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat"
+  fi
+  if [[ -n "$OLD_OPENID_ISSUER" && "$OLD_OPENID_ISSUER" != "$OIDC_ISSUER" ]]; then
+    echo "  4) OneChat MongoDB 存量用户 openidIssuer 迁移（避免 stored openidIssuer does not match token issuer）:"
+    echo "     cd \"${LC_DIR}\" && docker-compose -f compose.librechat.yaml --env-file .env.librechat exec -T librechat-mongodb mongosh LibreChat --eval 'db.users.updateMany({openidIssuer: \"${OLD_OPENID_ISSUER}\"}, {\$set: {openidIssuer: \"${OIDC_ISSUER}\"}})'"
   fi
 fi
