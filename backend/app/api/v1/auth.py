@@ -425,9 +425,10 @@ def employee_session(
     db: Session = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
+    onechat_public_url = (settings.ONECHAT_PUBLIC_URL or "").strip().rstrip("/")
     cookie_jwt = (request.cookies.get("rgone_emp_session") or "").strip()
     if not cookie_jwt:
-        return {"authenticated": False}
+        return {"authenticated": False, "onechat_public_url": onechat_public_url}
     payload = decode_access_token(cookie_jwt)
     emp_no = str((payload or {}).get("sub") or "").strip()
     if (
@@ -437,7 +438,7 @@ def employee_session(
         or oidc_service.is_session_revoked(payload.get("sid"))
     ):
         response.delete_cookie("rgone_emp_session", path="/")
-        return {"authenticated": False}
+        return {"authenticated": False, "onechat_public_url": onechat_public_url}
     employee = (
         db.query(Employee)
         .filter(Employee.emp_no == emp_no, Employee.is_active.is_(True))
@@ -445,12 +446,13 @@ def employee_session(
     )
     if not employee:
         response.delete_cookie("rgone_emp_session", path="/")
-        return {"authenticated": False}
+        return {"authenticated": False, "onechat_public_url": onechat_public_url}
     return {
         "authenticated": True,
         "access_token": cookie_jwt,
         "emp_no": employee.emp_no,
         "name": employee.name,
+        "onechat_public_url": onechat_public_url,
     }
 
 

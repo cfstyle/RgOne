@@ -1,6 +1,15 @@
 version: 1.3.13
 cache: true
 
+fileConfig:
+  endpoints:
+    default:
+      fileLimit: 10
+      fileSizeLimit: 20
+      totalSizeLimit: 50
+  serverFileSizeLimit: 20
+  avatarSizeLimit: 2
+
 interface:
   customWelcome: "你好，{{user.name}}！欢迎使用 OneChat"
   endpointsMenu: true

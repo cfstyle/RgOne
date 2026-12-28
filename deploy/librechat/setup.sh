@@ -2,8 +2,9 @@
 # OneChat (LibreChat) 内网一键初始化与配置自检脚本（适用于无公网、HTTP 内网、仅支持 docker-compose 的服务器）
 # 用法：
 #   cd /home/projects/librechat
-#   bash setup.sh              # 交互式生成 .env.librechat + 自动提取内网 HTTP OIDC 补丁 + 全量自检
-#   bash setup.sh --check-only # 仅执行配置与连通性自检（不修改任何文件）
+#   bash setup.sh               # 交互式生成 .env.librechat + 自动提取内网 HTTP OIDC 补丁 + 全量自检
+#   bash setup.sh --check-only  # 仅执行配置与连通性自检（不修改任何文件）
+#   bash setup.sh --disable-rag # 停用 --profile rag（注释 RAG_API_URL 并停止/移除 RAG 容器）
 
 set -euo pipefail
 
@@ -18,9 +19,13 @@ PROXY_CONTAINER="${RGONE_NGINX_CONTAINER:-rgone-nginx-1}"
 PROXY_PORT="8089"
 
 CHECK_ONLY=0
-if [ "${1:-}" = "--check-only" ]; then
-  CHECK_ONLY=1
-fi
+DISABLE_RAG=0
+for arg in "$@"; do
+  case "$arg" in
+    --check-only) CHECK_ONLY=1 ;;
+    --disable-rag) DISABLE_RAG=1 ;;
+  esac
+done
 
 PASS=0; FAIL=0; WARN=0
 ok()   { echo -e "\033[32m[OK]\033[0m   $*"; PASS=$((PASS+1)); }
@@ -34,6 +39,58 @@ get_env() {
 md5_of() { printf '%s' "$1" | md5sum | awk '{print $1}'; }
 
 # 1. 清理 Windows 上传可能带来的 CRLF
+disable_rag_profile() {
+  echo "[INFO] 正在停用 OneChat --profile rag..."
+  if [ -f "$LC_ENV" ]; then
+    if grep -Eq '^[[:space:]]*RAG_API_URL=' "$LC_ENV"; then
+      local bak="${LC_ENV}.bak.$(date +%Y%m%d-%H%M%S)"
+      cp -p -- "$LC_ENV" "$bak"
+      echo "[INFO] 已备份 ${LC_ENV} -> ${bak}"
+      local tmp
+      tmp="$(mktemp "${LC_ENV}.tmp.XXXXXX")"
+      awk '
+        /^[[:space:]]*RAG_API_URL=/ {
+          if (!note_added) {
+            print "# RAG disabled: compliance docs served via policy-query MCP"
+            note_added = 1
+          }
+          print "# " $0
+          next
+        }
+        { print }
+      ' "$LC_ENV" > "$tmp"
+      chmod --reference="$LC_ENV" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+      mv -f -- "$tmp" "$LC_ENV"
+      echo "[OK]   已在 $LC_ENV 注释 RAG_API_URL"
+    else
+      echo "[INFO] $LC_ENV 中未发现启用的 RAG_API_URL，跳过注释"
+    fi
+  else
+    echo "[WARN] 未找到 $LC_ENV，仅尝试停删 RAG 容器"
+  fi
+
+  if command -v docker >/dev/null 2>&1 && command -v docker-compose >/dev/null 2>&1; then
+    local rag_running
+    rag_running="$(docker ps -a --format '{{.Names}}' | grep -E 'librechat-rag-api|librechat-vectordb' || true)"
+    if [ -n "$rag_running" ]; then
+      docker-compose -f "$SCRIPT_DIR/compose.librechat.yaml" --profile rag stop librechat-rag-api librechat-vectordb || true
+      docker-compose -f "$SCRIPT_DIR/compose.librechat.yaml" --profile rag rm -f librechat-rag-api librechat-vectordb || true
+      echo "[OK]   已停止并移除 RAG 容器（释放约 1.5–2 GB 内存）"
+    else
+      echo "[INFO] 未检测到运行中或残留的 RAG 容器"
+    fi
+  else
+    echo "[INFO] 当前环境未检测到 docker/docker-compose，已跳过容器操作"
+  fi
+  echo "[HINT] 请重启 librechat 容器使配置生效："
+  echo "       docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat"
+}
+
+if [ "$DISABLE_RAG" -eq 1 ]; then
+  disable_rag_profile
+  exit 0
+fi
+
 if [ "$CHECK_ONLY" -eq 0 ]; then
   for f in compose.librechat.yaml librechat.yaml; do
     [ -f "$f" ] && sed -i 's/\r$//' "$f"
@@ -211,6 +268,58 @@ ensure_librechat_env_defaults() {
   fi
 }
 
+disable_rag_profile() {
+  echo "[INFO] 正在停用 OneChat --profile rag..."
+  if [ -f "$LC_ENV" ]; then
+    if grep -Eq '^[[:space:]]*RAG_API_URL=' "$LC_ENV"; then
+      local bak="${LC_ENV}.bak.$(date +%Y%m%d-%H%M%S)"
+      cp -p -- "$LC_ENV" "$bak"
+      echo "[INFO] 已备份 ${LC_ENV} -> ${bak}"
+      local tmp
+      tmp="$(mktemp "${LC_ENV}.tmp.XXXXXX")"
+      awk '
+        /^[[:space:]]*RAG_API_URL=/ {
+          if (!note_added) {
+            print "# RAG disabled: compliance docs served via policy-query MCP"
+            note_added = 1
+          }
+          print "# " $0
+          next
+        }
+        { print }
+      ' "$LC_ENV" > "$tmp"
+      chmod --reference="$LC_ENV" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+      mv -f -- "$tmp" "$LC_ENV"
+      echo "[OK]   已在 $LC_ENV 注释 RAG_API_URL"
+    else
+      echo "[INFO] $LC_ENV 中未发现启用的 RAG_API_URL，跳过注释"
+    fi
+  else
+    echo "[WARN] 未找到 $LC_ENV，仅尝试停删 RAG 容器"
+  fi
+
+  if command -v docker >/dev/null 2>&1 && command -v docker-compose >/dev/null 2>&1; then
+    local rag_running
+    rag_running="$(docker ps -a --format '{{.Names}}' | grep -E 'librechat-rag-api|librechat-vectordb' || true)"
+    if [ -n "$rag_running" ]; then
+      docker-compose -f "$SCRIPT_DIR/compose.librechat.yaml" --profile rag stop librechat-rag-api librechat-vectordb || true
+      docker-compose -f "$SCRIPT_DIR/compose.librechat.yaml" --profile rag rm -f librechat-rag-api librechat-vectordb || true
+      echo "[OK]   已停止并移除 RAG 容器（释放约 1.5–2 GB 内存）"
+    else
+      echo "[INFO] 未检测到运行中或残留的 RAG 容器"
+    fi
+  else
+    echo "[INFO] 当前环境未检测到 docker/docker-compose，已跳过容器操作"
+  fi
+  echo "[HINT] 请重启 librechat 容器使配置生效："
+  echo "       docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat"
+}
+
+if [ "$DISABLE_RAG" -eq 1 ]; then
+  disable_rag_profile
+  exit 0
+fi
+
 if [ "$CHECK_ONLY" -eq 0 ]; then
   generate_env_if_missing
   ensure_librechat_env_defaults
@@ -293,7 +402,7 @@ if [ -n "$L_RAG_URL" ]; then
     R_CODE=$(docker exec "$RAG_CONTAINER" python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status)" 2>/dev/null || echo "000")
     [ "$R_CODE" = "200" ] && ok "RAG API /health 探活通过 (HTTP 200)" || fail "RAG API /health 异常 (HTTP $R_CODE)"
   else
-    warn "RAG 容器未运行（启动命令：docker-compose -f compose.librechat.yaml --env-file .env.librechat --profile rag up -d）"
+    warn "RAG_API_URL 未注释但 RAG 容器未运行（如需停用执行 bash setup.sh --disable-rag；如需启动执行 docker-compose -f compose.librechat.yaml --env-file .env.librechat --profile rag up -d）"
   fi
 fi
 

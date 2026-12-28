@@ -7,7 +7,28 @@ export interface OneChatBrowserCheckResult {
 
 export const ONECHAT_MIN_CHROMIUM_VERSION = 105
 
+let runtimeOneChatUrl = ''
+
+export function setRuntimeOneChatUrl(url?: string | null): void {
+  const cleaned = (url || '').trim().replace(/\/+$/, '')
+  if (!cleaned) {
+    runtimeOneChatUrl = ''
+    return
+  }
+  try {
+    const parsed = new URL(cleaned)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      runtimeOneChatUrl = cleaned
+    }
+  } catch {
+    // 忽略非法 URL，保留既有回退逻辑
+  }
+}
+
 export function getOneChatUrl(): string {
+  if (runtimeOneChatUrl) {
+    return runtimeOneChatUrl
+  }
   const configured = (import.meta.env.VITE_ONECHAT_URL || '').trim()
   if (configured) {
     return configured.replace(/\/+$/, '')

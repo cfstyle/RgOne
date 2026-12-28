@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     # 统一对外入口与离线 Verdaccio 插件市场配置
     RGONE_PUBLIC_URL: str = ""
+    ONECHAT_PUBLIC_URL: str = ""  # OneChat 对外访问基址（如 http://chat.rg）；留空时前端回退为同主机 :3080
     RGONE_SHARE_PUBLIC_URL: str = ""  # 仅用于分享短链和二维码对外基址；留空时自动回退 RGONE_PUBLIC_URL
     VERDACCIO_URL: str = "http://verdaccio:4873"
     AUTO_SYNC_BUILTIN_PLUGINS: bool = False

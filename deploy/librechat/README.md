@@ -158,3 +158,49 @@ docker-compose -f compose.librechat.yaml --env-file .env.librechat --profile rag
    docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat
    ```
    完成后按第 6 节核心链路抽检一次即可。
+
+---
+
+## 9. 域名迁移、停用 RAG 与上传清理
+
+### 9.1 一键切换 `one.rg` / `chat.rg` 域名
+
+```bash
+# 先只读预演（可选 --host-ip 生成容器内域名映射，--keep-legacy-ip 保留过渡期旧回调）
+bash /home/projects/rgone/deploy/migrate-domain.sh --check \
+  --rgone-url http://one.rg --onechat-url http://chat.rg \
+  --host-ip 32.13.26.153 --keep-legacy-ip 32.13.26.153:3080
+
+# 确认无误后执行备份与写入
+bash /home/projects/rgone/deploy/migrate-domain.sh --apply \
+  --rgone-url http://one.rg --onechat-url http://chat.rg \
+  --host-ip 32.13.26.153 --keep-legacy-ip 32.13.26.153:3080
+```
+
+如生成了 `compose.extra-hosts.yaml`，启动 OneChat 时叠加 `-f compose.extra-hosts.yaml`：
+
+```bash
+docker-compose -f compose.librechat.yaml -f compose.extra-hosts.yaml --env-file .env.librechat up -d --force-recreate librechat
+```
+
+### 9.2 停用 `--profile rag`（释放约 1.5–2 GB 内存）
+
+合规制度检索统一走 `policy-query` MCP 后，可一键注释 `RAG_API_URL` 并停删 `librechat-rag-api` / `librechat-vectordb`：
+
+```bash
+cd /home/projects/librechat
+bash setup.sh --disable-rag
+docker-compose -f compose.librechat.yaml --env-file .env.librechat up -d --force-recreate librechat
+```
+
+### 9.3 上传文件定期清理（默认保留 7 天）
+
+`librechat.yaml` 已限制单对话最多 10 个文件、单文件 20 MB、总计 50 MB。可通过 `crontab` 每日清理旧上传与生成图片：
+
+```bash
+# 预演
+bash /home/projects/librechat/cleanup-uploads.sh --dry-run
+
+# 示例 crontab（每天凌晨 3:30 执行）
+30 3 * * * LIBRECHAT_DATA_DIR=/data/librechat RETENTION_DAYS=7 bash /home/projects/librechat/cleanup-uploads.sh >> /var/log/onechat-cleanup.log 2>&1
+```

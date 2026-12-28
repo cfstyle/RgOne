@@ -51,20 +51,23 @@ read_env_var() {
 }
 
 render_nginx_conf() {
-    local upstream proxy_secret
+    local upstream proxy_secret onechat_server_name
     upstream="$(read_env_var CAPABILITY_HUB_UPSTREAM)"
     upstream="${upstream:-hub-core:8080}"
     proxy_secret="$(read_env_var INTERNAL_PROXY_SECRET)"
+    onechat_server_name="$(read_env_var ONECHAT_SERVER_NAME)"
+    onechat_server_name="${onechat_server_name:-chat.rg}"
     if [[ -z "$proxy_secret" ]]; then
         echo "WARNING: INTERNAL_PROXY_SECRET is empty in .env. Internal proxy port 8089 will deny all requests (403) until configured." >&2
     fi
     export CAPABILITY_HUB_UPSTREAM="$upstream"
     export INTERNAL_PROXY_SECRET="$proxy_secret"
+    export ONECHAT_SERVER_NAME="$onechat_server_name"
     if ! command -v envsubst >/dev/null 2>&1; then
         echo "envsubst is required to render nginx.conf from nginx.conf.template." >&2
         exit 1
     fi
-    envsubst '${CAPABILITY_HUB_UPSTREAM} ${INTERNAL_PROXY_SECRET}' < nginx.conf.template > nginx.conf
+    envsubst '${CAPABILITY_HUB_UPSTREAM} ${INTERNAL_PROXY_SECRET} ${ONECHAT_SERVER_NAME}' < nginx.conf.template > nginx.conf
     chmod 600 nginx.conf || true
 }
 
@@ -78,7 +81,7 @@ upgrade_compose_and_nginx_if_legacy() {
     if [[ ! -e compose.yaml ]]; then
         cp -- "$src_dir/compose.yaml" compose.yaml
         COMPOSE_UPGRADED=1
-    elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-shared-net' compose.yaml || ! grep -q 'INTERNAL_PROXY_SECRET' compose.yaml; then
+    elif ! grep -q 'verdaccio:' compose.yaml || ! grep -q 'rgone-shared-net' compose.yaml || ! grep -q 'INTERNAL_PROXY_SECRET' compose.yaml || ! grep -q 'ONECHAT_PUBLIC_URL' compose.yaml; then
         backup_compose="compose.yaml.bak.${stamp}"
         while [[ -e "$backup_compose" ]]; do
             backup_compose="compose.yaml.bak.${stamp}.$$"
@@ -100,7 +103,7 @@ upgrade_compose_and_nginx_if_legacy() {
         fi
         cp -- "$src_dir/nginx.conf.template" nginx.conf.template
         NGINX_UPGRADED=1
-    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template || ! grep -q 'auth_resolve_sk' nginx.conf.template || ! grep -q '/mcp-artifacts/' nginx.conf.template; then
+    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template || ! grep -q 'auth_resolve_sk' nginx.conf.template || ! grep -q '/mcp-artifacts/' nginx.conf.template || ! grep -q 'ONECHAT_SERVER_NAME' nginx.conf.template || ! grep -q 'onechat_upstream' nginx.conf.template; then
         backup_nginx="nginx.conf.template.bak.${stamp}"
         while [[ -e "$backup_nginx" ]]; do
             backup_nginx="nginx.conf.template.bak.${stamp}.$$"
@@ -143,7 +146,7 @@ sync_librechat_bundle() {
             printf '==> [ONECHAT] Backed up %s -> %s\n' "$cfg_file" "$backup_file"
         fi
     done
-    for cfg_file in librechat.yaml compose.librechat.yaml setup.sh .env.librechat.example README.md; do
+    for cfg_file in librechat.yaml compose.librechat.yaml setup.sh cleanup-uploads.sh .env.librechat.example README.md; do
         if [[ -f "$src_dir/librechat/$cfg_file" ]]; then
             cp -- "$src_dir/librechat/$cfg_file" "$target_dir/$cfg_file"
         fi
@@ -154,6 +157,10 @@ sync_librechat_bundle() {
     if [[ -f "$target_dir/setup.sh" ]]; then
         sed -i 's/\r$//' "$target_dir/setup.sh"
         chmod +x "$target_dir/setup.sh"
+    fi
+    if [[ -f "$target_dir/cleanup-uploads.sh" ]]; then
+        sed -i 's/\r$//' "$target_dir/cleanup-uploads.sh"
+        chmod +x "$target_dir/cleanup-uploads.sh"
     fi
     printf '==> [ONECHAT] Synced librechat bundle to %s (.env.librechat preserved)\n' "$target_dir"
 
@@ -253,6 +260,10 @@ if [[ "${1:-}" == app ]]; then
     if [[ -f "$stage/app/backup-sqlite.sh" ]]; then
         cp -- "$stage/app/backup-sqlite.sh" backup-sqlite.sh
         chmod +x backup-sqlite.sh
+    fi
+    if [[ -f "$stage/app/migrate-domain.sh" ]]; then
+        cp -- "$stage/app/migrate-domain.sh" migrate-domain.sh
+        chmod +x migrate-domain.sh
     fi
     upgrade_stamp="$(date +%Y%m%d_%H%M%S)"
     upgrade_compose_and_nginx_if_legacy "$stage/app" "$upgrade_stamp"

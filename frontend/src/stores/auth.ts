@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useToast } from '@/composables/useToast'
-import { getOneChatUrl } from '@/utils/onechat'
+import { getOneChatUrl, setRuntimeOneChatUrl } from '@/utils/onechat'
 
 export type AdminRole = 'super_admin' | 'operator' | 'auditor' | ''
 
@@ -86,6 +86,10 @@ export const useAuthStore = defineStore('auth', () => {
         access_token?: string
         emp_no?: string
         name?: string
+        onechat_public_url?: string
+      }
+      if (typeof data.onechat_public_url === 'string') {
+        setRuntimeOneChatUrl(data.onechat_public_url)
       }
       if (data.authenticated && data.access_token && data.emp_no) {
         empToken.value = data.access_token

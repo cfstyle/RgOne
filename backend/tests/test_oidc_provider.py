@@ -380,7 +380,7 @@ def test_session_sync_logout_revocation_and_same_second_relogin(client, oidc_env
     # 1. 无 Cookie -> authenticated=false
     r_empty = client.get("/api/v1/auth/session")
     assert r_empty.status_code == 200
-    assert r_empty.json() == {"authenticated": False}
+    assert r_empty.json() == {"authenticated": False, "onechat_public_url": ""}
 
     # 2. 携带有效 Cookie（带 sid）-> 恢复会话
     emp_jwt = create_access_token(
@@ -406,7 +406,7 @@ def test_session_sync_logout_revocation_and_same_second_relogin(client, oidc_env
     assert r_out.json() == {"ok": True}
     assert "rgone_emp_session=" in r_out.headers.get("set-cookie", "")
 
-    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": emp_jwt}).json() == {"authenticated": False}
+    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": emp_jwt}).json() == {"authenticated": False, "onechat_public_url": ""}
     assert oidc_service.verify_access_token(acc_tok, client_id="librechat") is None
     assert oidc_service.verify_refresh_token(ref_tok, client_id="librechat") is None
     assert (
@@ -551,7 +551,7 @@ def test_sid_isolation_between_chrome_and_dsh_and_legacy_compat(client, oidc_env
 
     # 3. Chrome 端 /end-session 仅吊销 sid_chrome：Chrome 全部失效（含 introspect），DSH 与旧无 sid Token 不受影响
     client.get("/api/v1/oidc/end-session", cookies={"rgone_emp_session": chrome_jwt})
-    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": chrome_jwt}).json() == {"authenticated": False}
+    assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": chrome_jwt}).json() == {"authenticated": False, "onechat_public_url": ""}
     assert oidc_service.verify_access_token(acc_after_refresh, client_id="librechat") is None
     assert oidc_service.verify_refresh_token(rt_after_refresh, client_id="librechat") is None
     assert (
@@ -586,3 +586,28 @@ def test_sid_isolation_between_chrome_and_dsh_and_legacy_compat(client, oidc_env
     assert client.get("/api/v1/me/token", headers={"Authorization": f"Bearer {dsh_jwt}"}).status_code == 401
     assert client.get("/api/v1/auth/session", cookies={"rgone_emp_session": chrome_jwt_2}).json()["authenticated"] is True
     assert oidc_service.verify_access_token(chrome_acc_2, client_id="librechat") is not None
+
+
+def test_session_returns_onechat_public_url_unauth_and_auth(client, oidc_env, monkeypatch):
+    emp_active, _ = oidc_env
+    monkeypatch.setattr(settings, "ONECHAT_PUBLIC_URL", "http://chat.rg///")
+
+    r_unauth = client.get("/api/v1/auth/session")
+    assert r_unauth.status_code == 200
+    assert r_unauth.json() == {
+        "authenticated": False,
+        "onechat_public_url": "http://chat.rg",
+    }
+
+    emp_jwt = create_access_token(
+        {"sub": emp_active.emp_no, "role": "employee", "name": emp_active.name, "sid": "sid_url_test"},
+        expires_delta=timedelta(hours=1),
+    )
+    r_auth = client.get("/api/v1/auth/session", cookies={"rgone_emp_session": emp_jwt})
+    assert r_auth.status_code == 200
+    body = r_auth.json()
+    assert body["authenticated"] is True
+    assert body["onechat_public_url"] == "http://chat.rg"
+
+    monkeypatch.setattr(settings, "ONECHAT_PUBLIC_URL", "")
+    assert client.get("/api/v1/auth/session").json()["onechat_public_url"] == ""
