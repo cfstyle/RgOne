@@ -18,7 +18,7 @@ export interface ReleaseMilestone {
   entries: ReleaseEntry[]
 }
 
-export const PLATFORM_CURRENT_VERSION = '2026.12.25'
+export const PLATFORM_CURRENT_VERSION = '2026.12.28'
 
 export const PLATFORM_ORIGIN_INFO = {
   achCreatedDate: '2026-11-12',
@@ -43,12 +43,51 @@ export const KIND_META: Record<ChangeKind, { label: string }> = {
 
 export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
   {
+    id: '2026.12.28',
+    date: '2026-12-28',
+    version: 'v2026.12.28',
+    title: '多域名无缝切换、OneChat 内存瘦身与全链路 OA 附件落盘解析',
+    summary: '上线 one.rg / chat.rg 同机多域名接入与一键迁移脚本，支持停用向量 RAG 释放内存并治理文件上传；ACH 强化临时产物短 TTL 签名校验，协同 OA 附件下载统一双端直链并联动 office-doc v1.1.0 与 doc-converter 完成多格式解析升级。',
+    highlight: true,
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '支持 one.rg / chat.rg 同机多域名接入与一键域名迁移',
+        detail: 'Nginx 80 端口新增 chat.rg 反代并保留默认虚拟主机兼容旧 IP，后端 /api/v1/auth/session 运行时下发 ONECHAT_PUBLIC_URL 同步驱动导航入口与双向单点登出，配套 deploy/migrate-domain.sh（支持 --check 预演、--apply 自动备份与过渡期双活回调）。',
+      },
+      {
+        kind: 'improve',
+        project: 'rgone',
+        title: 'OneChat 内存瘦身与文件上传治理',
+        detail: 'setup.sh 新增 --disable-rag 一键停用向量 RAG 组件释放约 1.5–2 GB 内存（合规制度查询统一走制度问答 MCP），librechat.yaml 补齐 fileConfig 上传限额，并新增 7 天过期上传清理脚本 cleanup-uploads.sh。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: '临时产物安全增强与短 TTL 签名下载',
+        detail: 'hub-core /artifacts 扩展支持 .doc/.xls/.ppt/.wps/.et/.ofd/.sql/.txt/.zip 等全量办公与研发附件格式，对 OA 附件启用 30 分钟独立短 TTL 与 HMAC 短期签名校验（强制 attachment 下载 + no-store），零额外配置。',
+      },
+      {
+        kind: 'feat',
+        project: 'plugins',
+        title: '通用办公文档助手 office-doc v1.1.0 多格式解析升级与 doc-converter 转换服务',
+        detail: '新增文件头魔数嗅探（自动识别 HTML/XML/RTF/DOCX 伪装的“假 .doc”）、UTF-8/GB18030 纯文本与脚本直读、纯 Python .ofd 与 .zip 安全拆包解析，并新增独立轻量 doc-converter Sidecar 容器承接老版二进制 .doc/.ppt/.wps/.et 转换。',
+      },
+      {
+        kind: 'improve',
+        project: 'plugins',
+        title: '协同 OA 附件下载双端统一（fanwei-oa-mcp v1.9.0）',
+        detail: '下载原文件统一落盘并输出 30 分钟有效安全下载链接，彻底消除大体积 Base64 撑爆对话上下文问题，客户端（DSH）与网页端（OneChat）均可一键原文件名下载，并支持零传输直接衔接 office-doc 解析。',
+      },
+    ],
+  },
+  {
     id: '2026.12.25',
     date: '2026-12-25',
     version: 'v2026.12.25',
     title: 'OneChat 全面上线：门户融合、一人一 Key 代理、bge-m3 RAG 与多端出图/办公文档 MCP',
     summary: '完成 OneChat（LibreChat）P0 鉴权代理与 P1 门户融合升级：门户顶栏与首页以 OneChat 为主角并内置 Chrome < 105 升级引导；ACH 新增临时产物服务与客户端来源透传，上线 echarts-viz v1.1.0 多端出图与通用办公插件 office-doc v1.0.0。',
-    highlight: true,
     entries: [
       {
         kind: 'feat',
