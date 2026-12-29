@@ -227,7 +227,7 @@ const handleSubmitToCase = () =>
 
 const handleOpenQr = () =>
   runWithSnapshot(submitting, '生成二维码失败', created => {
-    qrTarget.value = { url: created.share_url, title: created.title }
+    qrTarget.value = { url: created.external_share_url || created.share_url, title: created.title }
     qrOpen.value = true
     emit('created', created)
   })

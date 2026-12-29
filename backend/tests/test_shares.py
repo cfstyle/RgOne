@@ -77,6 +77,7 @@ def test_create_share_short_code_and_public_view_count(client, emp_headers, monk
     assert len(code) == 8
     assert not any(ch in code for ch in "0O1lI")
     assert created["share_url"] == f"https://rgone.bank.internal/s/{code}"
+    assert created["external_share_url"] == f"https://rgone.bank.internal/s/{code}"
     assert created["access_scope"] == "intranet"
     assert created["expires_at"] is None
 
@@ -513,14 +514,30 @@ def test_share_public_url_overrides_and_falls_back(client, emp_headers, monkeypa
     )
     assert res.status_code == 201
     code = res.json()["short_code"]
-    assert res.json()["share_url"] == f"https://zy.rgrcb.com:9540/s/{code}"
+    assert res.json()["share_url"] == f"http://one.rg/s/{code}"
+    assert res.json()["external_share_url"] == f"https://zy.rgrcb.com:9540/s/{code}"
 
-    # 留空 RGONE_SHARE_PUBLIC_URL 时自动回退 RGONE_PUBLIC_URL
+    # SSR 元数据 og:image 仍指向外网域名
+    ssr = client.get(f"/s/{code}")
+    assert ssr.status_code == 200
+    assert 'property="og:image" content="https://zy.rgrcb.com:9540/share-logo.png"' in ssr.text
+
+    # 留空 RGONE_SHARE_PUBLIC_URL 时两者均回退 RGONE_PUBLIC_URL
     monkeypatch.setattr(settings, "RGONE_SHARE_PUBLIC_URL", "")
     mine = client.get("/api/v1/shares/mine", headers=emp_headers)
     assert mine.status_code == 200
     matched = next(item for item in mine.json()["items"] if item["short_code"] == code)
     assert matched["share_url"] == f"http://one.rg/s/{code}"
+    assert matched["external_share_url"] == f"http://one.rg/s/{code}"
+
+    # 仅配置 RGONE_SHARE_PUBLIC_URL、留空 RGONE_PUBLIC_URL 时两者均回退外网域名
+    monkeypatch.setattr(settings, "RGONE_PUBLIC_URL", "")
+    monkeypatch.setattr(settings, "RGONE_SHARE_PUBLIC_URL", "https://zy.rgrcb.com:9540/")
+    mine_ext = client.get("/api/v1/shares/mine", headers=emp_headers)
+    assert mine_ext.status_code == 200
+    matched_ext = next(item for item in mine_ext.json()["items"] if item["short_code"] == code)
+    assert matched_ext["share_url"] == f"https://zy.rgrcb.com:9540/s/{code}"
+    assert matched_ext["external_share_url"] == f"https://zy.rgrcb.com:9540/s/{code}"
 
 
 def test_share_cover_jpg_renders_caches_revokes_and_protects_login_scope(client, emp_headers, tmp_path, monkeypatch):

@@ -204,7 +204,7 @@ onMounted(() => {
             <button
               type="button"
               class="act-btn"
-              @click="qrTarget = { url: item.share_url, title: item.title }"
+              @click="qrTarget = { url: item.external_share_url || item.share_url, title: item.title }"
             >
               <QrCode :size="13" />
               <span>二维码</span>

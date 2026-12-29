@@ -29,6 +29,7 @@ export type ShareAccessScope = 'intranet' | 'login'
 export interface ShareSummary {
   short_code: string
   share_url: string
+  external_share_url?: string
   title: string
   description: string
   access_scope: ShareAccessScope

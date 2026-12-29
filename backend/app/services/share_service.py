@@ -54,6 +54,31 @@ def build_share_origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
+def build_intranet_share_origin(request: Request) -> str:
+    """内网短链基址：优先 RGONE_PUBLIC_URL，其次 RGONE_SHARE_PUBLIC_URL，最后回退请求 Host。"""
+    configured = (settings.RGONE_PUBLIC_URL or "").strip().rstrip("/")
+    if configured:
+        return configured
+    share_configured = (settings.RGONE_SHARE_PUBLIC_URL or "").strip().rstrip("/")
+    if share_configured:
+        return share_configured
+    fwd_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    host = fwd_host or (request.headers.get("Host") or "").strip()
+    if host:
+        fwd_proto = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        proto = fwd_proto if fwd_proto in {"http", "https"} else request.url.scheme
+        return f"{proto}://{host}"
+    return str(request.base_url).rstrip("/")
+
+
+def intranet_share_url(request: Request, short_code: str) -> str:
+    return f"{build_intranet_share_origin(request)}/s/{short_code}"
+
+
+def external_share_url(request: Request, short_code: str) -> str:
+    return f"{build_share_origin(request)}/s/{short_code}"
+
+
 def share_url(request: Request, short_code: str) -> str:
     return f"{build_share_origin(request)}/s/{short_code}"
 
@@ -82,7 +107,8 @@ def serialize_summary(
 ) -> Dict[str, Any]:
     data: Dict[str, Any] = {
         "short_code": row.short_code,
-        "share_url": share_url(request, row.short_code),
+        "share_url": intranet_share_url(request, row.short_code),
+        "external_share_url": external_share_url(request, row.short_code),
         "title": row.title,
         "description": row.description,
         "access_scope": row.access_scope,
