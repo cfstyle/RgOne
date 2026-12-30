@@ -18,7 +18,7 @@ export interface ReleaseMilestone {
   entries: ReleaseEntry[]
 }
 
-export const PLATFORM_CURRENT_VERSION = '2026.12.28'
+export const PLATFORM_CURRENT_VERSION = '2026.12.30'
 
 export const PLATFORM_ORIGIN_INFO = {
   achCreatedDate: '2026-11-12',
@@ -43,12 +43,51 @@ export const KIND_META: Record<ChangeKind, { label: string }> = {
 
 export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
   {
+    id: '2026.12.30',
+    date: '2026-12-30',
+    version: 'v2026.12.30',
+    title: '轻量级系统监控、内外网双短链与 v2 动态封面、MCP 中文名及 OneChat 推广收口',
+    summary: '上线宿主机与核心容器轻量监控页（零常驻内存、90 天趋势与企微阈值告警）；落地内外网双短链分工、4 套 v2 场景化动态分享封面及小秘书卡片防空壳保护；ACH 统一注入 MCP 工具中文展示名提升对话可读性，并配套 OneChat 双模式图标、模型收敛、只读脱敏体检与评测集。',
+    highlight: true,
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '上线后台「系统监控」页与零常驻宿主机采集告警',
+        detail: '新增纯标准库采集脚本 deploy/collect-system-metrics.py 与幂等 cron 安装脚本（每 1 分钟写独立 DELETE 模式 metrics.db，0644/0755 供容器只读，保留 90 天自动清理）；复用 XiaomishuService 新增 /api/v1/internal/system-alert（内存 ≥82% 或容器重启/OOM，15 分钟冷却，仅 2xx 记账）；后台 /admin/monitor 支持 24h/7d/30d/90d 降采样趋势与 80% 警戒线。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '内外网双短链分工与 v2 场景化动态分享封面',
+        detail: 'share_url 默认返回内网短链供复制与对话展示，新增 external_share_url 专供二维码与企微卡片，SSR og:image 保持外网基址；share_cover_service.py 升级至 v2 缓存与 4 套场景封面模板（曜石白/碧玉青/琥珀金/金融蓝），按关键词自动匹配。',
+      },
+      {
+        kind: 'improve',
+        project: 'rgone',
+        title: 'OneChat 双模式图标、模型收敛、只读体检与评测集',
+        detail: '新增专业/轻量模式图标（onechat-think.png / onechat-fast.png）并接入 compose.librechat.yaml 与 librechat.yaml；提供 converge-models.py（唯一性校验、自动备份与避坑注释保留）、严格脱敏的 diagnose-rollout.sh（支持 --emp 查日志）及 deploy/librechat/evals 评测集。',
+      },
+      {
+        kind: 'feat',
+        project: 'ach',
+        title: 'hub-core v0.2.3 统一注入 MCP 工具中文展示名',
+        detail: '在 GovernanceMiddleware.on_list_tools 为未显式声明标题的工具透明注入中文 title 与 annotations.title（{服务中文名} · {简短动作}，总长 ≤36 字），保留英文 name 与既有 annotations，支持 HUB_INJECT_TOOL_CN_TITLE 开关秒级回退。',
+      },
+      {
+        kind: 'fix',
+        project: 'ach',
+        title: '小秘书卡片防空壳首页链接与内外网短链自动改写',
+        detail: 'rgone-portal v1.0.6 同步返回内网 share_url 与外网 external_share_url（cover_url 基于外网推导）；xiaomishu v1.1.2 拦截根域名首页占位 url，并新增 XIAOMISHU_CARD_SHARE_ORIGIN 自动将误传的内网短链及内网 favicon/cover.jpg 改写为企微可达外网地址。',
+      },
+    ],
+  },
+  {
     id: '2026.12.28',
     date: '2026-12-28',
     version: 'v2026.12.28',
-    title: '多域名无缝切换、OneChat 内存瘦身与全链路 OA 附件落盘解析',
-    summary: '上线 one.rg / chat.rg 同机多域名接入与一键迁移脚本，支持停用向量 RAG 释放内存并治理文件上传；ACH 强化临时产物短 TTL 签名校验，协同 OA 附件下载统一双端直链并联动 office-doc v1.1.0 与 doc-converter 完成多格式解析升级。',
-    highlight: true,
+    title: '双向 SSO/SLO 会话重构、多域名无缝切换、内存瘦身与全链路 OA 附件解析',
+    summary: '补齐双向 SSO 会话同步与按会话 sid 精确撤销的单点登出（SLO），消除 15 分钟边界 401 掉线与被动登出循环并缩短 MCP 缓存刷新延迟；上线 one.rg / chat.rg 同机多域名接入、一键迁移脚本与 OneChat 内存瘦身；ACH 强化临时产物短 TTL 签名校验，联动 office-doc v1.1.0、doc-converter 与 fanwei-oa-mcp v1.9.0 完成多格式解析升级，并修复离线打包与镜像源适配。',
     entries: [
       {
         kind: 'feat',
@@ -57,16 +96,46 @@ export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
         detail: 'Nginx 80 端口新增 chat.rg 反代并保留默认虚拟主机兼容旧 IP，后端 /api/v1/auth/session 运行时下发 ONECHAT_PUBLIC_URL 同步驱动导航入口与双向单点登出，配套 deploy/migrate-domain.sh（支持 --check 预演、--apply 自动备份与过渡期双活回调）。',
       },
       {
+        kind: 'feat',
+        project: 'rgone',
+        title: '双向 SSO 会话同步与按会话 (sid) 精确撤销的单点登出 (SLO)',
+        detail: '新增 /api/v1/auth/session 静默会话同步与 RP-Initiated 单点登出；撤销机制由工号级水位线升级为按会话 sid 精确撤销（旧 Cookie 授权时自动引导重登换发 sid），前端补充跨标签页 storage 同步与切回前台 visibilitychange 校验。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '修复被动 401 登出死循环并隔离 DSH 内嵌上下文',
+        detail: '被动收到 401 时仅清理当前端本地登录态，避免误调 /logout 级联踢掉其他端会话；/embed/ 内嵌视图跳过主门户会话同步与 storage 监听，防止桌面端干扰，并微调顶栏 OneChat 按钮视觉样式。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '对齐 OneChat 会话有效期并增强代理 Token 诊断',
+        detail: 'setup.sh 与 .env.librechat.example 自动补齐 SESSION_EXPIRY（12h）、REFRESH_TOKEN_EXPIRY（7d）与 OPENID_REUSE_MAX_SESSION_AGE_MS（6h），消除默认 15 分钟边界中途 401 掉线；resolve-sk 接入 verify_proxy_token 输出明确拒绝原因并兼容 id_token 校验。',
+      },
+      {
         kind: 'improve',
         project: 'rgone',
         title: 'OneChat 内存瘦身与文件上传治理',
         detail: 'setup.sh 新增 --disable-rag 一键停用向量 RAG 组件释放约 1.5–2 GB 内存（合规制度查询统一走制度问答 MCP），librechat.yaml 补齐 fileConfig 上传限额，并新增 7 天过期上传清理脚本 cleanup-uploads.sh。',
       },
       {
+        kind: 'improve',
+        project: 'rgone',
+        title: '缩短 MCP 工具列表刷新延迟并修复同步部署流程',
+        detail: 'setup.sh 自动配置 MCP_USER_CONNECTION_IDLE_TIMEOUT=60000 与 MCP_REGISTRY_CACHE_TTL=30000 加速工具变更生效；install.sh 同步 librechat/ 模板时改为执行完整 setup.sh，确保新增默认项自动落盘。',
+      },
+      {
         kind: 'feat',
         project: 'ach',
         title: '临时产物安全增强与短 TTL 签名下载',
         detail: 'hub-core /artifacts 扩展支持 .doc/.xls/.ppt/.wps/.et/.ofd/.sql/.txt/.zip 等全量办公与研发附件格式，对 OA 附件启用 30 分钟独立短 TTL 与 HMAC 短期签名校验（强制 attachment 下载 + no-store），零额外配置。',
+      },
+      {
+        kind: 'fix',
+        project: 'ach',
+        title: '修复离线导出、插件打包过滤与 doc-converter 镜像源适配',
+        detail: 'export-offline.sh 排除 .deps、doc-converter 与 fanwei-oa-mcp 目录，package-mcp.py 打包 zip 排除 .deps 目录；doc-converter Dockerfile 自动补全 APT_MIRROR 协议并同步替换 Debian security 源。',
       },
       {
         kind: 'feat',
