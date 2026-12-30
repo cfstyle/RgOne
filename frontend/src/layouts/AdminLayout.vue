@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
+  Activity,
   LayoutDashboard,
   Users,
   KeyRound,
@@ -42,6 +43,7 @@ const pendingArticleCount = ref(0)
 
 const allMenuItems = [
   { label: '运行总览', path: '/admin/dashboard', icon: LayoutDashboard },
+  { label: '系统监控', path: '/admin/monitor', icon: Activity },
   { label: '员工管理', path: '/admin/employees', icon: Users },
   { label: '密钥管理', path: '/admin/tokens', icon: KeyRound },
   { label: '资料下载', path: '/admin/files', icon: Download },

@@ -19,6 +19,7 @@ from backend.app.api.v1.internal_proxy import router as internal_proxy_router
 from backend.app.api.v1.shares import router as shares_router
 from backend.app.api.v1.admin_shares import router as admin_shares_router
 from backend.app.api.v1.audit_logs import router as audit_logs_router
+from backend.app.api.v1.admin_monitor import router as admin_monitor_router
 from backend.app.api.v1.oidc import router as oidc_router
 
 api_router = APIRouter(prefix="/v1")
@@ -42,4 +43,5 @@ api_router.include_router(internal_proxy_router)
 api_router.include_router(shares_router)
 api_router.include_router(admin_shares_router)
 api_router.include_router(audit_logs_router)
+api_router.include_router(admin_monitor_router)
 api_router.include_router(oidc_router)

@@ -38,6 +38,13 @@ class McpNotifyPayload(BaseModel):
     review_comment: Optional[str] = None
 
 
+class SystemAlertPayload(BaseModel):
+    level: str = "warning"
+    title: str
+    lines: List[str] = []
+    alert_key: str = ""
+
+
 def _verify_internal_api_key(x_internal_api_key: Optional[str]) -> None:
     candidates = [
         k.strip()
@@ -164,4 +171,31 @@ async def handle_mcp_notify(
         "success": True,
         "event": payload.event,
         "notified": notified,
+    }
+
+
+@router.post("/system-alert", summary="接收宿主机采集脚本的系统/容器阈值告警并推送小秘书通知")
+async def handle_system_alert(
+    payload: SystemAlertPayload,
+    x_internal_api_key: Optional[str] = Header(None, alias="X-Internal-Api-Key"),
+    db: Session = Depends(get_db),
+):
+    _verify_internal_api_key(x_internal_api_key)
+
+    level = (payload.level or "warning").strip().lower()
+    badge = "严重告警" if level == "critical" else "预警"
+    title = (payload.title or "系统监控异常").strip()[:120]
+    reviewers = _get_mcp_permission_reviewers(db)
+    if reviewers:
+        lines = [
+            f"【RgOne 系统监控{badge}】{title}",
+            *[str(line).strip() for line in (payload.lines or []) if str(line).strip()][:12],
+        ]
+        await XiaomishuService.notify_users(db, reviewers, lines)
+
+    return {
+        "success": True,
+        "alert_key": (payload.alert_key or "").strip(),
+        "level": level,
+        "notified": reviewers,
     }

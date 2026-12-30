@@ -97,6 +97,11 @@ const router = createRouter({
           component: () => import('@/views/admin/AdminDashboardView.vue'),
         },
         {
+          path: 'monitor',
+          name: 'admin-monitor',
+          component: () => import('@/views/admin/AdminMonitorView.vue'),
+        },
+        {
           path: 'employees',
           name: 'admin-employees',
           component: () => import('@/views/admin/AdminEmployeesView.vue'),
