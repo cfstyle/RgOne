@@ -40,24 +40,20 @@ endpoints:
         Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
       models:
         default:
-          - "DeepSeek-V4-Flash-0731-INT8"
-          - "Qwen3.7-Plus-VL-Thinking-INT8"
+          # 参考模板；线上执行 deploy/librechat/converge-models.py 会自动读取真实 3.8 / 3.6 模型 ID 并收敛
           - "Qwen3.8-27B-BF16"
+          - "Qwen3.6-Placeholder"
         fetch: false
       titleConvo: true
-      titleModel: "DeepSeek-V4-Flash-0731-INT8"
+      titleModel: "Qwen3.6-Placeholder"
       summarize: false
       maxToolResultChars: 100000
       tokenConfig:
-        DeepSeek-V4-Flash-0731-INT8:
-          prompt: 0
-          completion: 0
-          context: 1000000
-        Qwen3.7-Plus-VL-Thinking-INT8:
-          prompt: 0
-          completion: 0
-          context: 1000000
         Qwen3.8-27B-BF16:
+          prompt: 0
+          completion: 0
+          context: 1000000
+        Qwen3.6-Placeholder:
           prompt: 0
           completion: 0
           context: 1000000
@@ -68,37 +64,28 @@ modelSpecs:
   addedEndpoints:
     - "行内大模型"
   list:
-    - name: "qwen37-vl-thinking"
-      label: "Qwen3.7-Plus-VL-Thinking"
-      description: "主力思考与多模态模型（1M 上下文，默认接入 One Hub）"
+    - name: "pro-mode"
+      label: "专业模式（推荐）"
+      description: "默认推荐 · 适合 Excel 表格处理、业务分析与工具调用"
       default: true
       showOnLanding: false
       mcpServers:
         - "ach"
       preset:
         endpoint: "行内大模型"
-        model: "Qwen3.7-Plus-VL-Thinking-INT8"
-        modelLabel: "Qwen3.7-Plus-VL-Thinking"
-    - name: "deepseek-v4-flash"
-      label: "DeepSeek-V4-Flash"
-      description: "高速通用与问答模型（1M 上下文，默认接入 One Hub）"
-      showOnLanding: false
-      mcpServers:
-        - "ach"
-      preset:
-        endpoint: "行内大模型"
-        model: "DeepSeek-V4-Flash-0731-INT8"
-        modelLabel: "DeepSeek-V4-Flash"
-    - name: "qwen38-27b"
-      label: "Qwen3.8-27B"
-      description: "轻量快速响应模型（1M 上下文，默认接入 One Hub）"
-      showOnLanding: false
-      mcpServers:
-        - "ach"
-      preset:
-        endpoint: "行内大模型"
         model: "Qwen3.8-27B-BF16"
-        modelLabel: "Qwen3.8-27B"
+        modelLabel: "专业模式（推荐）"
+    - name: "lite-mode"
+      label: "轻量模式（更快）"
+      description: "响应更快 · 适合轻量问答与文案润色"
+      default: false
+      showOnLanding: false
+      mcpServers:
+        - "ach"
+      preset:
+        endpoint: "行内大模型"
+        model: "Qwen3.6-Placeholder"
+        modelLabel: "轻量模式（更快）"
 
 mcpServers:
   ach:

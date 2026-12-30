@@ -204,3 +204,24 @@ bash /home/projects/librechat/cleanup-uploads.sh --dry-run
 # 示例 crontab（每天凌晨 3:30 执行）
 30 3 * * * LIBRECHAT_DATA_DIR=/data/librechat RETENTION_DAYS=7 bash /home/projects/librechat/cleanup-uploads.sh >> /var/log/onechat-cleanup.log 2>&1
 ```
+
+---
+
+## 10. 信贷管理部推广前核查清单
+
+1. **只读一键体检与跨账号排查**：
+   ```bash
+   bash /home/projects/rgone/deploy/librechat/diagnose-rollout.sh --emp <第二测试工号>
+   ```
+   输出已自动脱敏（不含密钥/Token 原值），重点确认 `hub-core` 日志中第二账号未触发 Skill 的根因（默认模型 / 工具权限 / `SKILL.md` `description`）。
+2. **核查共享 Skill 默认激活方式**：确认管理后台默认启用、`SKILL.md` `always-apply: true` 或 `DEPLOYMENT_SKILLS_DIR` 只读下发状态，保持 `interface.agents: false`。
+3. **模型收敛为双模式（先预览再落盘）**：
+   ```bash
+   python3 /home/projects/rgone/deploy/librechat/converge-models.py \
+     --config /home/projects/librechat/librechat.yaml --dry-run
+   # 核对线上真实 3.8 / 3.6 模型 ID 无误后执行：
+   python3 /home/projects/rgone/deploy/librechat/converge-models.py \
+     --config /home/projects/librechat/librechat.yaml --apply
+   docker-compose -f /home/projects/librechat/compose.librechat.yaml --env-file /home/projects/librechat/.env.librechat restart librechat
+   ```
+4. **真实押品 Excel 端到端实测**：使用信贷部样本测试「上传 → `office-doc` 解析 → 筛查 → 写回 → 下载」完整链路，对比 `专业模式（推荐）` 与 `轻量模式（更快）` 通过率、摸清安全行数红线，并在 `RgOne` 后台「系统监控」页观察宿主机与容器内存峰值。
