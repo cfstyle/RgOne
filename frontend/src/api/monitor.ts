@@ -54,6 +54,27 @@ export interface ContainerHealthItem {
   started_at: string
 }
 
+export interface RealtimeActiveUser {
+  emp_no: string
+  name: string
+  department: string
+  last_seen_at: string
+  idle_seconds: number
+  is_active_2m: boolean
+  is_active_5m: boolean
+}
+
+export interface RealtimeActivitySummary {
+  active_2m: number
+  active_5m: number
+  active_15m: number
+  active_60m: number
+  requests_5m: number
+  safe_to_restart: boolean
+  recent_users: RealtimeActiveUser[]
+  updated_at: string
+}
+
 export interface SystemMonitorOverview {
   range: MonitorRange
   collector_status: CollectorStatus
@@ -63,8 +84,9 @@ export interface SystemMonitorOverview {
   host_series: HostSeriesPoint[]
   container_series: ContainerSeriesItem[]
   containers: ContainerHealthItem[]
+  realtime_activity?: RealtimeActivitySummary
 }
 
 export function getAdminSystemMonitor(range: MonitorRange = '24h'): Promise<SystemMonitorOverview> {
-  return request<SystemMonitorOverview>(`/admin/monitor/overview?range=${encodeURIComponent(range)}`)
+  return request<SystemMonitorOverview>(`/admin/monitor/overview?range=${encodeURIComponent(range)}`, {}, true)
 }

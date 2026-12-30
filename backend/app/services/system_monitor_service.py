@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from backend.app.core.config import BASE_DIR, settings
+from backend.app.services.realtime_activity_service import get_realtime_activity_snapshot
 
 MonitorRange = Literal["24h", "7d", "30d", "90d"]
 
@@ -47,7 +48,7 @@ def _bucket_label(bucket_ts: int, range_key: str) -> str:
     return dt.strftime("%m-%d %H:%M")
 
 
-def _empty_overview(range_key: str) -> Dict[str, Any]:
+def _empty_overview(range_key: str, *, now_ts: Optional[int] = None) -> Dict[str, Any]:
     return {
         "range": range_key,
         "collector_status": "not_configured",
@@ -57,6 +58,7 @@ def _empty_overview(range_key: str) -> Dict[str, Any]:
         "host_series": [],
         "container_series": [],
         "containers": [],
+        "realtime_activity": get_realtime_activity_snapshot(now_ts=now_ts),
     }
 
 
@@ -68,12 +70,12 @@ def get_system_monitor_overview(
 ) -> Dict[str, Any]:
     if range_key not in RANGE_BUCKETS:
         range_key = "24h"
+    current_ts = int(now_ts if now_ts is not None else time.time())
     target = Path(db_path) if db_path is not None else resolve_monitor_db_path()
     if not target.is_file():
-        return _empty_overview(range_key)
+        return _empty_overview(range_key, now_ts=current_ts)
 
     window_sec, bucket_sec = RANGE_BUCKETS[range_key]
-    current_ts = int(now_ts if now_ts is not None else time.time())
     start_ts = current_ts - window_sec
 
     uri = f"file:{target.as_posix()}?mode=ro"
@@ -81,14 +83,14 @@ def get_system_monitor_overview(
         conn = sqlite3.connect(uri, uri=True, timeout=3.0)
         conn.row_factory = sqlite3.Row
     except sqlite3.Error:
-        return _empty_overview(range_key)
+        return _empty_overview(range_key, now_ts=current_ts)
 
     try:
         latest_row = conn.execute(
             "SELECT * FROM host_metrics ORDER BY ts DESC LIMIT 1"
         ).fetchone()
         if latest_row is None:
-            return _empty_overview(range_key)
+            return _empty_overview(range_key, now_ts=current_ts)
 
         last_ts = int(latest_row["ts"])
         collector_status = "ok" if (current_ts - last_ts) <= STALE_THRESHOLD_SECONDS else "stale"
@@ -210,8 +212,9 @@ def get_system_monitor_overview(
             "host_series": host_series,
             "container_series": container_series,
             "containers": containers,
+            "realtime_activity": get_realtime_activity_snapshot(now_ts=current_ts),
         }
     except sqlite3.Error:
-        return _empty_overview(range_key)
+        return _empty_overview(range_key, now_ts=current_ts)
     finally:
         conn.close()

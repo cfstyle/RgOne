@@ -17,6 +17,7 @@ from backend.app.models.employee import Employee
 from backend.app.models.token import UserToken
 from backend.app.services.auth_service import AuthService
 from backend.app.services.oidc_service import oidc_service
+from backend.app.services.realtime_activity_service import record_onechat_activity
 
 logger = logging.getLogger("internal_proxy")
 
@@ -109,6 +110,7 @@ async def _claim_with_lease_wait(db: Session, emp_no: str) -> tuple[UserToken, s
 async def resolve_sk(
     authorization: Optional[str] = Header(None, alias="Authorization"),
     x_internal_proxy_secret: Optional[str] = Header(None, alias="X-Internal-Proxy-Secret"),
+    x_original_uri: Optional[str] = Header(None, alias="X-Original-URI"),
     db: Session = Depends(get_db),
 ):
     _verify_proxy_secret(x_internal_proxy_secret)
@@ -134,10 +136,22 @@ async def resolve_sk(
     user_token = db.query(UserToken).filter(UserToken.emp_no == emp_no).first()
     if user_token is not None:
         raw_key = _decrypt_active_key(user_token, emp_no)
+        record_onechat_activity(
+            emp_no=emp_no,
+            name=employee.name or "",
+            department=employee.department or "",
+            original_uri=x_original_uri or "",
+        )
         logger.info("resolve-sk emp_no=%s result=cached_key", emp_no)
         return _build_key_response(raw_key)
 
     user_token, outcome = await _claim_with_lease_wait(db, emp_no)
     raw_key = _decrypt_active_key(user_token, emp_no)
+    record_onechat_activity(
+        emp_no=emp_no,
+        name=employee.name or "",
+        department=employee.department or "",
+        original_uri=x_original_uri or "",
+    )
     logger.info("resolve-sk emp_no=%s result=%s", emp_no, outcome)
     return _build_key_response(raw_key)

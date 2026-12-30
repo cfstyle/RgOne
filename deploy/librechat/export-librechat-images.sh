@@ -36,7 +36,7 @@ fi
 
 arch="${platform#linux/}"
 
-LIBRECHAT_IMAGE="${LIBRECHAT_IMAGE:-ghcr.io/danny-avila/librechat:latest}"
+LIBRECHAT_IMAGE="${LIBRECHAT_IMAGE:-ghcr.io/librechat-ai/librechat:v0.8.9}"
 LIBRECHAT_MONGO_IMAGE="${LIBRECHAT_MONGO_IMAGE:-mongo:7.0}"
 LIBRECHAT_MEILI_IMAGE="${LIBRECHAT_MEILI_IMAGE:-getmeili/meilisearch:v1.12.3}"
 LIBRECHAT_RAG_IMAGE="${LIBRECHAT_RAG_IMAGE:-ghcr.io/danny-avila/librechat-rag-api-dev-lite:latest}"

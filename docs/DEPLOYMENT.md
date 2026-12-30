@@ -163,6 +163,33 @@ sh /home/projects/rgone/install.sh app /home/projects/rgone-app-amd64.tar.gz
 0 3 * * * RGONE_DB=/home/projects/rgone/data/app.db HUB_DB=/home/projects/ai-capability-hub/data/hub.db BACKUP_DIR=/home/projects/backups/sqlite /bin/bash /home/projects/rgone/backup-sqlite.sh >> /var/log/rgone-sqlite-backup.log 2>&1
 ```
 
+### 3. 宿主机轻量系统监控（90 天留存 + 可选小秘书告警）
+
+`collect-system-metrics.py` 基于纯 Python 标准库实现，每次采集后即退出（**零常驻内存**），自动写入独立 SQLite（`data/monitor/metrics.db`，`DELETE` 日志模式，自动保留最近 90 天数据，带文件锁防并发重入），由 RgOne 后台「系统监控」页面只读展示宿主机 CPU/内存/负载/磁盘及各 Docker 容器资源趋势。
+
+1. **可选：开启阈值告警推送**（不配不影响本地采集与后台图表，仅跳过小秘书推送；告警接收人默认读取 `MCP_PERMISSION_REVIEWERS`）：
+   ```bash
+   cd /home/projects/rgone
+   echo "RGONE_NOTIFY_API_KEY=$(openssl rand -hex 24)" >> .env
+   docker-compose up -d --force-recreate backend
+   ```
+   > `RGONE_NOTIFY_API_KEY` 为宿主机采集脚本调用 `POST /api/v1/internal/system-alert` 时的自签内部鉴权密钥，本地随机生成即可。
+
+2. **一键安装定时任务并验证落库**（幂等，可重复执行）：
+   ```bash
+   cd /home/projects/rgone
+   bash install-monitor-cron.sh
+   ```
+   该脚本会依次完成：
+   - 创建 `data/monitor`（`0755`，确保 `backend` 容器 UID `10001` 只读可读）并赋予 `collect-system-metrics.py` 执行权限；
+   - 写入 `/etc/cron.d/rgone-system-monitor`（每 1 分钟采集一次，日志输出至 `/var/log/rgone-monitor.log`）；
+   - 立即试跑一次并校验 `data/monitor/metrics.db` 生成且权限为 `0644`。
+
+3. **停用 / 卸载**：
+   ```bash
+   rm -f /etc/cron.d/rgone-system-monitor
+   ```
+
 ---
 
 ## 四、上线后 10 项端到端验收清单
@@ -187,6 +214,7 @@ sh /home/projects/rgone/install.sh app /home/projects/rgone-app-amd64.tar.gz
 9. **停用员工 401 即时吊销**：在 RgOne 后台停用测试员工账号，其持有的门户会话及 DSH 内 `rgone-hub` MCP 调用立即返回 `401 Unauthorized`。
 10. **热备脚本与定时任务试跑**：手动执行一次 `bash /home/projects/rgone/backup-sqlite.sh`，确认 `/home/projects/backups/sqlite/` 成功产出 `rgone-app-*.db` 与 `hub-*.db`。
 11. **AI 分析成果分享与长图导出**：在 DSH 对话回复下点击「分享成果」唤起工作台分享弹窗，确认可成功生成 `/s/{code}` 短链、导出 2 倍高清长图 PNG，在未登录浏览器打开行内免登短链能正常交互渲染图表并点赞，在「工作台 → 分享」Tab 可完成编辑、撤销与删除。
+12. **宿主机轻量系统监控**：执行 `bash /home/projects/rgone/install-monitor-cron.sh` 确认 `data/monitor/metrics.db` 生成，进入管理后台「系统监控」页面确认宿主机 CPU/内存/磁盘与容器资源曲线正常展示。
 
 ---
 

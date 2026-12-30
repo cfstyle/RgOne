@@ -1,6 +1,6 @@
 services:
   librechat:
-    image: "${LIBRECHAT_IMAGE:-ghcr.io/danny-avila/librechat:latest}"
+    image: "${LIBRECHAT_IMAGE:-ghcr.io/librechat-ai/librechat:v0.8.9}"
     pull_policy: never
     restart: unless-stopped
     stop_grace_period: 75s

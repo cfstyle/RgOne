@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ECharts } from 'echarts/core'
-import { Activity, AlertTriangle, Cpu, HardDrive, MemoryStick, RefreshCw, Server, Terminal } from 'lucide-vue-next'
+import { Activity, AlertTriangle, Cpu, HardDrive, MemoryStick, RefreshCw, Server, Terminal, Users } from 'lucide-vue-next'
 import { MdButton, MdCard, MdSwitch, useToast } from '@/components/m3'
 import { init as initChart } from '@/components/workbench/usageCharts'
 import {
@@ -56,6 +56,22 @@ const restartTotal = computed(() =>
   overview.value.containers.reduce((acc, c) => acc + (c.restart_count || 0), 0)
 )
 const memHighAlert = computed(() => (overview.value.latest_host?.mem_pct ?? 0) >= 80)
+const realtime = computed(() => overview.value.realtime_activity ?? {
+  active_2m: 0,
+  active_5m: 0,
+  active_15m: 0,
+  active_60m: 0,
+  requests_5m: 0,
+  safe_to_restart: true,
+  recent_users: [],
+  updated_at: '',
+})
+
+function fmtIdle(seconds: number): string {
+  if (seconds < 60) return `${seconds}秒前`
+  const mins = Math.floor(seconds / 60)
+  return `${mins}分钟前`
+}
 
 function fmtMb(mb: number): string {
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GiB`
@@ -285,12 +301,57 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <MdCard variant="outlined" class="realtime-card">
+      <div class="realtime-head">
+        <div class="realtime-title">
+          <Users :size="16" class="title-icon" />
+          <h3>OneChat 实时活跃</h3>
+          <span :class="['status-pill', realtime.safe_to_restart ? 'st-ok' : 'st-stale']">
+            {{ realtime.safe_to_restart ? '可安全升级 · 近 5 分钟无新请求' : `近 5 分钟有 ${realtime.active_5m} 人活跃` }}
+          </span>
+        </div>
+        <span class="card-hint">基于内部代理实时统计 · 避开高峰期升级参考</span>
+      </div>
+      <div class="realtime-stats">
+        <div class="rt-stat">
+          <span class="rt-label">近 5 分钟（活跃/对话中）</span>
+          <strong :class="['rt-num tabular-nums', { 'warn-text': realtime.active_5m > 0 }]">{{ realtime.active_5m }} <small>人</small></strong>
+        </div>
+        <div class="rt-stat">
+          <span class="rt-label">近 15 分钟活跃</span>
+          <strong class="rt-num tabular-nums">{{ realtime.active_15m }} <small>人</small></strong>
+        </div>
+        <div class="rt-stat">
+          <span class="rt-label">近 1 小时活跃</span>
+          <strong class="rt-num tabular-nums">{{ realtime.active_60m }} <small>人</small></strong>
+        </div>
+        <div class="rt-stat">
+          <span class="rt-label">近 5 分钟模型请求（含标题/状态）</span>
+          <strong class="rt-num tabular-nums">{{ realtime.requests_5m }} <small>次</small></strong>
+        </div>
+      </div>
+      <div v-if="realtime.recent_users.length > 0" class="rt-users">
+        <span class="rt-users-label">近期活跃：</span>
+        <span
+          v-for="u in realtime.recent_users"
+          :key="u.emp_no"
+          :class="['rt-user-chip', { 'is-live': u.is_active_5m }]"
+          :title="`${u.name} (${u.emp_no}) ${u.department ? '· ' + u.department : ''}`"
+        >
+          <span :class="['rt-dot', u.is_active_5m ? 'dot-ok' : 'dot-idle']" />
+          <span>{{ u.name }}</span>
+          <span v-if="u.department" class="muted">· {{ u.department }}</span>
+          <span class="muted tabular-nums">{{ fmtIdle(u.idle_seconds) }}</span>
+        </span>
+      </div>
+    </MdCard>
+
     <MdCard v-if="overview.collector_status === 'not_configured'" variant="outlined" class="empty-card">
       <div class="empty-guide">
         <Terminal :size="28" class="empty-icon" />
         <h3>尚未检测到宿主机监控采集数据</h3>
         <p>在服务器部署目录执行一次幂等安装命令，即可每分钟采集宿主机与容器指标（纯标准库、零常驻内存）：</p>
-        <pre class="install-cmd">bash deploy/install-monitor-cron.sh</pre>
+        <pre class="install-cmd">bash install-monitor-cron.sh</pre>
       </div>
     </MdCard>
 
@@ -771,5 +832,99 @@ onBeforeUnmount(() => {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.realtime-card {
+  --md-card-padding: 14px 18px;
+  display: grid;
+  gap: 12px;
+}
+
+.realtime-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.realtime-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.realtime-title h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.realtime-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.rt-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.rt-label {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.rt-num {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.rt-num small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.rt-users {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.rt-users-label {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.rt-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.rt-user-chip.is-live {
+  background: var(--sys-status-success-bg, rgba(15, 157, 88, 0.12));
+}
+
+.rt-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.rt-dot.dot-idle {
+  background: var(--md-sys-color-outline);
 }
 </style>

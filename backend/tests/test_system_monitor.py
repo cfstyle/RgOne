@@ -194,3 +194,152 @@ def test_internal_system_alert_auth_and_notify(client, monkeypatch):
     assert ok.json()["success"] is True
     assert called["recipients"]
     assert "预警" in called["lines"][0]
+
+
+def test_realtime_activity_tracker_windows_and_probe_filtering(client, tmp_path, monkeypatch):
+    from backend.app.services.realtime_activity_service import (
+        get_realtime_activity_snapshot,
+        record_onechat_activity,
+        reset_realtime_activity,
+    )
+
+    reset_realtime_activity()
+    base_ts = 1_760_100_000.0
+
+    # /v1/models 探活请求不应计入活跃对话
+    record_onechat_activity(
+        emp_no="06700001",
+        name="探活账号",
+        department="测试部",
+        original_uri="/v1/models",
+        now_ts=base_ts - 10,
+    )
+    # 30 秒前活跃（计入 2m / 15m / 60m / 5m 请求）
+    record_onechat_activity(
+        emp_no="06700956",
+        name="陈飞",
+        department="信息科技部",
+        original_uri="/v1/chat/completions",
+        now_ts=base_ts - 30,
+    )
+    # 8 分钟前活跃（仅计入 15m / 60m）
+    record_onechat_activity(
+        emp_no="06700957",
+        name="张三",
+        department="公司金融部",
+        original_uri="/v1/chat/completions",
+        now_ts=base_ts - 480,
+    )
+    # 40 分钟前活跃（仅计入 60m）
+    record_onechat_activity(
+        emp_no="06700958",
+        name="李四",
+        department="运营管理部",
+        original_uri="/v1/chat/completions",
+        now_ts=base_ts - 2400,
+    )
+    # 超过 60 分钟的旧记录应自动淘汰
+    record_onechat_activity(
+        emp_no="06700959",
+        name="王五",
+        department="零售部",
+        original_uri="/v1/chat/completions",
+        now_ts=base_ts - 3700,
+    )
+
+    snap = get_realtime_activity_snapshot(now_ts=base_ts)
+    assert snap["active_2m"] == 1
+    assert snap["active_5m"] == 1
+    assert snap["active_15m"] == 2
+    assert snap["active_60m"] == 3
+    assert snap["requests_5m"] == 1
+    assert snap["safe_to_restart"] is False
+    assert [u["emp_no"] for u in snap["recent_users"]] == ["06700956", "06700957", "06700958"]
+    assert snap["recent_users"][0]["is_active_5m"] is True
+    assert snap["recent_users"][1]["is_active_5m"] is False
+
+    # 3 分钟后再查：2m 归零但 5m 仍在保护期内（防止长思考流被误判）
+    snap_3m = get_realtime_activity_snapshot(now_ts=base_ts + 180)
+    assert snap_3m["active_2m"] == 0
+    assert snap_3m["active_5m"] == 1
+    assert snap_3m["safe_to_restart"] is False
+
+    # 5 分钟后再查：5m 归零，可安全升级
+    snap_later = get_realtime_activity_snapshot(now_ts=base_ts + 310)
+    assert snap_later["active_5m"] == 0
+    assert snap_later["safe_to_restart"] is True
+
+    # 即使宿主机 metrics.db 未配置，监控接口仍返回 realtime_activity
+    monkeypatch.setenv("SYSTEM_MONITOR_DB_PATH", str(tmp_path / "missing.db"))
+    resp = client.get("/api/v1/admin/monitor/overview", headers=_admin_headers())
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "realtime_activity" in body
+    assert isinstance(body["realtime_activity"]["active_5m"], int)
+    reset_realtime_activity()
+
+
+def test_resolve_sk_records_realtime_activity_end_to_end(client, db_session, tmp_path, monkeypatch):
+    from backend.app.core.security import encrypt_secret
+    from backend.app.models.employee import Employee
+    from backend.app.models.token import UserToken
+    from backend.app.services.oidc_service import oidc_service
+    from backend.app.services.realtime_activity_service import reset_realtime_activity
+
+    reset_realtime_activity()
+    emp_no = "mon_rt_001"
+    monkeypatch.setattr(settings, "OIDC_ENABLED", True)
+    monkeypatch.setattr(settings, "OIDC_CLIENT_ID", "librechat")
+    monkeypatch.setattr(settings, "INTERNAL_PROXY_SECRET", "mon-proxy-secret")
+    monkeypatch.setenv("SYSTEM_MONITOR_DB_PATH", str(tmp_path / "missing.db"))
+
+    emp = Employee(emp_no=emp_no, name="联调测试员", department="信息科技部", is_active=True)
+    db_session.add(emp)
+    db_session.flush()
+    db_session.add(
+        UserToken(
+            emp_no=emp_no,
+            new_api_token_id=9901,
+            token_name="EMP_mon_rt_001_联调测试员",
+            api_key_encrypted=encrypt_secret("sk-mon-rt-test-key"),
+            status="active",
+        )
+    )
+    db_session.commit()
+
+    try:
+        tok, _ = oidc_service.sign_access_token(emp_no=emp_no, name="联调测试员", client_id="librechat")
+        # 1. /v1/models 探活放行但不计入活跃
+        r_probe = client.get(
+            "/api/v1/internal/resolve-sk",
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "X-Internal-Proxy-Secret": "mon-proxy-secret",
+                "X-Original-URI": "/v1/models",
+            },
+        )
+        assert r_probe.status_code == 204
+        ov0 = client.get("/api/v1/admin/monitor/overview", headers=_admin_headers()).json()
+        assert ov0["realtime_activity"]["active_5m"] == 0
+
+        # 2. /v1/chat/completions 放行并计入实时活跃
+        r_chat = client.get(
+            "/api/v1/internal/resolve-sk",
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "X-Internal-Proxy-Secret": "mon-proxy-secret",
+                "X-Original-URI": "/v1/chat/completions",
+            },
+        )
+        assert r_chat.status_code == 204
+        ov1 = client.get("/api/v1/admin/monitor/overview", headers=_admin_headers()).json()
+        rt = ov1["realtime_activity"]
+        assert rt["active_5m"] == 1
+        assert rt["safe_to_restart"] is False
+        assert rt["recent_users"][0]["emp_no"] == emp_no
+        assert rt["recent_users"][0]["name"] == "联调测试员"
+    finally:
+        reset_realtime_activity()
+        db_session.query(UserToken).filter(UserToken.emp_no == emp_no).delete(synchronize_session=False)
+        db_session.query(Employee).filter(Employee.emp_no == emp_no).delete(synchronize_session=False)
+        db_session.commit()

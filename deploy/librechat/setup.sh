@@ -14,7 +14,7 @@ cd "$SCRIPT_DIR"
 RGONE_ENV="${RGONE_ENV:-/home/projects/rgone/.env}"
 ACH_ENV="${ACH_ENV:-/home/projects/ai-capability-hub/.env}"
 LC_ENV="$SCRIPT_DIR/.env.librechat"
-LC_IMG_DEFAULT="ghcr.io/danny-avila/librechat:latest"
+LC_IMG_DEFAULT="ghcr.io/librechat-ai/librechat:v0.8.9"
 PROXY_CONTAINER="${RGONE_NGINX_CONTAINER:-rgone-nginx-1}"
 PROXY_PORT="8089"
 
@@ -172,7 +172,7 @@ APP_LOGO_DARK_URL=/assets/onechat-logo.svg
 APP_ICON_URL=/assets/onechat-logo.svg
 
 # ===== 镜像与端口 =====
-LIBRECHAT_IMAGE=ghcr.io/danny-avila/librechat:latest
+LIBRECHAT_IMAGE=ghcr.io/librechat-ai/librechat:v0.8.9
 LIBRECHAT_MONGO_IMAGE=mongo:7.0
 LIBRECHAT_MEILI_IMAGE=getmeili/meilisearch:v1.12.3
 LIBRECHAT_PORT=3080
@@ -188,6 +188,7 @@ DOMAIN_SERVER=http://${INPUT_HOST}:3080
 
 # ===== 内网纯 HTTP 会话 Cookie 开关（切 HTTPS 后改为 true） =====
 SESSION_COOKIE_SECURE=false
+TRUST_PROXY=1
 
 # ===== 登录策略：仅走 RgOne OIDC 单点登录 =====
 ALLOW_EMAIL_LOGIN=false
@@ -266,6 +267,15 @@ ensure_librechat_env_defaults() {
     printf 'OPENID_REUSE_MAX_SESSION_AGE_MS=21600000\n' >> "$LC_ENV"
     echo "[INFO] 已自动为 $LC_ENV 补齐 OPENID_REUSE_MAX_SESSION_AGE_MS=21600000 (6h)"
   fi
+  if ! grep -q '^TRUST_PROXY=' "$LC_ENV"; then
+    printf '\n# ===== 反向代理信任层数（LibreChat v0.8.8+ 默认改为 0，置于 Nginx 后必须设为 1） =====\nTRUST_PROXY=1\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 TRUST_PROXY=1"
+  fi
+  local data_dir
+  data_dir=$(get_env "$LC_ENV" LIBRECHAT_DATA_DIR || true)
+  data_dir="${data_dir:-/data/librechat}"
+  mkdir -p "$data_dir/uploads" "$data_dir/images" "$data_dir/logs"
+  chown -R 1000:1000 "$data_dir/uploads" "$data_dir/images" "$data_dir/logs" 2>/dev/null || true
 }
 
 disable_rag_profile() {

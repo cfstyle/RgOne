@@ -1,10 +1,10 @@
-# OneChat（LibreChat）生产配置（双通道：快速=Qwen3.6-35B-A3B-BF16关思考 / 思考=Qwen3.8-27B-BF16开思考）
+# OneChat（LibreChat）生产配置（双通道一模双态：快速=Qwen3.7-Plus-VL-Thinking-INT8(Qwen3.8-Flash-Next-BF16)关思考 / 思考=开思考）
 # 关键内网避坑约束：
 # 1. endpoints.custom[].apiKey 为必填占位，实际鉴权由 rgone-nginx-1:8089 按 OIDC Token 换为个人 sk-...
 # 2. mcpServers.ach.url 必须使用字面量完整路径且保留末尾斜杠 /mcp/（防 307 重定向被 SSRF 拦截）
 # 3. mcpSettings.allowedAddresses 必须显式配置容器 host:port（不带 http://）
 # 4. 坚持「统一对话 + 默认激活 Skill + MCP 底座」，保持 interface.agents: false
-version: 1.3.13
+version: 1.3.19
 cache: true
 
 fileConfig:
@@ -18,8 +18,8 @@ fileConfig:
 
 interface:
   customWelcome: "你好，{{user.name}}！欢迎使用 OneChat"
-  endpointsMenu: true
-  modelSelect: true
+  endpointsMenu: false
+  modelSelect: false
   parameters: false
   sidePanel: true
   presets: false
@@ -30,6 +30,12 @@ interface:
   webSearch: false
   runCode: false
   artifacts: false
+  skills:
+    use: true
+    defaultActiveOnShare: true
+  defaultPinnedTools:
+    - "mcp"
+    - "skills"
   # 注：Projects 默认保持开启（在 LibreChat 中属根级配置对象，勿在 interface 下写布尔值）
   peoplePicker:
     users: false
@@ -37,6 +43,22 @@ interface:
     roles: false
 
 endpoints:
+  agents:
+    recursionLimit: 40
+    maxRecursionLimit: 50
+    activityLabel: true
+    activityEndpoint: "行内大模型-快速"
+    activityModel: "Qwen3.7-Plus-VL-Thinking-INT8"
+    activityPhaseLabel: true
+    capabilities:
+      - "deferred_tools"
+      - "tool_intents"
+      - "skills"
+      - "context"
+      - "tools"
+      - "file_search"
+      - "memory"
+      - "ask_user_question"
   custom:
     - name: "行内大模型-快速"
       # 必填校验占位；实际鉴权由下方 headers.Authorization 透传 OIDC Token，并由 rgone-nginx-1:8089 换为个人 sk-...
@@ -49,17 +71,19 @@ endpoints:
           enable_thinking: false
       models:
         default:
-          - "Qwen3.6-35B-A3B-BF16"
+          - "Qwen3.7-Plus-VL-Thinking-INT8"
         fetch: false
       titleConvo: true
-      titleModel: "Qwen3.6-35B-A3B-BF16"
+      titleModel: "Qwen3.7-Plus-VL-Thinking-INT8"
+      titleMethod: "completion"
+      titlePrompt: "请根据以下对话内容，用简体中文生成一个简短准确的标题（不超过12个字，不要标点符号和引号，直接输出标题文本）：\n{convo}"
       summarize: false
       maxToolResultChars: 100000
       tokenConfig:
-        Qwen3.6-35B-A3B-BF16:
+        Qwen3.7-Plus-VL-Thinking-INT8:
           prompt: 0
           completion: 0
-          context: 1000000
+          context: 262144
 
     - name: "行内大模型-思考"
       apiKey: "dummy-proxy-auth"
@@ -68,17 +92,20 @@ endpoints:
         Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
       models:
         default:
-          - "Qwen3.8-27B-BF16"
+          - "Qwen3.7-Plus-VL-Thinking-INT8"
         fetch: false
       titleConvo: true
-      titleModel: "Qwen3.8-27B-BF16"
+      titleEndpoint: "行内大模型-快速"
+      titleModel: "Qwen3.7-Plus-VL-Thinking-INT8"
+      titleMethod: "completion"
+      titlePrompt: "请根据以下对话内容，用简体中文生成一个简短准确的标题（不超过12个字，不要标点符号和引号，直接输出标题文本）：\n{convo}"
       summarize: false
       maxToolResultChars: 100000
       tokenConfig:
-        Qwen3.8-27B-BF16:
+        Qwen3.7-Plus-VL-Thinking-INT8:
           prompt: 0
           completion: 0
-          context: 1000000
+          context: 262144
 
 modelSpecs:
   enforce: true
@@ -91,26 +118,32 @@ modelSpecs:
       iconURL: "/assets/onechat-fast.png"
       default: true
       showOnLanding: false
+      skills: true
+      deferLoading: true
+      describeIntent: true
       mcpServers:
         - "ach"
       preset:
         endpoint: "行内大模型-快速"
-        model: "Qwen3.6-35B-A3B-BF16"
+        model: "Qwen3.7-Plus-VL-Thinking-INT8"
         modelLabel: "快速"
-        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。"
+        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。当前登录用户：{{current_user}}，当前日期：{{current_date}}。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。需要调用工具时请直接发起工具调用，禁止只输出「我现在查询：」之类的预告文字而结束回复。"
     - name: "think-mode"
       label: "思考"
       description: "深度推理 · 适合复杂表格规则核查、多步分析与长报告"
       iconURL: "/assets/onechat-think.png"
       default: false
       showOnLanding: false
+      skills: true
+      deferLoading: true
+      describeIntent: true
       mcpServers:
         - "ach"
       preset:
         endpoint: "行内大模型-思考"
-        model: "Qwen3.8-27B-BF16"
+        model: "Qwen3.7-Plus-VL-Thinking-INT8"
         modelLabel: "思考"
-        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。"
+        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。当前登录用户：{{current_user}}，当前日期：{{current_date}}。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。"
 
 mcpServers:
   ach:
