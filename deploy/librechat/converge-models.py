@@ -44,10 +44,12 @@ THINK_ENDPOINT_NAME = "行内大模型-思考"
 
 FAST_SPEC_NAME = "fast-mode"
 FAST_SPEC_LABEL = "快速"
+FAST_MODEL_LABEL = "OneChat · 快速"
 FAST_SPEC_DESC = "默认推荐 · 响应极快，适合日常问答、文档写作与工具调用"
 
 THINK_SPEC_NAME = "think-mode"
 THINK_SPEC_LABEL = "思考"
+THINK_MODEL_LABEL = "OneChat · 思考"
 THINK_SPEC_DESC = "深度推理 · 适合复杂表格规则核查、多步分析与长报告"
 
 DEFAULT_PROMPT_PREFIX = (
@@ -225,13 +227,14 @@ def converge_config(
             "name": FAST_SPEC_NAME,
             "label": FAST_SPEC_LABEL,
             "description": FAST_SPEC_DESC,
+            "iconURL": "/assets/onechat-fast.png",
             "default": True,
             "showOnLanding": False,
             "mcpServers": ["ach"],
             "preset": {
                 "endpoint": FAST_ENDPOINT_NAME,
                 "model": chosen_fast,
-                "modelLabel": FAST_SPEC_LABEL,
+                "modelLabel": FAST_MODEL_LABEL,
                 "promptPrefix": DEFAULT_PROMPT_PREFIX,
             },
         },
@@ -239,13 +242,14 @@ def converge_config(
             "name": THINK_SPEC_NAME,
             "label": THINK_SPEC_LABEL,
             "description": THINK_SPEC_DESC,
+            "iconURL": "/assets/onechat-think.png",
             "default": False,
             "showOnLanding": False,
             "mcpServers": ["ach"],
             "preset": {
                 "endpoint": THINK_ENDPOINT_NAME,
                 "model": chosen_think,
-                "modelLabel": THINK_SPEC_LABEL,
+                "modelLabel": THINK_MODEL_LABEL,
                 "promptPrefix": DEFAULT_PROMPT_PREFIX,
             },
         },

@@ -112,16 +112,20 @@ def test_converge_apply_builds_fast_and_think_channels_with_enforce(tmp_path):
     assert len(specs) == 2
     assert specs[0]["name"] == "fast-mode"
     assert specs[0]["label"] == "快速"
+    assert specs[0]["iconURL"] == "/assets/onechat-fast.png"
     assert specs[0]["default"] is True
     assert specs[0]["preset"]["endpoint"] == "行内大模型-快速"
     assert specs[0]["preset"]["model"] == "Qwen3.6-35B-A3B-BF16"
+    assert specs[0]["preset"]["modelLabel"] == "OneChat · 快速"
     assert "OneChat" in specs[0]["preset"]["promptPrefix"]
 
     assert specs[1]["name"] == "think-mode"
     assert specs[1]["label"] == "思考"
+    assert specs[1]["iconURL"] == "/assets/onechat-think.png"
     assert specs[1]["default"] is False
     assert specs[1]["preset"]["endpoint"] == "行内大模型-思考"
     assert specs[1]["preset"]["model"] == "Qwen3.8-27B-BF16"
+    assert specs[1]["preset"]["modelLabel"] == "OneChat · 思考"
     assert "OneChat" in specs[1]["preset"]["promptPrefix"]
 
 

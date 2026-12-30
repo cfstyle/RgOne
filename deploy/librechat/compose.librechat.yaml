@@ -26,6 +26,8 @@ services:
       - ./assets/favicon-16x16.png:/app/client/dist/assets/favicon-16x16.png:ro
       - ./assets/favicon-32x32.png:/app/client/dist/assets/favicon-32x32.png:ro
       - ./assets/apple-touch-icon-180x180.png:/app/client/dist/assets/apple-touch-icon-180x180.png:ro
+      - ./assets/onechat-fast.png:/app/client/dist/assets/onechat-fast.png:ro
+      - ./assets/onechat-think.png:/app/client/dist/assets/onechat-think.png:ro
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/uploads:/app/uploads"
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/images:/app/client/public/images"
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/logs:/app/api/logs"
