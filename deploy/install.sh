@@ -146,7 +146,7 @@ sync_librechat_bundle() {
             printf '==> [ONECHAT] Backed up %s -> %s\n' "$cfg_file" "$backup_file"
         fi
     done
-    for cfg_file in librechat.yaml compose.librechat.yaml setup.sh cleanup-uploads.sh .env.librechat.example README.md; do
+    for cfg_file in librechat.yaml compose.librechat.yaml setup.sh cleanup-uploads.sh converge-models.py diagnose-rollout.sh .env.librechat.example README.md; do
         if [[ -f "$src_dir/librechat/$cfg_file" ]]; then
             cp -- "$src_dir/librechat/$cfg_file" "$target_dir/$cfg_file"
         fi
@@ -154,6 +154,11 @@ sync_librechat_bundle() {
     if [[ -d "$src_dir/librechat/assets" ]]; then
         cp -f -- "$src_dir/librechat/assets/"* "$target_dir/assets/"
     fi
+    if [[ -d "$src_dir/librechat/evals" ]]; then
+        mkdir -p -- "$target_dir/evals"
+        cp -f -- "$src_dir/librechat/evals/"* "$target_dir/evals/"
+    fi
+    chmod +x "$target_dir/setup.sh" "$target_dir/cleanup-uploads.sh" "$target_dir/converge-models.py" "$target_dir/diagnose-rollout.sh" 2>/dev/null || true
     if [[ -f "$target_dir/setup.sh" ]]; then
         sed -i 's/\r$//' "$target_dir/setup.sh"
         chmod +x "$target_dir/setup.sh"
@@ -264,6 +269,14 @@ if [[ "${1:-}" == app ]]; then
     if [[ -f "$stage/app/migrate-domain.sh" ]]; then
         cp -- "$stage/app/migrate-domain.sh" migrate-domain.sh
         chmod +x migrate-domain.sh
+    fi
+    if [[ -f "$stage/app/collect-system-metrics.py" ]]; then
+        cp -- "$stage/app/collect-system-metrics.py" collect-system-metrics.py
+        chmod +x collect-system-metrics.py
+    fi
+    if [[ -f "$stage/app/install-monitor-cron.sh" ]]; then
+        cp -- "$stage/app/install-monitor-cron.sh" install-monitor-cron.sh
+        chmod +x install-monitor-cron.sh
     fi
     upgrade_stamp="$(date +%Y%m%d_%H%M%S)"
     upgrade_compose_and_nginx_if_legacy "$stage/app" "$upgrade_stamp"

@@ -5,8 +5,13 @@ set -euo pipefail
 # 用法：bash deploy/install-monitor-cron.sh [部署根目录，默认脚本上级目录]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${1:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
-COLLECTOR="${REPO_ROOT}/deploy/collect-system-metrics.py"
+if [[ -f "${SCRIPT_DIR}/collect-system-metrics.py" && ( -f "${SCRIPT_DIR}/compose.yaml" || -f "${SCRIPT_DIR}/.env" ) ]]; then
+  REPO_ROOT="${1:-${SCRIPT_DIR}}"
+  COLLECTOR="${SCRIPT_DIR}/collect-system-metrics.py"
+else
+  REPO_ROOT="${1:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
+  COLLECTOR="${REPO_ROOT}/deploy/collect-system-metrics.py"
+fi
 MONITOR_DIR="${REPO_ROOT}/data/monitor"
 CRON_FILE="/etc/cron.d/rgone-system-monitor"
 LOG_FILE="/var/log/rgone-monitor.log"

@@ -35,7 +35,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("rgone-monitor")
 
-DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_REPO_ROOT = (
+    _SCRIPT_DIR
+    if (_SCRIPT_DIR / "compose.yaml").is_file() or (_SCRIPT_DIR / ".env").is_file()
+    else _SCRIPT_DIR.parent
+)
 ALERT_COOLDOWN_SECONDS = 900  # 15 分钟
 DOCKER_TIMEOUT_SECONDS = 20
 

@@ -133,14 +133,16 @@ for component in "${components[@]}"; do
                 DOCKER_BUILDKIT=0 DOCKER_DEFAULT_PLATFORM= docker build \
                     "${build_args[@]}" --tag "$image" .
             fi
-            mkdir -p -- "$payload/verdaccio" "$payload/librechat/assets"
-            cp -- compose.yaml .env.docker.example deploy/nginx.conf.template docs/DEPLOYMENT.md deploy/backup-sqlite.sh deploy/migrate-domain.sh "$payload/"
+            mkdir -p -- "$payload/verdaccio" "$payload/librechat/assets" "$payload/librechat/evals"
+            cp -- compose.yaml .env.docker.example deploy/nginx.conf.template docs/DEPLOYMENT.md deploy/backup-sqlite.sh deploy/migrate-domain.sh deploy/collect-system-metrics.py deploy/install-monitor-cron.sh "$payload/"
             cp -- deploy/verdaccio/config.yaml "$payload/verdaccio/config.yaml"
             # 仅打包受版本控制的 OneChat 模板与品牌静态资源，严禁打入 .env.librechat 或临时 patches/
             cp -- deploy/librechat/librechat.yaml \
                 deploy/librechat/compose.librechat.yaml \
                 deploy/librechat/setup.sh \
                 deploy/librechat/cleanup-uploads.sh \
+                deploy/librechat/converge-models.py \
+                deploy/librechat/diagnose-rollout.sh \
                 deploy/librechat/.env.librechat.example \
                 deploy/librechat/README.md \
                 "$payload/librechat/"
@@ -148,13 +150,19 @@ for component in "${components[@]}"; do
                 deploy/librechat/assets/favicon-16x16.png \
                 deploy/librechat/assets/favicon-32x32.png \
                 deploy/librechat/assets/apple-touch-icon-180x180.png \
+                deploy/librechat/assets/onechat-fast.png \
+                deploy/librechat/assets/onechat-think.png \
                 "$payload/librechat/assets/"
+            cp -- deploy/librechat/evals/eval_dataset.json \
+                deploy/librechat/evals/run_evals.py \
+                "$payload/librechat/evals/"
             printf '\nRGONE_PYTHON_IMAGE=%s\nRGONE_NGINX_IMAGE=%s\nRGONE_VERDACCIO_IMAGE=%s\n' \
                 "$python_image" "$nginx_image" "$verdaccio_image" >> "$payload/.env.docker.example"
             package_files+=(
-                compose.yaml .env.docker.example nginx.conf.template DEPLOYMENT.md backup-sqlite.sh migrate-domain.sh verdaccio/config.yaml
-                librechat/librechat.yaml librechat/compose.librechat.yaml librechat/setup.sh librechat/cleanup-uploads.sh librechat/.env.librechat.example librechat/README.md
-                librechat/assets/onechat-logo.svg librechat/assets/favicon-16x16.png librechat/assets/favicon-32x32.png librechat/assets/apple-touch-icon-180x180.png
+                compose.yaml .env.docker.example nginx.conf.template DEPLOYMENT.md backup-sqlite.sh migrate-domain.sh collect-system-metrics.py install-monitor-cron.sh verdaccio/config.yaml
+                librechat/librechat.yaml librechat/compose.librechat.yaml librechat/setup.sh librechat/cleanup-uploads.sh librechat/converge-models.py librechat/diagnose-rollout.sh librechat/.env.librechat.example librechat/README.md
+                librechat/assets/onechat-logo.svg librechat/assets/favicon-16x16.png librechat/assets/favicon-32x32.png librechat/assets/apple-touch-icon-180x180.png librechat/assets/onechat-fast.png librechat/assets/onechat-think.png
+                librechat/evals/eval_dataset.json librechat/evals/run_evals.py
             )
             if [[ "$mode" == app ]]; then
                 cp -- deploy/install.sh "$payload/"
