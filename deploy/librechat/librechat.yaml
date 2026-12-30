@@ -96,7 +96,7 @@ modelSpecs:
       preset:
         endpoint: "行内大模型-快速"
         model: "Qwen3.6-35B-A3B-BF16"
-        modelLabel: "OneChat · 快速"
+        modelLabel: "快速"
         promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。"
     - name: "think-mode"
       label: "思考"
@@ -109,7 +109,7 @@ modelSpecs:
       preset:
         endpoint: "行内大模型-思考"
         model: "Qwen3.8-27B-BF16"
-        modelLabel: "OneChat · 思考"
+        modelLabel: "思考"
         promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。"
 
 mcpServers:
