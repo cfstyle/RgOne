@@ -838,7 +838,9 @@ async function handleToggleServiceEnabled(serviceId: string, enabled: boolean) {
     }
     const serviceName = cap?.name || myItem?.service_name || '该服务'
     toast.success(
-      `已${res.user_enabled ? '开启' : '关闭'}「${serviceName}」，权限已生效，在 OneChat 刷新或新建对话即可使用`
+      res.user_enabled
+        ? `已开启「${serviceName}」，在 OneChat 新建对话或稍等片刻即可使用`
+        : `已关闭「${serviceName}」，后续对话将不再调用该能力`
     )
   } catch (err: unknown) {
     toast.error(getMcpErrorMessage(err, '更新装配开关失败'))

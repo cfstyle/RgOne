@@ -377,7 +377,9 @@ async function toggle(item: WorkbenchMcpItem, enabled: boolean) {
         toast.success(`已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，正在自动同步 DSH 工具列表…`)
       } else {
         toast.success(
-          `已${result.user_enabled ? '开启' : '关闭'}「${item.service_name}」，服务端立即生效；如在 DSH 客户端内操作可自动同步工具列表`
+          result.user_enabled
+            ? `已开启「${item.service_name}」，在 OneChat 新建对话或稍等片刻即可使用`
+            : `已关闭「${item.service_name}」，后续对话将不再调用该能力`
         )
       }
       void load(signal)
