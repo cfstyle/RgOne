@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""OneChat（LibreChat）模型收敛安全迁移脚本。
+"""OneChat（LibreChat）模型收敛安全迁移脚本（双通道：快速=关思考 / 思考=开思考）。
 
 目标：
-- 下架 3.7 等不稳定模型，收敛为 2 个场景化入口：
-  - pro-mode  -> 专业模式（推荐）（default: true，默认 3.8 模型）
-  - lite-mode -> 轻量模式（更快）（default: false，默认 3.6 模型）
-- 强制候选唯一性校验：未显式传入 --pro-model / --lite-model 时，若匹配 0 个或 >1 个候选立即报错退出。
+- 收敛为 2 个对齐省行「鼎鼎」心智的场景化入口，隐藏底层模型名与二级菜单（enforce: true）：
+  - fast-mode  -> 快速（default: true，关思考 chat_template_kwargs.enable_thinking=false，默认 Qwen3.6-35B-A3B-BF16）
+  - think-mode -> 思考（default: false，开思考，默认 Qwen3.8-27B-BF16）
+- 强制候选唯一性校验：未显式传入 --fast-model / --think-model 时，若原配置中匹配 0 个或 >1 个候选立即报错退出。
 - 默认 --dry-run 预览变更；仅在显式传入 --apply 时先备份时间戳 .bak 再写盘。
 - 尽量保留关键内网避坑注释（优先 ruamel.yaml；回退 PyYAML 时自动补注关键说明）。
 """
@@ -31,22 +31,29 @@ try:
 except ImportError:
     yaml = None  # type: ignore
 
-HEADER_COMMENT = """# OneChat（LibreChat）生产配置（已通过 converge-models.py 收敛为双模式）
+HEADER_COMMENT = """# OneChat（LibreChat）生产配置（已通过 converge-models.py 收敛为快速/思考双通道）
 # 关键内网避坑约束：
-# 1. endpoints.custom[0].apiKey 为必填占位，实际鉴权由 rgone-nginx-1:8089 按 OIDC Token 换为个人 sk-...
+# 1. endpoints.custom[].apiKey 为必填占位，实际鉴权由 rgone-nginx-1:8089 按 OIDC Token 换为个人 sk-...
 # 2. mcpServers.ach.url 必须使用字面量完整路径且保留末尾斜杠 /mcp/（防 307 重定向被 SSRF 拦截）
 # 3. mcpSettings.allowedAddresses 必须显式配置容器 host:port（不带 http://）
 # 4. 坚持「统一对话 + 默认激活 Skill + MCP 底座」，保持 interface.agents: false
 """
 
-PRO_SPEC_NAME = "pro-mode"
-PRO_SPEC_LABEL = "专业模式（推荐）"
-PRO_SPEC_DESC = "默认推荐 · 适合 Excel 表格处理、业务分析与工具调用"
+FAST_ENDPOINT_NAME = "行内大模型-快速"
+THINK_ENDPOINT_NAME = "行内大模型-思考"
 
-LITE_SPEC_NAME = "lite-mode"
-LITE_SPEC_LABEL = "轻量模式（更快）"
-LITE_SPEC_DESC = "响应更快 · 适合轻量问答与文案润色"
+FAST_SPEC_NAME = "fast-mode"
+FAST_SPEC_LABEL = "快速"
+FAST_SPEC_DESC = "默认推荐 · 响应极快，适合日常问答、文档写作与工具调用"
 
+THINK_SPEC_NAME = "think-mode"
+THINK_SPEC_LABEL = "思考"
+THINK_SPEC_DESC = "深度推理 · 适合复杂表格规则核查、多步分析与长报告"
+
+DEFAULT_PROMPT_PREFIX = (
+    "你是 OneChat，如皋农商银行行内专属智能助手。回答问题时请始终以「OneChat」自称，"
+    "不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。"
+)
 DEFAULT_TOKEN_CONFIG = {"prompt": 0, "completion": 0, "context": 1000000}
 
 
@@ -106,19 +113,55 @@ def _resolve_model_unique(
     if len(matches) == 0:
         raise ValueError(
             f"无法自动匹配 {role_label} 模型（关键字 '{keyword}' 命中 0 个）。"
-            f"当前配置模型列表：{candidates}。请显式传入对应参数（--pro-model / --lite-model）。"
+            f"当前配置模型列表：{candidates}。请显式传入对应参数（--fast-model / --think-model）。"
         )
     raise ValueError(
         f"自动匹配 {role_label} 模型存在歧义（关键字 '{keyword}' 命中 {len(matches)} 个：{matches}）。"
-        f"当前配置模型列表：{candidates}。请显式传入对应参数（--pro-model / --lite-model）。"
+        f"当前配置模型列表：{candidates}。请显式传入对应参数（--fast-model / --think-model）。"
     )
+
+
+def _build_endpoint(
+    template_ep: Dict[str, Any],
+    *,
+    name: str,
+    model_id: str,
+    disable_thinking: bool,
+    old_token_cfg: Dict[str, Any],
+) -> Dict[str, Any]:
+    ep: Dict[str, Any] = {
+        "name": name,
+        "apiKey": str(template_ep.get("apiKey") or "dummy-proxy-auth"),
+        "baseURL": str(template_ep.get("baseURL") or "http://rgone-nginx-1:8089/v1"),
+    }
+    if isinstance(template_ep.get("headers"), dict):
+        ep["headers"] = copy.deepcopy(dict(template_ep["headers"]))
+    if disable_thinking:
+        ep["addParams"] = {"chat_template_kwargs": {"enable_thinking": False}}
+    ep["models"] = {
+        "default": [model_id],
+        "fetch": False,
+    }
+    ep["titleConvo"] = True
+    ep["titleModel"] = model_id
+    ep["summarize"] = bool(template_ep.get("summarize", False))
+    if "maxToolResultChars" in template_ep:
+        ep["maxToolResultChars"] = template_ep["maxToolResultChars"]
+    else:
+        ep["maxToolResultChars"] = 100000
+
+    raw_tc = old_token_cfg.get(model_id)
+    ep["tokenConfig"] = {
+        model_id: copy.deepcopy(dict(raw_tc)) if isinstance(raw_tc, dict) else dict(DEFAULT_TOKEN_CONFIG)
+    }
+    return ep
 
 
 def converge_config(
     data: Any,
     *,
-    pro_model: Optional[str] = None,
-    lite_model: Optional[str] = None,
+    fast_model: Optional[str] = None,
+    think_model: Optional[str] = None,
 ) -> Tuple[Any, Dict[str, Any]]:
     if not isinstance(data, dict):
         raise ValueError("librechat.yaml 根节点必须是对象映射")
@@ -129,66 +172,81 @@ def converge_config(
         raise ValueError("未找到 endpoints.custom[0] 配置段")
 
     primary_ep = custom_list[0]
-    endpoint_name = str(primary_ep.get("name") or "行内大模型")
-    models_cfg = primary_ep.get("models")
-    if not isinstance(models_cfg, dict):
-        raise ValueError("未找到 endpoints.custom[0].models 配置段")
+    existing_models: List[str] = []
+    old_token_cfg: Dict[str, Any] = {}
+    for ep in custom_list:
+        if not isinstance(ep, dict):
+            continue
+        m_cfg = ep.get("models")
+        if isinstance(m_cfg, dict):
+            for m in m_cfg.get("default") or []:
+                ms = str(m).strip()
+                if ms and ms not in existing_models:
+                    existing_models.append(ms)
+        tc = ep.get("tokenConfig")
+        if isinstance(tc, dict):
+            for k, v in tc.items():
+                if isinstance(v, dict):
+                    old_token_cfg[str(k)] = v
 
-    existing_models = [str(m).strip() for m in (models_cfg.get("default") or []) if str(m).strip()]
-    chosen_pro = _resolve_model_unique(existing_models, "3.8", pro_model, "专业模式(pro)")
-    chosen_lite = _resolve_model_unique(existing_models, "3.6", lite_model, "轻量模式(lite)")
-    if chosen_pro == chosen_lite:
-        raise ValueError(f"专业模式与轻量模式不能指向同一模型：{chosen_pro}")
+    chosen_fast = _resolve_model_unique(existing_models, "3.6", fast_model, "快速(fast)")
+    chosen_think = _resolve_model_unique(existing_models, "3.8", think_model, "思考(think)")
 
-    # 1. 收敛 models.default 与 titleModel（轻量模型加速标题生成）
-    models_cfg["default"] = [chosen_pro, chosen_lite]
-    models_cfg["fetch"] = False
-    primary_ep["titleConvo"] = True
-    primary_ep["titleModel"] = chosen_lite
+    # 1. 拆分为「快速（关思考）」与「思考（开思考）」双通道端点
+    endpoints["custom"] = [
+        _build_endpoint(
+            primary_ep,
+            name=FAST_ENDPOINT_NAME,
+            model_id=chosen_fast,
+            disable_thinking=True,
+            old_token_cfg=old_token_cfg,
+        ),
+        _build_endpoint(
+            primary_ep,
+            name=THINK_ENDPOINT_NAME,
+            model_id=chosen_think,
+            disable_thinking=False,
+            old_token_cfg=old_token_cfg,
+        ),
+    ]
 
-    # 2. 同步收敛 tokenConfig（保留已有模型配额设置，移除下架模型）
-    old_token_cfg = primary_ep.get("tokenConfig") if isinstance(primary_ep.get("tokenConfig"), dict) else {}
-    new_token_cfg: Dict[str, Any] = {}
-    for mid in (chosen_pro, chosen_lite):
-        raw_tc = old_token_cfg.get(mid)
-        new_token_cfg[mid] = copy.deepcopy(dict(raw_tc)) if isinstance(raw_tc, dict) else dict(DEFAULT_TOKEN_CONFIG)
-    primary_ep["tokenConfig"] = new_token_cfg
-
-    # 3. 保留 interface.agents: false
+    # 2. 保留 interface.agents: false
     iface = data.get("interface")
     if isinstance(iface, dict):
         iface["agents"] = False
 
-    # 4. 收敛 modelSpecs.list（name 严格使用纯 ASCII slug，label 使用场景化中文）
+    # 3. 收敛 modelSpecs（enforce: true + addedEndpoints: [] 隐藏多余二级菜单）
     old_specs = data.get("modelSpecs") if isinstance(data.get("modelSpecs"), dict) else {}
-    old_specs["enforce"] = bool(old_specs.get("enforce", False))
+    old_specs["enforce"] = True
     old_specs["prioritize"] = True
-    old_specs["addedEndpoints"] = [endpoint_name]
+    old_specs["addedEndpoints"] = []
     old_specs["list"] = [
         {
-            "name": PRO_SPEC_NAME,
-            "label": PRO_SPEC_LABEL,
-            "description": PRO_SPEC_DESC,
+            "name": FAST_SPEC_NAME,
+            "label": FAST_SPEC_LABEL,
+            "description": FAST_SPEC_DESC,
             "default": True,
             "showOnLanding": False,
             "mcpServers": ["ach"],
             "preset": {
-                "endpoint": endpoint_name,
-                "model": chosen_pro,
-                "modelLabel": PRO_SPEC_LABEL,
+                "endpoint": FAST_ENDPOINT_NAME,
+                "model": chosen_fast,
+                "modelLabel": FAST_SPEC_LABEL,
+                "promptPrefix": DEFAULT_PROMPT_PREFIX,
             },
         },
         {
-            "name": LITE_SPEC_NAME,
-            "label": LITE_SPEC_LABEL,
-            "description": LITE_SPEC_DESC,
+            "name": THINK_SPEC_NAME,
+            "label": THINK_SPEC_LABEL,
+            "description": THINK_SPEC_DESC,
             "default": False,
             "showOnLanding": False,
             "mcpServers": ["ach"],
             "preset": {
-                "endpoint": endpoint_name,
-                "model": chosen_lite,
-                "modelLabel": LITE_SPEC_LABEL,
+                "endpoint": THINK_ENDPOINT_NAME,
+                "model": chosen_think,
+                "modelLabel": THINK_SPEC_LABEL,
+                "promptPrefix": DEFAULT_PROMPT_PREFIX,
             },
         },
     ]
@@ -196,23 +254,22 @@ def converge_config(
 
     summary = {
         "previous_models": existing_models,
-        "pro_model": chosen_pro,
-        "lite_model": chosen_lite,
-        "title_model": chosen_lite,
-        "removed_models": [m for m in existing_models if m not in {chosen_pro, chosen_lite}],
+        "fast_model": chosen_fast,
+        "think_model": chosen_think,
+        "removed_models": [m for m in existing_models if m not in {chosen_fast, chosen_think}],
     }
     return data, summary
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="收敛 OneChat（LibreChat）模型配置为双模式")
+    parser = argparse.ArgumentParser(description="收敛 OneChat（LibreChat）模型配置为快速/思考双通道")
     parser.add_argument(
         "--config",
         default="/home/projects/librechat/librechat.yaml",
         help="librechat.yaml 文件路径",
     )
-    parser.add_argument("--pro-model", default=None, help="显式指定「专业模式（推荐）」对应的真实模型 ID（默认按 3.8 唯一匹配）")
-    parser.add_argument("--lite-model", default=None, help="显式指定「轻量模式（更快）」对应的真实模型 ID（默认按 3.6 唯一匹配）")
+    parser.add_argument("--fast-model", "--lite-model", dest="fast_model", default=None, help="显式指定「快速（关思考）」模型 ID（默认按 3.6 唯一匹配）")
+    parser.add_argument("--think-model", "--pro-model", dest="think_model", default=None, help="显式指定「思考（开思考）」模型 ID（默认按 3.8 唯一匹配）")
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--dry-run", action="store_true", help="仅预览变更 diff（默认）")
     mode_group.add_argument("--apply", action="store_true", help="先备份 .bak.<时间戳> 后写入配置")
@@ -228,8 +285,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         data, used_ruamel = _load_yaml_data(config_path)
         updated_data, summary = converge_config(
             data,
-            pro_model=args.pro_model,
-            lite_model=args.lite_model,
+            fast_model=args.fast_model,
+            think_model=args.think_model,
         )
         new_text = _dump_yaml_data(updated_data, used_ruamel)
     except Exception as exc:
@@ -238,8 +295,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(f"[INFO] 目标文件: {config_path}")
     print(f"[INFO] 原模型列表: {summary['previous_models']}")
-    print(f"[INFO] {PRO_SPEC_LABEL} ({PRO_SPEC_NAME}) -> {summary['pro_model']}")
-    print(f"[INFO] {LITE_SPEC_LABEL} ({LITE_SPEC_NAME}) -> {summary['lite_model']}")
+    print(f"[INFO] {FAST_SPEC_LABEL} ({FAST_SPEC_NAME}, 关思考) -> {summary['fast_model']}")
+    print(f"[INFO] {THINK_SPEC_LABEL} ({THINK_SPEC_NAME}, 开思考) -> {summary['think_model']}")
     print(f"[INFO] 下架模型: {summary['removed_models']}")
 
     diff_lines = list(
