@@ -577,7 +577,7 @@ def test_share_cover_jpg_renders_caches_revokes_and_protects_login_scope(client,
         assert im.size == (1068, 455)
     assert render_calls == 1
 
-    cache_file = settings.deployment_data_dir / "share_covers" / f"{code}.jpg"
+    cache_file = share_cover_service._cover_cache_path(code)
     assert cache_file.is_file()
 
     # 二次请求命中磁盘缓存，不再重绘

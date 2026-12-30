@@ -10,7 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import BASE_DIR, settings
@@ -20,6 +20,7 @@ from backend.app.services.share_service import is_expired
 
 COVER_WIDTH = 1068
 COVER_HEIGHT = 455
+_COVER_CACHE_VERSION = "v2"
 _VALID_SHORT_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _EMOJI_RE = re.compile(
     "["
@@ -32,50 +33,55 @@ _EMOJI_RE = re.compile(
     flags=re.UNICODE,
 )
 
-_FONT_PATH = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "NotoSansSC-Bold.ttf"
+_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+_FONT_PATH = _ASSETS_DIR / "fonts" / "NotoSansSC-Bold.ttf"
+_TEMPLATES_DIR = _ASSETS_DIR / "cover_templates"
 
-_PALETTES: Tuple[Dict[str, Tuple[int, ...]], ...] = (
-    # 1. 曜石白（经典 Studio Minimal）
+_THEMES: Tuple[Dict[str, object], ...] = (
+    # 0. 曜石白 · 趋势报表（经典 Studio Minimal）
     {
+        "key": "obsidian",
+        "template": "template_0_obsidian.jpg",
         "bg_start": (250, 250, 251),
         "bg_end": (236, 239, 243),
-        "accent": (31, 31, 31),
-        "pill_bg": (255, 255, 255, 235),
-        "pill_border": (209, 213, 219, 220),
-        "grid": (15, 23, 42, 12),
-        "glow": (31, 31, 31, 14),
+        "icon_bg": (24, 24, 27),
+        "tag_color": (51, 65, 85),
+        "keywords": ("复盘", "统计", "报表", "挖掘", "趋势", "对比", "看板", "监控", "主题域", "sql"),
     },
-    # 2. 银灰云（冷静数据感）
+    # 1. 碧玉青 · 风控穿透（祖母绿）
     {
-        "bg_start": (248, 250, 252),
-        "bg_end": (233, 238, 245),
-        "accent": (51, 65, 85),
-        "pill_bg": (255, 255, 255, 235),
-        "pill_border": (203, 213, 225, 220),
-        "grid": (30, 41, 59, 12),
-        "glow": (71, 85, 105, 16),
+        "key": "emerald",
+        "template": "template_1_emerald.jpg",
+        "bg_start": (242, 251, 247),
+        "bg_end": (211, 242, 229),
+        "icon_bg": (5, 122, 85),
+        "tag_color": (15, 118, 110),
+        "keywords": ("风险", "风控", "排查", "穿透", "押品", "担保", "不良", "预警", "合规", "核查", "授信", "贷前", "贷后", "审计"),
     },
-    # 3. 暖宣白（商务简报感）
+    # 2. 琥珀金 · 商务简报（暖金橙）
     {
-        "bg_start": (250, 249, 247),
-        "bg_end": (239, 236, 231),
-        "accent": (41, 37, 36),
-        "pill_bg": (255, 255, 255, 235),
-        "pill_border": (214, 211, 209, 220),
-        "grid": (41, 37, 36, 11),
-        "glow": (87, 83, 78, 14),
+        "key": "amber",
+        "template": "template_2_amber.jpg",
+        "bg_start": (255, 253, 247),
+        "bg_end": (248, 232, 200),
+        "icon_bg": (180, 83, 9),
+        "tag_color": (146, 64, 14),
+        "keywords": ("简报", "汇报", "总结", "方案", "纪要", "指南", "清单", "摘要", "手册", "公告", "制度", "流程", "规范"),
     },
-    # 4. 青岚白（金融稳健感）
+    # 3. 金融蓝 · 经营洞察（钴蓝）
     {
-        "bg_start": (246, 250, 249),
-        "bg_end": (230, 240, 237),
-        "accent": (30, 58, 52),
-        "pill_bg": (255, 255, 255, 235),
-        "pill_border": (191, 214, 207, 220),
-        "grid": (20, 58, 52, 12),
-        "glow": (30, 58, 52, 15),
+        "key": "blue",
+        "template": "template_3_blue.jpg",
+        "bg_start": (242, 247, 255),
+        "bg_end": (214, 230, 255),
+        "icon_bg": (29, 78, 216),
+        "tag_color": (37, 99, 235),
+        "keywords": ("存款", "贷款", "存贷", "客户", "资金", "余额", "收益", "利率", "指标", "经营", "理财", "零售", "对公", "资产"),
     },
 )
+
+# 场景关键词匹配顺序：优先业务强语义（风控 -> 简报 -> 经营 -> 趋势），未命中则哈希轮换
+_KEYWORD_MATCH_ORDER = (1, 2, 3, 0)
 
 
 def _strip_emoji(text: str) -> str:
@@ -130,7 +136,6 @@ def _wrap_text(
                 hi = mid - 1
         end = lo
         if end < total:
-            # 英文词尽量在空格处断行
             space_pos = cleaned.rfind(" ", idx + 1, end + 1)
             if space_pos > idx + 4 and cleaned[end - 1].isascii() and cleaned[end].isascii():
                 end = space_pos
@@ -152,14 +157,33 @@ def _build_gradient_bg(start: Tuple[int, int, int], end: Tuple[int, int, int]) -
         g = int(start[1] + (end[1] - start[1]) * row_t)
         b = int(start[2] + (end[2] - start[2]) * row_t)
         draw.line([(0, y), (COVER_WIDTH, y)], fill=(r, g, b))
-    # 叠加横向微渐变（左暗右微亮，形成斜向深度）
-    horiz = Image.new("RGBA", (COVER_WIDTH, COVER_HEIGHT))
-    h_draw = ImageDraw.Draw(horiz)
-    for x in range(0, COVER_WIDTH, 2):
-        ratio = x / max(COVER_WIDTH - 1, 1)
-        alpha = int(34 * ratio)
-        h_draw.rectangle([x, 0, x + 1, COVER_HEIGHT], fill=(end[0], end[1], end[2], alpha))
-    return Image.alpha_composite(grad.convert("RGBA"), horiz)
+    return grad.convert("RGBA")
+
+
+def _select_theme(seed_key: str, title: str, subtitle: str) -> Dict[str, object]:
+    probe = f"{title or ''} {subtitle or ''}".lower()
+    for idx in _KEYWORD_MATCH_ORDER:
+        theme = _THEMES[idx]
+        keywords = theme["keywords"]
+        if isinstance(keywords, tuple) and any(kw in probe for kw in keywords):
+            return theme
+    hash_idx = hashlib.sha256((seed_key or "").encode("utf-8")).digest()[0] % len(_THEMES)
+    return _THEMES[hash_idx]
+
+
+def _load_template_canvas(theme: Dict[str, object]) -> Image.Image:
+    template_name = str(theme.get("template") or "")
+    template_path = _TEMPLATES_DIR / template_name
+    if template_name and template_path.is_file():
+        with Image.open(template_path) as img:
+            rgb = img.convert("RGB")
+            if rgb.size != (COVER_WIDTH, COVER_HEIGHT):
+                rgb = ImageOps.fit(rgb, (COVER_WIDTH, COVER_HEIGHT), method=Image.Resampling.LANCZOS)
+            return rgb.convert("RGBA")
+    # 兜底渐变背景（模板文件缺失时仍保证正常出图）
+    bg_start = theme["bg_start"]
+    bg_end = theme["bg_end"]
+    return _build_gradient_bg(bg_start, bg_end)  # type: ignore[arg-type]
 
 
 def generate_cover_jpeg_bytes(
@@ -169,97 +193,59 @@ def generate_cover_jpeg_bytes(
     subtitle: str,
     date_label: str = "",
 ) -> bytes:
-    idx = hashlib.sha256(seed_key.encode("utf-8")).digest()[0] % len(_PALETTES)
-    palette = _PALETTES[idx]
-
-    canvas = _build_gradient_bg(palette["bg_start"][:3], palette["bg_end"][:3])  # type: ignore[arg-type]
-    overlay = Image.new("RGBA", (COVER_WIDTH, COVER_HEIGHT), (0, 0, 0, 0))
-    odraw = ImageDraw.Draw(overlay)
-
-    # 克制几何网格与斜线纹理
-    grid_color = palette["grid"]
-    for x in range(120, COVER_WIDTH, 76):
-        odraw.line([(x, 0), (x, COVER_HEIGHT)], fill=grid_color, width=1)
-    for y in range(60, COVER_HEIGHT, 76):
-        odraw.line([(0, y), (COVER_WIDTH, y)], fill=grid_color, width=1)
-    for offset in range(-200, COVER_WIDTH + 200, 140):
-        odraw.line([(offset, COVER_HEIGHT), (offset + 280, 0)], fill=grid_color, width=1)
-
-    # 右上角柔和光晕环
-    glow = palette["glow"]
-    odraw.ellipse([760, -140, 1180, 280], fill=glow)
-    odraw.ellipse([830, -70, 1110, 210], outline=(15, 23, 42, 18), width=2)
-
-    # 右侧 M3 极简半透明卡片轮廓
-    odraw.rounded_rectangle(
-        [744, 168, 1024, 318],
-        radius=18,
-        fill=(255, 255, 255, 110),
-        outline=(15, 23, 42, 16),
-        width=1,
-    )
-    odraw.rounded_rectangle(
-        [812, 268, 1044, 408],
-        radius=16,
-        fill=(255, 255, 255, 110),
-        outline=(15, 23, 42, 16),
-        width=1,
-    )
-
-    # 左侧高亮装饰竖条（6px）
-    accent = palette["accent"][:3]
-    odraw.rounded_rectangle([54, 52, 60, 403], radius=3, fill=(*accent, 235))
-
-    canvas = Image.alpha_composite(canvas, overlay)
+    theme = _select_theme(seed_key, title, subtitle)
+    canvas = _load_template_canvas(theme)
     draw = ImageDraw.Draw(canvas)
 
-    pill_font = _load_font(20)
-    date_font = _load_font(20)
-    title_font = _load_font(44)
-    sub_font = _load_font(24)
+    icon_bg: Tuple[int, int, int] = theme["icon_bg"]  # type: ignore[assignment]
+    tag_color: Tuple[int, int, int] = theme["tag_color"]  # type: ignore[assignment]
 
-    # 左上角胶囊标签 + 日期
-    left_x = 92
-    pill_text = "AI 分析成果"
-    pill_tw = draw.textlength(pill_text, font=pill_font)
-    pill_w = int(pill_tw + 48)
-    pill_y = 54
+    # 左侧 54% 安全排版区（右侧留给预制 Studio Minimal 悬浮数据白卡）
+    left_x = 58
+    text_max_w = 505
+
+    # 左上角主题色圆角品牌标 ("1✦") + 轻标识
+    icon_size = 34
+    icon_y = 54
     draw.rounded_rectangle(
-        [left_x, pill_y, left_x + pill_w, pill_y + 40],
-        radius=20,
-        fill=palette["pill_bg"],
-        outline=palette["pill_border"],
-        width=1,
+        [left_x, icon_y, left_x + icon_size, icon_y + icon_size],
+        radius=9,
+        fill=(*icon_bg, 255),
     )
-    draw.ellipse([left_x + 14, pill_y + 16, left_x + 22, pill_y + 24], fill=(*accent, 255))
-    draw.text((left_x + 30, pill_y + 8), pill_text, font=pill_font, fill=(31, 31, 31, 255))
+    icon_font = _load_font(20)
+    draw.text((left_x + 10, icon_y + 4), "1", font=icon_font, fill=(255, 255, 255, 255))
+    draw.ellipse([left_x + 23, icon_y + 7, left_x + 28, icon_y + 12], fill=(255, 255, 255, 235))
 
-    if date_label:
-        draw.text((left_x + pill_w + 18, pill_y + 8), date_label, font=date_font, fill=(100, 116, 139, 255))
+    brand_font = _load_font(18)
+    draw.text((left_x + icon_size + 12, icon_y + 5), "One工作台 · AI 分析", font=brand_font, fill=(*tag_color, 255))
 
     # 主视觉标题（最多 2 行，精准像素折行）
+    title_font = _load_font(36)
     safe_title = _strip_emoji(title) or "AI 分析成果报告"
-    title_lines = _wrap_text(draw, safe_title, title_font, max_width=910, max_lines=2)
-    title_y = 138 if len(title_lines) == 2 else 166
+    title_lines = _wrap_text(draw, safe_title, title_font, max_width=text_max_w, max_lines=2)
+    title_y = 132 if len(title_lines) == 2 else 156
     for i, line in enumerate(title_lines):
-        draw.text((left_x, title_y + i * 64), line, font=title_font, fill=(24, 24, 27, 255))
+        draw.text((left_x, title_y + i * 54), line, font=title_font, fill=(17, 24, 39, 255))
 
-    # 下方单行副文本导读
+    # 副文本导读（最多 2 行，克制次级灰）
+    sub_font = _load_font(20)
     safe_sub = _strip_emoji(subtitle)
     if safe_sub:
-        sub_line = _truncate_line(draw, safe_sub, sub_font, max_width=910)
-        sub_y = 326 if len(title_lines) == 2 else 284
-        draw.text((left_x, sub_y), sub_line, font=sub_font, fill=(82, 88, 96, 255))
+        sub_lines = _wrap_text(draw, safe_sub, sub_font, max_width=text_max_w, max_lines=2)
+        sub_y = 264 if len(title_lines) == 2 else 232
+        for i, line in enumerate(sub_lines):
+            draw.text((left_x, sub_y + i * 32), line, font=sub_font, fill=(71, 85, 105, 255))
 
-    # 底部细微标识
-    foot_font = _load_font(17)
-    draw.text((left_x, 388), "如皋农商银行 · One工作台", font=foot_font, fill=(120, 128, 140, 255))
+    # 底部机构与日期
+    foot_font = _load_font(16)
+    footer_text = f"如皋农商银行  ·  {date_label}" if date_label else "如皋农商银行 · One工作台"
+    draw.text((left_x, 384), footer_text, font=foot_font, fill=(100, 116, 139, 255))
 
     # 最外圈 1px 极细浅灰边框，避免白底聊天气泡融边
     draw.rectangle([0, 0, COVER_WIDTH - 1, COVER_HEIGHT - 1], outline=(226, 232, 240, 255), width=1)
 
     buf = BytesIO()
-    canvas.convert("RGB").save(buf, format="JPEG", quality=85, optimize=True, progressive=True)
+    canvas.convert("RGB").save(buf, format="JPEG", quality=86, optimize=True, progressive=True)
     return buf.getvalue()
 
 
@@ -267,16 +253,19 @@ def _cover_cache_path(short_code: str) -> Path:
     data_dir = settings.deployment_data_dir
     if data_dir is None:
         data_dir = BASE_DIR / "data"
-    return Path(data_dir) / "share_covers" / f"{short_code}.jpg"
+    return Path(data_dir) / "share_covers" / f"{short_code}.{_COVER_CACHE_VERSION}.jpg"
 
 
 def invalidate_share_cover(short_code: str) -> None:
     if not _VALID_SHORT_CODE_RE.match(short_code or ""):
         return
-    try:
-        _cover_cache_path(short_code).unlink(missing_ok=True)
-    except OSError:
-        pass
+    data_dir = settings.deployment_data_dir or (BASE_DIR / "data")
+    covers_dir = Path(data_dir) / "share_covers"
+    for filename in (f"{short_code}.jpg", f"{short_code}.{_COVER_CACHE_VERSION}.jpg"):
+        try:
+            (covers_dir / filename).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def render_share_cover(short_code: str, db: Session) -> Optional[bytes]:
