@@ -210,13 +210,13 @@ html[data-onechat-theme="memorial"] .oc-think-dot {
   box-shadow: none;
 }
 
-/* 输入框左上角 34×34 可交互透明挂件 */
+/* 输入框左上角 44×44 可交互透明挂件 */
 .oc-ornament-btn {
   position: absolute;
-  left: -10px;
-  top: -19px;
-  width: 34px;
-  height: 34px;
+  left: -14px;
+  top: -24px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   margin: 0;
   border: 0;
@@ -227,13 +227,13 @@ html[data-onechat-theme="memorial"] .oc-think-dot {
   align-items: center;
   justify-content: center;
   transform-origin: center 75%;
-  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.14));
+  filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.16));
   transition: filter 0.2s ease, opacity 0.2s ease;
 }
 
 .oc-ornament-btn img {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   object-fit: contain;
   display: block;
   pointer-events: none;

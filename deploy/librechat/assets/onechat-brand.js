@@ -36,78 +36,193 @@
       id: "spring", label: "春日", pack: "spring", ornament: "spring",
       wave: "spring", particle: "petal",
       greeting: "春风十里，愿你今天工作顺意",
+      greetings: [
+        "春风十里，愿你今天工作顺意",
+        "春和景明，手头事务顺心顺手",
+        "草长莺飞，愿今天收获满满",
+        "春光正好，一起轻快推进工作",
+      ],
       subtitle: "春光正好 · 如意与如心陪你轻快办公",
     },
     summer: {
       id: "summer", label: "清夏", pack: "summer", ornament: "summer",
       wave: "summer", particle: "none",
       greeting: "晴夏安好，高效处理每一项工作",
+      greetings: [
+        "晴夏安好，高效处理每一项工作",
+        "清风拂暑，愿你今天思路清朗",
+        "盛夏向阳，复杂任务交给我来分担",
+        "夏日清宁，工作顺遂好心情",
+      ],
       subtitle: "清风微凉 · 有问题随时问 OneChat",
     },
     autumn: {
       id: "autumn", label: "金秋", pack: "autumn", ornament: "autumn",
       wave: "autumn", particle: "leaf",
       greeting: "金秋硕果，祝你诸事顺遂",
+      greetings: [
+        "金秋硕果，祝你诸事顺遂",
+        "秋高气爽，今天也稳步推进每一项工作",
+        "丹桂飘香，愿灵感与效率常伴",
+        "金风玉露，愿手头事务圆满收官",
+      ],
       subtitle: "天高气爽 · 沉淀收获与灵感",
     },
     winter: {
       id: "winter", label: "暖冬", pack: "winter", ornament: "winter",
       wave: "winter", particle: "snow",
       greeting: "寒冬添暖，愿你平安顺遂",
+      greetings: [
+        "寒冬添暖，愿你平安顺遂",
+        "冬日暖阳，今天也顺顺利利",
+        "岁寒暖意，手头工作稳步推进",
+        "天冷添衣，繁杂事务交给我来分担",
+      ],
       subtitle: "冬日暖伴 · 如意与如心常在左右",
     },
     newyear: {
       id: "newyear", label: "元旦", pack: "winter", ornament: "cny",
       wave: "winter", particle: "spark",
       greeting: "元旦快乐，新年万事胜意",
+      greetings: [
+        "元旦快乐，新年万事胜意",
+        "新年快乐，愿新岁平安喜乐、顺遂常伴",
+        "一元复始，祝新的一年步履生风",
+      ],
+      preGreetings: [
+        "岁末辞旧，距离元旦还有 {d} 天",
+        "岁序更替，喜迎新年",
+        "年终收官顺遂，静候新岁启封",
+      ],
+      eveGreeting: "辞旧迎新，明天就是元旦啦",
       subtitle: "一元复始 · 新岁启封，共赴新程",
+      preSubtitle: "岁末辞旧 · 喜迎新年，静候新岁启封",
     },
     cny: {
       id: "cny", label: "春节", pack: "cny", ornament: "cny",
       wave: "gold", particle: "spark",
       greeting: "新春大吉，阖家安康，万事如意",
+      greetings: [
+        "新春大吉，阖家安康，万事如意",
+        "春节快乐，愿新年福暖四季、顺遂安康",
+        "祥瑞迎春，祝新岁诸事顺心、大展宏图",
+      ],
+      preGreetings: [
+        "年味渐浓，距离春节还有 {d} 天",
+        "岁末迎祥，喜迎新春",
+        "归心向暖，岁末工作顺遂收官",
+      ],
+      eveGreeting: "明天就是大年初一，岁末诸事顺遂",
       subtitle: "祥瑞迎春 · 愿新年福暖四季、顺遂安康",
+      preSubtitle: "年味渐浓 · 辞旧迎新，共盼团圆",
     },
     lantern: {
       id: "lantern", label: "元宵", pack: "cny", ornament: "cny",
       wave: "gold", particle: "spark",
       greeting: "元宵喜乐，月圆人圆事事圆",
+      greetings: [
+        "元宵喜乐，月圆人圆事事圆",
+        "上元安康，愿灯火可亲、岁岁团圆",
+      ],
+      preGreetings: [
+        "花灯初上，距离元宵还有 {d} 天",
+        "新春余韵浓，喜迎上元佳节",
+      ],
+      eveGreeting: "花灯已亮，明天就是元宵节啦",
       subtitle: "灯火可亲 · 岁岁团圆，喜乐安宁",
+      preSubtitle: "花灯初上 · 喜迎元宵，岁岁安宁",
     },
     qingming: {
       id: "qingming", label: "清明", pack: "spring", ornament: "spring",
       wave: "spring", particle: "petal",
       greeting: "清明时节，芳华向暖，顺颂春祺",
+      greetings: [
+        "清明时节，芳华向暖，顺颂春祺",
+        "春和景明，愿心境清朗、诸事安好",
+      ],
+      preGreetings: [
+        "仲春向暖，清明将至，顺颂春祺",
+        "春雨润物，愿今天平和顺遂",
+      ],
+      eveGreeting: "春风微拂，明天就是清明节气",
       subtitle: "草长莺飞 · 细雨润春，平和致远",
     },
     dragonboat: {
       id: "dragonboat", label: "端午", pack: "summer", ornament: "dragonboat",
       wave: "summer", particle: "none",
       greeting: "端午安康，岁岁平安顺意",
+      greetings: [
+        "端午安康，岁岁平安顺意",
+        "粽香传情，祝你顺风顺水、安康常伴",
+      ],
+      preGreetings: [
+        "粽叶飘香，距离端午还有 {d} 天",
+        "仲夏将至，喜迎端午佳节",
+      ],
+      eveGreeting: "粽香渐浓，明天就是端午啦",
       subtitle: "粽香悠长 · 愿你顺风顺水、安康常伴",
+      preSubtitle: "艾草清香 · 喜迎端午，岁岁安康",
     },
     qixi: {
       id: "qixi", label: "七夕", pack: "summer", ornament: "qixi",
       wave: "summer", particle: "spark",
       greeting: "七夕喜乐，星河顺遂",
+      greetings: [
+        "七夕喜乐，星河顺遂",
+        "清风星河，愿生活温柔明亮",
+      ],
+      preGreetings: [
+        "秋风微凉，距离七夕还有 {d} 天",
+        "星河渐明，愿日常温柔顺遂",
+      ],
+      eveGreeting: "清风朗月，明天就是七夕啦",
       subtitle: "清风星河 · 愿生活温柔明亮",
     },
     midautumn: {
       id: "midautumn", label: "中秋", pack: "autumn", ornament: "midautumn",
       wave: "autumn", particle: "leaf",
       greeting: "中秋快乐，花好月圆人团圆",
+      greetings: [
+        "中秋快乐，花好月圆人团圆",
+        "月满金秋，祝阖家团圆、顺心如意",
+      ],
+      preGreetings: [
+        "丹桂飘香，距离中秋还有 {d} 天",
+        "秋意渐浓，喜迎中秋佳节",
+      ],
+      eveGreeting: "明月渐圆，明天就是中秋啦",
       subtitle: "皓月千里 · 愿团圆与美满常相伴",
+      preSubtitle: "秋风送爽 · 桂香渐浓，共盼团圆",
     },
     national: {
       id: "national", label: "国庆", pack: "autumn", ornament: "national",
       wave: "gold", particle: "spark",
       greeting: "国庆快乐，山河锦绣，家国安泰",
+      greetings: [
+        "国庆快乐，山河锦绣，家国安泰",
+        "盛世华章，祝祖国繁荣昌盛、假期愉快",
+      ],
+      preGreetings: [
+        "金秋迎华诞，距离国庆还有 {d} 天",
+        "盛世金秋，喜迎国庆佳节",
+      ],
+      eveGreeting: "金秋欢歌，明天就是国庆节啦",
       subtitle: "盛世华章 · 同贺佳节，向光而行",
+      preSubtitle: "金秋送爽 · 喜迎华诞，向光而行",
     },
     chongyang: {
       id: "chongyang", label: "重阳", pack: "autumn", ornament: "autumn",
       wave: "autumn", particle: "leaf",
       greeting: "重阳安康，岁岁秋安",
+      greetings: [
+        "重阳安康，岁岁秋安",
+        "金秋登高，敬颂秋祺、福寿绵长",
+      ],
+      preGreetings: [
+        "秋意正浓，距离重阳还有 {d} 天",
+        "金秋登高时节将至，敬颂秋祺",
+      ],
+      eveGreeting: "菊香满秋，明天就是重阳节啦",
       subtitle: "金秋登高 · 敬颂秋祺，福寿绵长",
     },
     anniversary: {
@@ -120,7 +235,17 @@
       id: "christmas", label: "圣诞", pack: "winter", ornament: "christmas",
       wave: "winter", particle: "snow",
       greeting: "圣诞快乐，冬日喜乐平安",
+      greetings: [
+        "圣诞快乐，冬日喜乐平安",
+        "星光铃响，愿温暖与好运如约而至",
+      ],
+      preGreetings: [
+        "冬日暖灯亮起，距离圣诞还有 {d} 天",
+        "岁末暖冬，愿工作与生活皆顺意",
+      ],
+      eveGreeting: "平安夜安好，愿温暖与好运常伴",
       subtitle: "星光铃响 · 愿温暖与好运如约而至",
+      preSubtitle: "冬日暖意 · 星光渐亮，顺遂常伴",
     },
     memorial: {
       id: "memorial", label: "公祭日", pack: "winter", ornament: "",
@@ -142,8 +267,31 @@
     return "winter";
   }
 
-  function buildThemeResult(id, year, forcedZodiac, matchedLunarYear) {
+  function getSalutation(hour) {
+    if (hour >= 5 && hour < 11) return "早上好";
+    if (hour >= 11 && hour < 14) return "中午好";
+    if (hour >= 14 && hour < 18) return "下午好";
+    if (hour >= 18 && hour < 23) return "晚上好";
+    return "夜深了";
+  }
+
+  function buildThemeResult(id, year, forcedZodiac, matchedLunarYear, daysUntil) {
     var base = THEME_META[id] || THEME_META.winter;
+    var du = typeof daysUntil === "number" && daysUntil > 0 ? daysUntil : 0;
+    var isPre = du > 0;
+    var pool = [];
+    if (isPre) {
+      if (du === 1 && base.eveGreeting) {
+        pool = [base.eveGreeting];
+      } else if (base.preGreetings && base.preGreetings.length > 0) {
+        for (var p = 0; p < base.preGreetings.length; p++) {
+          pool.push(base.preGreetings[p].replace(/\{d\}/g, String(du)));
+        }
+      }
+    }
+    if (pool.length === 0) {
+      pool = base.greetings && base.greetings.length > 0 ? base.greetings.slice() : [base.greeting];
+    }
     var res = {
       id: base.id,
       label: base.label,
@@ -151,9 +299,12 @@
       ornament: base.ornament,
       wave: base.wave,
       particle: base.particle,
-      greeting: base.greeting,
-      subtitle: base.subtitle,
+      greeting: pool[0] || base.greeting,
+      greetings: pool,
+      subtitle: (isPre && base.preSubtitle) ? base.preSubtitle : base.subtitle,
       zodiac: "",
+      isPreHoliday: isPre,
+      daysUntil: du,
     };
     if (id === "cny" || id === "lantern") {
       var lYear = typeof matchedLunarYear === "number" ? matchedLunarYear : year;
@@ -166,8 +317,21 @@
     }
     if (id === "anniversary") {
       var n = Math.max(1, year - 2010);
-      res.greeting = "热烈庆祝如皋农商银行改制成立 " + n + " 周年";
-      res.subtitle = "改制成立 " + n + " 周年 · 初心如磐，向新而行";
+      if (isPre) {
+        res.greetings = [
+          du === 1 ? "明天就是如皋农商银行改制 " + n + " 周年行庆" : "距离如皋农商银行改制 " + n + " 周年行庆还有 " + du + " 天",
+          "行庆将至，感恩同行",
+        ];
+        res.greeting = res.greetings[0];
+        res.subtitle = "改制成立 " + n + " 周年将至 · 初心如磐，向新而行";
+      } else {
+        res.greetings = [
+          "热烈庆祝如皋农商银行改制成立 " + n + " 周年",
+          "初心如磐 " + n + " 载，共贺如皋农商银行改制行庆",
+        ];
+        res.greeting = res.greetings[0];
+        res.subtitle = "改制成立 " + n + " 周年 · 初心如磐，向新而行";
+      }
     }
     return res;
   }
@@ -178,13 +342,15 @@
    * @param {string} searchStr e.g. "?theme=cny&zodiac=dragon"
    */
   function resolveTheme(dateObj, searchStr) {
-    var year = dateObj.getFullYear();
-    var month = dateObj.getMonth() + 1;
-    var day = dateObj.getDate();
+    var effDate = dateObj;
     var forcedZodiac = "";
 
-    // 1. 解析可选 ?zodiac=<name> 与 ?theme=<id> 最高优先级覆盖开关
+    // 1. 解析可选 ?date=YYYY-MM-DD、?zodiac=<name> 与 ?theme=<id> 预览覆盖开关
     if (searchStr) {
+      var dm = String(searchStr).match(/[?&]date=(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (dm) {
+        effDate = new Date(parseInt(dm[1], 10), parseInt(dm[2], 10) - 1, parseInt(dm[3], 10), 12, 0, 0);
+      }
       var zm = String(searchStr).match(/[?&]zodiac=([a-zA-Z]+)/);
       if (zm && zm[1]) {
         var zCand = zm[1].toLowerCase();
@@ -194,14 +360,18 @@
       if (m && m[1]) {
         var forced = m[1].toLowerCase();
         if (THEME_META[forced]) {
-          return buildThemeResult(forced, year, forcedZodiac, year);
+          return buildThemeResult(forced, effDate.getFullYear(), forcedZodiac, effDate.getFullYear(), 0);
         }
       }
     }
 
+    var year = effDate.getFullYear();
+    var month = effDate.getMonth() + 1;
+    var day = effDate.getDate();
+
     // 2. 12·13 国家公祭日：严格仅当天，最高优先级，无 T-7 预热/延后
     if (month === 12 && day === 13) {
-      return buildThemeResult("memorial", year, forcedZodiac);
+      return buildThemeResult("memorial", year, forcedZodiac, year, 0);
     }
 
     var today = toUtcDay(year, month, day);
@@ -212,21 +382,25 @@
         candidates.push({
           id: id,
           dist: Math.abs(diffDays(today, anchorUtc)),
+          daysUntil: Math.max(0, diffDays(anchorUtc, today)),
           priority: priority,
           lunarYear: lunarYear,
         });
       }
     }
 
-    // 跨年元旦与圣诞：明确 12/24-12/26 归圣诞，12/27-1/5 归元旦
+    // 跨年元旦与圣诞：明确 12/24-12/26 归圣诞（正日 12/25），12/27-1/5 归元旦（正日 1/1）
     if (month === 12 && day >= 24 && day <= 26) {
-      return buildThemeResult("christmas", year, forcedZodiac);
+      return buildThemeResult("christmas", year, forcedZodiac, year, Math.max(0, 25 - day));
     }
-    if ((month === 12 && day >= 27) || (month === 1 && day <= 5)) {
-      return buildThemeResult("newyear", year, forcedZodiac);
+    if (month === 12 && day >= 27) {
+      return buildThemeResult("newyear", year, forcedZodiac, year, Math.max(0, diffDays(toUtcDay(year + 1, 1, 1), today)));
+    }
+    if (month === 1 && day <= 5) {
+      return buildThemeResult("newyear", year, forcedZodiac, year, 0);
     }
     if (month === 12 && day >= 18 && day <= 23) {
-      return buildThemeResult("christmas", year, forcedZodiac);
+      return buildThemeResult("christmas", year, forcedZodiac, year, Math.max(0, 25 - day));
     }
 
     // 12·8 如皋农商银行改制行庆（12/1–12/12）
@@ -269,10 +443,10 @@
         if (a.dist !== b.dist) return a.dist - b.dist;
         return b.priority - a.priority;
       });
-      return buildThemeResult(candidates[0].id, year, forcedZodiac, candidates[0].lunarYear);
+      return buildThemeResult(candidates[0].id, year, forcedZodiac, candidates[0].lunarYear, candidates[0].daysUntil);
     }
 
-    return buildThemeResult(getSeasonId(month), year, forcedZodiac);
+    return buildThemeResult(getSeasonId(month), year, forcedZodiac, year, 0);
   }
 
   function getAvatarUrl(theme, role) {
@@ -760,22 +934,29 @@
     }
 
     if (!surface || activeTheme.id === "off" || activeTheme.id === "memorial") {
-      var prevHost = surface && surface.parentElement;
-      if (prevHost) {
-        var oldWave = prevHost.querySelector(".oc-composer-wave");
-        if (oldWave) oldWave.remove();
-        var oldOrn = prevHost.querySelector(".oc-ornament-btn");
-        if (oldOrn) oldOrn.remove();
-      }
+      var staleAll = document.querySelectorAll(".oc-composer-wave, .oc-ornament-btn");
+      for (var s0 = 0; s0 < staleAll.length; s0++) staleAll[s0].remove();
       return form;
     }
     var host = surface.parentElement || form;
+    var prevHosts = document.querySelectorAll(".oc-composer-host");
+    for (var h0 = 0; h0 < prevHosts.length; h0++) {
+      if (prevHosts[h0] !== host) prevHosts[h0].classList.remove("oc-composer-host");
+    }
     if (!host.classList.contains("oc-composer-host")) {
       host.classList.add("oc-composer-host");
     }
 
-    // 装饰波浪边
-    var wave = host.querySelector(".oc-composer-wave");
+    // 全局去重：防止布局切换（surface 由 form 切到内层圆角框）在旧 host 残留双份波浪/挂件
+    var allWaves = document.querySelectorAll(".oc-composer-wave");
+    var wave = null;
+    for (var w0 = 0; w0 < allWaves.length; w0++) {
+      if (allWaves[w0].parentElement === host && !wave) {
+        wave = allWaves[w0];
+      } else {
+        allWaves[w0].remove();
+      }
+    }
     if (activeTheme.wave && activeTheme.wave !== "none") {
       if (!wave) {
         wave = document.createElement("div");
@@ -791,8 +972,16 @@
       wave.remove();
     }
 
-    // 左上角 34×34 挂件（悬停摇晃 + 点击开关微粒子）
-    var ornBtn = host.querySelector(".oc-ornament-btn");
+    // 左上角 34×34 挂件（悬停摇晃 + 点击开关微粒子，全局唯一去重）
+    var allOrns = document.querySelectorAll(".oc-ornament-btn");
+    var ornBtn = null;
+    for (var o0 = 0; o0 < allOrns.length; o0++) {
+      if (allOrns[o0].parentElement === host && !ornBtn) {
+        ornBtn = allOrns[o0];
+      } else {
+        allOrns[o0].remove();
+      }
+    }
     if (activeTheme.ornament) {
       if (!ornBtn) {
         ornBtn = document.createElement("button");
@@ -834,13 +1023,19 @@
   }
 
   // 8. 新对话空白首页欢迎区（Fix 4: 隐藏原生重复欢迎语，提取称呼合并成一套居中欢迎区）
-  function hideNativeWelcomeAndExtractName(isHome) {
+  function hideNativeWelcomeAndExtractName(isHome, form) {
     var hiddenEls = document.querySelectorAll(".oc-native-welcome-hidden");
-    if (!isHome || activeTheme.id === "off") {
+    if (!isHome || activeTheme.id === "off" || !form) {
       for (var r = 0; r < hiddenEls.length; r++) {
         hiddenEls[r].classList.remove("oc-native-welcome-hidden");
       }
       return "";
+    }
+    // 硬守卫：绝不允许任何包含 form / 输入框 / 欢迎区的父容器处于隐藏状态
+    for (var g = 0; g < hiddenEls.length; g++) {
+      if (hiddenEls[g].contains(form) || hiddenEls[g].querySelector("form, textarea, #prompt-textarea, .oc-welcome-hero")) {
+        hiddenEls[g].classList.remove("oc-native-welcome-hidden");
+      }
     }
     var userName = "";
     var candidates = document.querySelectorAll("h1, h2, h3, p, div, span");
@@ -852,27 +1047,52 @@
       if (!txt || txt.length > 80 || txt.indexOf("欢迎使用 OneChat") === -1) continue;
       var nm = txt.match(/你好[，,]\s*([^！!\s<]{1,24})\s*[！!]/);
       if (nm && nm[1]) userName = nm[1];
-      // 找到不含 form/输入框的外层行容器（包含原生小头像 + 欢迎文字）
+      // 最多向上爬 2 层，严格避开 form.parentElement 及任何包含 form/输入框的容器
       var row = el;
       var parent = el.parentElement;
-      while (parent && parent !== document.body && !parent.querySelector("form, textarea, #prompt-textarea")) {
+      var hops = 0;
+      while (
+        parent &&
+        parent !== document.body &&
+        parent !== form.parentElement &&
+        hops < 2 &&
+        !parent.contains(form) &&
+        !parent.querySelector("form, textarea, #prompt-textarea, .oc-welcome-hero")
+      ) {
         if ((parent.textContent || "").trim().length <= 100 && parent.getBoundingClientRect().height <= 140) {
           row = parent;
           parent = parent.parentElement;
+          hops++;
         } else {
           break;
         }
       }
-      if (!row.classList.contains("oc-native-welcome-hidden")) {
-        row.classList.add("oc-native-welcome-hidden");
+      if (!row.contains(form) && !row.querySelector("form, textarea, #prompt-textarea, .oc-welcome-hero")) {
+        if (!row.classList.contains("oc-native-welcome-hidden")) {
+          row.classList.add("oc-native-welcome-hidden");
+        }
       }
       break;
     }
     return userName;
   }
 
+  var welcomePickSeed = Math.floor(Math.random() * 1000);
+  var lastWasHome = false;
+
+  function pickThemeGreeting(theme) {
+    if (!theme) return "";
+    if (theme.id === "memorial") return theme.greeting;
+    var list = theme.greetings && theme.greetings.length > 0 ? theme.greetings : [theme.greeting];
+    return list[welcomePickSeed % list.length] || theme.greeting;
+  }
+
   function ensureWelcomeHero(form, currentMode, isHome) {
-    var userName = hideNativeWelcomeAndExtractName(isHome);
+    if (isHome && !lastWasHome) {
+      welcomePickSeed++;
+    }
+    lastWasHome = !!isHome;
+    var userName = hideNativeWelcomeAndExtractName(isHome, form);
     var existing = document.querySelector(".oc-welcome-hero");
     if (!form || activeTheme.id === "off") {
       if (existing) existing.remove();
@@ -908,9 +1128,13 @@
         avEl.setAttribute("src", targetAv);
       }
     }
-    var greetingText = activeTheme.greeting;
+    var baseGreeting = pickThemeGreeting(activeTheme);
+    var greetingText = baseGreeting;
     if (userName && activeTheme.id !== "memorial") {
-      greetingText = "你好，" + userName + "！" + activeTheme.greeting;
+      var salutation = activeTheme.id === "anniversary" && !activeTheme.isPreHoliday
+        ? "你好"
+        : getSalutation(new Date().getHours());
+      greetingText = salutation + "，" + userName + "！" + baseGreeting;
     }
     var tEl = hero.querySelector(".oc-welcome-title");
     if (tEl && tEl.textContent !== greetingText) {

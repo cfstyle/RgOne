@@ -318,10 +318,10 @@ onBeforeUnmount(() => {
 }
 
 .guide-header-inner {
-  max-width: 1280px;
+  max-width: 1560px;
   height: 100%;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -448,12 +448,12 @@ onBeforeUnmount(() => {
 }
 
 .guide-layout {
-  max-width: 1280px;
+  max-width: 1560px;
   margin: 0 auto;
-  padding: 28px 24px 64px;
+  padding: 28px 36px 64px;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  gap: 44px;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 48px;
   align-items: start;
 }
 
@@ -540,7 +540,7 @@ onBeforeUnmount(() => {
 }
 
 .guide-main {
-  max-width: 820px;
+  max-width: 1120px;
   width: 100%;
   min-width: 0;
 }

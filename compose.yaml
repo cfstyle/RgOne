@@ -124,7 +124,11 @@ services:
     image: "${RGONE_VERDACCIO_IMAGE:-verdaccio/verdaccio:5}"
     pull_policy: never
     restart: unless-stopped
+    environment:
+      TZ: "Asia/Shanghai"
     volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /usr/share/zoneinfo/Asia/Shanghai:/usr/share/zoneinfo/Asia/Shanghai:ro
       - type: bind
         source: ./data/verdaccio/storage
         target: /verdaccio/storage

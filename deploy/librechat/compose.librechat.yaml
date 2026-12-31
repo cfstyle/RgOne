@@ -20,6 +20,8 @@ services:
     ports:
       - "${LIBRECHAT_PORT:-3080}:3080"
     volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /usr/share/zoneinfo/Asia/Shanghai:/usr/share/zoneinfo/Asia/Shanghai:ro
       - ./librechat.yaml:/app/librechat.yaml:ro
       - ./patches/openidStrategy.js:/app/api/strategies/openidStrategy.js:ro
       - ./patches/locale/locale-zh-Hans.CCnQkXVm.js:/app/client/dist/assets/locale-zh-Hans.CCnQkXVm.js:ro
@@ -56,8 +58,12 @@ services:
     pull_policy: never
     restart: unless-stopped
     mem_limit: 1536m
+    environment:
+      TZ: "Asia/Shanghai"
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
     volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /usr/share/zoneinfo/Asia/Shanghai:/usr/share/zoneinfo/Asia/Shanghai:ro
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/mongodb:/data/db"
     networks:
       - rgone-shared-net
@@ -75,6 +81,8 @@ services:
       MEILI_MAX_INDEXING_THREADS: "1"
       MEILI_MASTER_KEY: "${MEILI_MASTER_KEY}"
     volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /usr/share/zoneinfo/Asia/Shanghai:/usr/share/zoneinfo/Asia/Shanghai:ro
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/meili_data:/meili_data"
     networks:
       - rgone-shared-net
@@ -91,6 +99,8 @@ services:
       POSTGRES_USER: "${RAG_PG_USER:-myuser}"
       POSTGRES_PASSWORD: "${RAG_PG_PASSWORD:-mypassword}"
     volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /usr/share/zoneinfo/Asia/Shanghai:/usr/share/zoneinfo/Asia/Shanghai:ro
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/pgdata:/var/lib/postgresql/data"
     networks:
       - rgone-shared-net
@@ -111,6 +121,8 @@ services:
     depends_on:
       - librechat-vectordb
     volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /usr/share/zoneinfo/Asia/Shanghai:/usr/share/zoneinfo/Asia/Shanghai:ro
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/tiktoken_cache:/app/tiktoken_cache:ro"
     networks:
       - rgone-shared-net
