@@ -133,10 +133,10 @@ for component in "${components[@]}"; do
                 DOCKER_BUILDKIT=0 DOCKER_DEFAULT_PLATFORM= docker build \
                     "${build_args[@]}" --tag "$image" .
             fi
-            mkdir -p -- "$payload/verdaccio" "$payload/librechat/assets" "$payload/librechat/evals"
+            mkdir -p -- "$payload/verdaccio" "$payload/librechat/assets/offline-preview" "$payload/librechat/evals" "$payload/librechat/patches"
             cp -- compose.yaml .env.docker.example deploy/nginx.conf.template docs/DEPLOYMENT.md deploy/backup-sqlite.sh deploy/migrate-domain.sh deploy/collect-system-metrics.py deploy/install-monitor-cron.sh "$payload/"
             cp -- deploy/verdaccio/config.yaml "$payload/verdaccio/config.yaml"
-            # 仅打包受版本控制的 OneChat 模板与品牌静态资源，严禁打入 .env.librechat 或临时 patches/
+            # 仅打包受版本控制的 OneChat 模板、品牌静态资源与补丁源码，严禁打入 .env.librechat 或运行期生成产物（patches/locale、patches/offline-preview、openidStrategy.js）
             cp -- deploy/librechat/librechat.yaml \
                 deploy/librechat/compose.librechat.yaml \
                 deploy/librechat/setup.sh \
@@ -153,6 +153,14 @@ for component in "${components[@]}"; do
                 deploy/librechat/assets/onechat-fast.png \
                 deploy/librechat/assets/onechat-think.png \
                 "$payload/librechat/assets/"
+            cp -- deploy/librechat/assets/offline-preview/jszip.min.js \
+                deploy/librechat/assets/offline-preview/docx-preview.min.js \
+                deploy/librechat/assets/offline-preview/tailwindcss.min.js \
+                "$payload/librechat/assets/offline-preview/"
+            cp -- deploy/librechat/patches/apply-zh-locale-patch.mjs \
+                deploy/librechat/patches/zh-Hans-overrides.json \
+                deploy/librechat/patches/apply-offline-preview-patch.mjs \
+                "$payload/librechat/patches/"
             cp -- deploy/librechat/evals/eval_dataset.json \
                 deploy/librechat/evals/run_evals.py \
                 "$payload/librechat/evals/"
@@ -162,6 +170,8 @@ for component in "${components[@]}"; do
                 compose.yaml .env.docker.example nginx.conf.template DEPLOYMENT.md backup-sqlite.sh migrate-domain.sh collect-system-metrics.py install-monitor-cron.sh verdaccio/config.yaml
                 librechat/librechat.yaml librechat/compose.librechat.yaml librechat/setup.sh librechat/cleanup-uploads.sh librechat/converge-models.py librechat/diagnose-rollout.sh librechat/.env.librechat.example librechat/README.md
                 librechat/assets/onechat-logo.svg librechat/assets/favicon-16x16.png librechat/assets/favicon-32x32.png librechat/assets/apple-touch-icon-180x180.png librechat/assets/onechat-fast.png librechat/assets/onechat-think.png
+                librechat/assets/offline-preview/jszip.min.js librechat/assets/offline-preview/docx-preview.min.js librechat/assets/offline-preview/tailwindcss.min.js
+                librechat/patches/apply-zh-locale-patch.mjs librechat/patches/zh-Hans-overrides.json librechat/patches/apply-offline-preview-patch.mjs
                 librechat/evals/eval_dataset.json librechat/evals/run_evals.py
             )
             if [[ "$mode" == app ]]; then

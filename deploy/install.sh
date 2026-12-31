@@ -152,11 +152,25 @@ sync_librechat_bundle() {
         fi
     done
     if [[ -d "$src_dir/librechat/assets" ]]; then
-        cp -f -- "$src_dir/librechat/assets/"* "$target_dir/assets/"
+        find "$src_dir/librechat/assets" -maxdepth 1 -type f -exec cp -f -- {} "$target_dir/assets/" \;
+        if [[ -d "$src_dir/librechat/assets/offline-preview" ]]; then
+            mkdir -p -- "$target_dir/assets/offline-preview"
+            find "$src_dir/librechat/assets/offline-preview" -maxdepth 1 -type f -exec cp -f -- {} "$target_dir/assets/offline-preview/" \;
+        fi
     fi
     if [[ -d "$src_dir/librechat/evals" ]]; then
         mkdir -p -- "$target_dir/evals"
         cp -f -- "$src_dir/librechat/evals/"* "$target_dir/evals/"
+    fi
+    if [[ -d "$src_dir/librechat/patches" ]]; then
+        mkdir -p -- "$target_dir/patches"
+        local patch_file
+        for patch_file in apply-zh-locale-patch.mjs zh-Hans-overrides.json apply-offline-preview-patch.mjs; do
+            if [[ -f "$src_dir/librechat/patches/$patch_file" ]]; then
+                cp -f -- "$src_dir/librechat/patches/$patch_file" "$target_dir/patches/$patch_file"
+                sed -i 's/\r$//' "$target_dir/patches/$patch_file"
+            fi
+        done
     fi
     chmod +x "$target_dir/setup.sh" "$target_dir/cleanup-uploads.sh" "$target_dir/converge-models.py" "$target_dir/diagnose-rollout.sh" 2>/dev/null || true
     if [[ -f "$target_dir/setup.sh" ]]; then

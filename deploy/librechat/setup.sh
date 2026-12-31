@@ -130,6 +130,135 @@ ensure_oidc_http_patch() {
   echo "[INFO] 已生成内网 HTTP OIDC 补丁: $target"
 }
 
+# 2b. 自动将 zh-Hans-overrides.json 合并生成 Rolldown 兼容的简体中文三件套（保留原生「运行代码」等已有词条）
+ensure_zh_locale_patch() {
+  local img="$1"
+  local patches_dir="$SCRIPT_DIR/patches"
+  local overrides="$patches_dir/zh-Hans-overrides.json"
+  local script="$patches_dir/apply-zh-locale-patch.mjs"
+  local locale_dir="$patches_dir/locale"
+  local stamp="$locale_dir/.zh-locale.image_id"
+
+  if [ ! -f "$overrides" ] || [ ! -f "$script" ]; then
+    echo "[INFO] 未检测到 zh-Hans-overrides.json 或 apply-zh-locale-patch.mjs，跳过简体中文语言包补丁生成"
+    return 0
+  fi
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    echo "[WARN] 本地尚未导入镜像 $img，跳过简体中文语言包补丁生成"
+    return 0
+  fi
+
+  mkdir -p "$locale_dir"
+  # 若用户误在生成三件套前执行了 docker-compose up，清理 Docker 占位的空目录
+  local maybe_dir
+  for maybe_dir in "$locale_dir"/locale-zh-Hans.*.js "$locale_dir"/locale-zh-Hans.*.js.gz "$locale_dir"/locale-zh-Hans.*.js.br; do
+    if [ -d "$maybe_dir" ]; then
+      rmdir "$maybe_dir" 2>/dev/null || true
+    fi
+  done
+
+  local img_id overrides_md5 want_stamp saved_stamp=""
+  img_id=$(docker image inspect --format '{{.Id}}' "$img")
+  overrides_md5=$(md5sum "$overrides" | awk '{print $1}')
+  want_stamp="${img_id}|${overrides_md5}"
+  [ -f "$stamp" ] && saved_stamp=$(cat "$stamp" 2>/dev/null | tr -d '\r\n' || true)
+
+  local existing_js=""
+  existing_js=$(find "$locale_dir" -maxdepth 1 -type f -name 'locale-zh-Hans.*.js' | head -n1 || true)
+  if [ -n "$existing_js" ] && [ -f "${existing_js}.gz" ] && [ -f "${existing_js}.br" ] && [ "$saved_stamp" = "$want_stamp" ]; then
+    echo "[INFO] 简体中文语言包补丁已是当前镜像最新版本: $existing_js"
+    return 0
+  fi
+
+  echo "[INFO] 正在生成 OneChat 简体中文语言包补丁三件套 (.js / .gz / .br)..."
+  docker run --rm \
+    -v "$patches_dir:/work" \
+    --entrypoint node \
+    "$img" \
+    /work/apply-zh-locale-patch.mjs \
+    --overrides /work/zh-Hans-overrides.json \
+    --out-dir /work/locale
+  printf '%s\n' "$want_stamp" > "$stamp"
+
+  local gen_js gen_name
+  gen_js=$(find "$locale_dir" -maxdepth 1 -type f -name 'locale-zh-Hans.*.js' | sort | tail -n1 || true)
+  if [ -n "$gen_js" ]; then
+    gen_name=$(basename "$gen_js")
+    if [ -f "$SCRIPT_DIR/compose.librechat.yaml" ] && ! grep -q "$gen_name" "$SCRIPT_DIR/compose.librechat.yaml"; then
+      echo "[WARN] 生成的语言包文件名 $gen_name 与 compose.librechat.yaml 中的挂载名不一致，请同步更新 compose.librechat.yaml"
+    fi
+  fi
+}
+
+# 2c. 自动生成纯 HTTP 内网离线静态/Office 预览补丁（仅短路 template==="static"，无 allow-same-origin）
+ensure_offline_preview_patch() {
+  local img="$1"
+  local patches_dir="$SCRIPT_DIR/patches"
+  local script="$patches_dir/apply-offline-preview-patch.mjs"
+  local out_dir="$patches_dir/offline-preview"
+  local stamp="$out_dir/.image_id"
+  local static_dir="$SCRIPT_DIR/assets/offline-preview"
+
+  mkdir -p "$static_dir"
+  local missing_js=()
+  local js_name
+  for js_name in jszip.min.js docx-preview.min.js tailwindcss.min.js; do
+    [ -f "$static_dir/$js_name" ] || missing_js+=("$js_name")
+  done
+  if [ ${#missing_js[@]} -gt 0 ]; then
+    echo "[WARN] assets/offline-preview/ 缺少离线静态 JS: ${missing_js[*]}（.xlsx/.csv/.pptx 预览不受影响，DOCX 高保真与 Tailwind HTML 需补齐）"
+  fi
+
+  if [ ! -f "$script" ]; then
+    echo "[INFO] 未检测到 apply-offline-preview-patch.mjs，跳过离线预览补丁生成"
+    return 0
+  fi
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    echo "[WARN] 本地尚未导入镜像 $img，跳过离线预览补丁生成"
+    return 0
+  fi
+
+  mkdir -p "$out_dir"
+  # 清理在生成前误执行 docker-compose up 时创建的空目录占位
+  local maybe_dir
+  for maybe_dir in "$out_dir"/SandboxArtifactTabs.*.js "$out_dir"/SandboxArtifactTabs.*.js.gz "$out_dir"/SandboxArtifactTabs.*.js.br; do
+    if [ -d "$maybe_dir" ]; then
+      rmdir "$maybe_dir" 2>/dev/null || true
+    fi
+  done
+
+  local img_id script_md5 want_stamp saved_stamp=""
+  img_id=$(docker image inspect --format '{{.Id}}' "$img")
+  script_md5=$(md5sum "$script" | awk '{print $1}')
+  want_stamp="${img_id}|${script_md5}"
+  [ -f "$stamp" ] && saved_stamp=$(cat "$stamp" 2>/dev/null | tr -d '\r\n' || true)
+
+  local existing_js=""
+  existing_js=$(find "$out_dir" -maxdepth 1 -type f -name 'SandboxArtifactTabs.*.js' | head -n1 || true)
+  if [ -n "$existing_js" ] && [ -f "${existing_js}.gz" ] && [ -f "${existing_js}.br" ] && [ "$saved_stamp" = "$want_stamp" ]; then
+    echo "[INFO] 离线预览补丁已是当前镜像最新版本: $existing_js"
+    return 0
+  fi
+
+  echo "[INFO] 正在生成 OneChat 离线静态/Office 预览补丁三件套 (.js / .gz / .br)..."
+  docker run --rm \
+    -v "$patches_dir:/work" \
+    --entrypoint node \
+    "$img" \
+    /work/apply-offline-preview-patch.mjs \
+    --out-dir /work/offline-preview
+  printf '%s\n' "$want_stamp" > "$stamp"
+
+  local gen_js gen_name
+  gen_js=$(find "$out_dir" -maxdepth 1 -type f -name 'SandboxArtifactTabs.*.js' | sort | tail -n1 || true)
+  if [ -n "$gen_js" ]; then
+    gen_name=$(basename "$gen_js")
+    if [ -f "$SCRIPT_DIR/compose.librechat.yaml" ] && ! grep -q "$gen_name" "$SCRIPT_DIR/compose.librechat.yaml"; then
+      echo "[WARN] 生成的预览补丁文件名 $gen_name 与 compose.librechat.yaml 中的挂载名不一致，请同步更新 compose.librechat.yaml"
+    fi
+  fi
+}
+
 # 3. 交互式生成 .env.librechat（如果不存在）
 generate_env_if_missing() {
   if [ -f "$LC_ENV" ]; then
@@ -335,6 +464,8 @@ if [ "$CHECK_ONLY" -eq 0 ]; then
   ensure_librechat_env_defaults
   LC_IMG_CUR=$(get_env "$LC_ENV" LIBRECHAT_IMAGE || true)
   ensure_oidc_http_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
+  ensure_zh_locale_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
+  ensure_offline_preview_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
 fi
 
 # 4. 全量配置与连通性自检（脱敏，绝不打印明文密钥）
@@ -359,6 +490,18 @@ if [ -n "$CUR_IMG_ID" ] && [ "$SAVED_PATCH_ID" = "$CUR_IMG_ID" ]; then
   ok "openidStrategy.js 补丁与当前 LibreChat 镜像版本一致"
 elif [ -n "$CUR_IMG_ID" ]; then
   fail "openidStrategy.js 补丁版本与当前镜像不一致（升级镜像后请执行 bash setup.sh 自动重打补丁）"
+fi
+ZH_LOCALE_JS=$(find "$SCRIPT_DIR/patches/locale" -maxdepth 1 -type f -name 'locale-zh-Hans.*.js' 2>/dev/null | head -n1 || true)
+if [ -n "$ZH_LOCALE_JS" ] && [ -f "${ZH_LOCALE_JS}.gz" ] && [ -f "${ZH_LOCALE_JS}.br" ]; then
+  ok "简体中文语言包三件套就绪: $(basename "$ZH_LOCALE_JS") (+ .gz / .br)"
+elif [ -f "$SCRIPT_DIR/patches/zh-Hans-overrides.json" ]; then
+  warn "检测到 zh-Hans-overrides.json 但缺少 patches/locale/ 三件套（请执行 bash setup.sh 自动生成）"
+fi
+OFFLINE_PREVIEW_JS=$(find "$SCRIPT_DIR/patches/offline-preview" -maxdepth 1 -type f -name 'SandboxArtifactTabs.*.js' 2>/dev/null | head -n1 || true)
+if [ -n "$OFFLINE_PREVIEW_JS" ] && [ -f "${OFFLINE_PREVIEW_JS}.gz" ] && [ -f "${OFFLINE_PREVIEW_JS}.br" ]; then
+  ok "离线静态/Office 预览补丁三件套就绪: $(basename "$OFFLINE_PREVIEW_JS") (+ .gz / .br)"
+elif [ -f "$SCRIPT_DIR/patches/apply-offline-preview-patch.mjs" ]; then
+  warn "检测到 apply-offline-preview-patch.mjs 但缺少 patches/offline-preview/ 三件套（请执行 bash setup.sh 自动生成）"
 fi
 grep -q "http://${PROXY_CONTAINER}:${PROXY_PORT}/v1" "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
   && ok "librechat.yaml 已切换至一人一 Key 代理 (${PROXY_CONTAINER}:${PROXY_PORT}/v1)" \

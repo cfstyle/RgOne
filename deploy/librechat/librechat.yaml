@@ -28,7 +28,7 @@ interface:
   multiConvo: false
   agents: false
   webSearch: false
-  runCode: false
+  runCode: true
   artifacts: false
   skills:
     use: true
@@ -36,6 +36,7 @@ interface:
   defaultPinnedTools:
     - "mcp"
     - "skills"
+    - "execute_code"
   # 注：Projects 默认保持开启（在 LibreChat 中属根级配置对象，勿在 interface 下写布尔值）
   peoplePicker:
     users: false
@@ -52,6 +53,7 @@ endpoints:
     activityPhaseLabel: true
     capabilities:
       - "deferred_tools"
+      - "execute_code"
       - "tool_intents"
       - "skills"
       - "context"
@@ -119,12 +121,14 @@ modelSpecs:
       default: true
       showOnLanding: false
       skills: true
+      executeCode: true
       deferLoading: true
       describeIntent: true
       mcpServers:
         - "ach"
       preset:
-        endpoint: "行内大模型-快速"
+        # 暂与「思考」模式对齐均走思考通道（规避关思考模式多步工具链提前 stop 与英文过程输出）；待 Qwen3.8-27B 补齐 parser 后再切回「行内大模型-快速」
+        endpoint: "行内大模型-思考"
         model: "Qwen3.7-Plus-VL-Thinking-INT8"
         modelLabel: "快速"
         promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。当前登录用户：{{current_user}}，当前日期：{{current_date}}。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。需要调用工具时请直接发起工具调用，禁止只输出「我现在查询：」之类的预告文字而结束回复。"
@@ -135,6 +139,7 @@ modelSpecs:
       default: false
       showOnLanding: false
       skills: true
+      executeCode: true
       deferLoading: true
       describeIntent: true
       mcpServers:

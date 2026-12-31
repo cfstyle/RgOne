@@ -22,6 +22,13 @@ services:
     volumes:
       - ./librechat.yaml:/app/librechat.yaml:ro
       - ./patches/openidStrategy.js:/app/api/strategies/openidStrategy.js:ro
+      - ./patches/locale/locale-zh-Hans.CCnQkXVm.js:/app/client/dist/assets/locale-zh-Hans.CCnQkXVm.js:ro
+      - ./patches/locale/locale-zh-Hans.CCnQkXVm.js.gz:/app/client/dist/assets/locale-zh-Hans.CCnQkXVm.js.gz:ro
+      - ./patches/locale/locale-zh-Hans.CCnQkXVm.js.br:/app/client/dist/assets/locale-zh-Hans.CCnQkXVm.js.br:ro
+      - ./patches/offline-preview/SandboxArtifactTabs.D4v8P1iW.js:/app/client/dist/assets/SandboxArtifactTabs.D4v8P1iW.js:ro
+      - ./patches/offline-preview/SandboxArtifactTabs.D4v8P1iW.js.gz:/app/client/dist/assets/SandboxArtifactTabs.D4v8P1iW.js.gz:ro
+      - ./patches/offline-preview/SandboxArtifactTabs.D4v8P1iW.js.br:/app/client/dist/assets/SandboxArtifactTabs.D4v8P1iW.js.br:ro
+      - ./assets/offline-preview:/app/client/dist/assets/offline-preview:ro
       - ./assets/onechat-logo.svg:/app/client/dist/assets/logo.svg:ro
       - ./assets/favicon-16x16.png:/app/client/dist/assets/favicon-16x16.png:ro
       - ./assets/favicon-32x32.png:/app/client/dist/assets/favicon-32x32.png:ro
@@ -50,11 +57,13 @@ services:
     image: "${LIBRECHAT_MEILI_IMAGE:-getmeili/meilisearch:v1.12.3}"
     pull_policy: never
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1g
     environment:
       TZ: "Asia/Shanghai"
       MEILI_HTTP_ADDR: "0.0.0.0:7700"
       MEILI_NO_ANALYTICS: "true"
+      MEILI_MAX_INDEXING_MEMORY: "256Mb"
+      MEILI_MAX_INDEXING_THREADS: "1"
       MEILI_MASTER_KEY: "${MEILI_MASTER_KEY}"
     volumes:
       - "${LIBRECHAT_DATA_DIR:-/data/librechat}/meili_data:/meili_data"

@@ -51,3 +51,7 @@ Thumbs.db
 # Local AI execution plans
 .ai-plans/
 
+# LibreChat runtime-generated patches (rebuilt by setup.sh per image id)
+deploy/librechat/patches/offline-preview/
+deploy/librechat/patches/locale/
+
