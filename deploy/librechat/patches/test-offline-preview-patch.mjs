@@ -5,8 +5,10 @@
  *   1. 模拟 v0.8.9 SandboxArtifactTabs.D4v8P1iW.js 完整打补丁与 .js/.gz/.br 产物校验
  *   2. 安全边界断言：包含 sandbox:"allow-scripts allow-forms allow-downloads"，不含 allow-same-origin
  *   3. 非 static 模板（react-ts）仍保留原有 SandpackProvider 分支
- *   4. __rewriteOfflineStaticHtml 全部重写规则（DOCX / CSP / xlsx / Tailwind / SVG / 已含 Tailwind CDN）
- *   5. Fail-fast 断言：重复打补丁与锚点失效均以非 0 退出
+ *   4. __rewriteOfflineStaticHtml 全部重写规则（DOCX / CSP / xlsx / Tailwind / SVG / 已含 Tailwind CDN / ECharts / Chart.js / Lucide）
+ *   5. code-editor.ClzAgLGF.js Monaco CDN 路径重写与 .js/.gz/.br 产物校验
+ *   6. inVarList 边界测试（var g=... 与 var m=...,g=...）
+ *   7. Fail-fast 断言：重复打补丁、SandboxArtifactTabs 锚点失效、code-editor 锚点失效均以非 0 退出
  */
 
 import assert from "node:assert/strict";
@@ -133,7 +135,81 @@ try {
   assert.ok(svgOut.includes("align-items:center;justify-content:center"), "SVG 缺少居中样式");
   assert.ok(svgOut.includes("<circle cx=\"50\" cy=\"50\" r=\"40\"/>"), "SVG 原内容丢失");
 
-  // 4. 重复打补丁 fail-fast
+  // 3f. ECharts / Chart.js / Lucide 多公网 CDN 重写并剥离 crossorigin / integrity
+  const cdnHtml = [
+    "<!doctype html><html><head>",
+    '<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js" crossorigin="anonymous" integrity="sha384-1"></script>',
+    '<script src="https://unpkg.com/echarts@5.5.0/dist/echarts.js"></script>',
+    '<script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.6.0/echarts.min.js"></script>',
+    '<script src="https://cdn.bootcdn.net/ajax/libs/echarts/5.5.1/echarts.min.js"></script>',
+    '<script src="https://cdn.staticfile.org/echarts/5.4.3/echarts.min.js"></script>',
+    '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" crossorigin="anonymous" integrity="sha384-2"></script>',
+    '<script src="https://unpkg.com/chart.js@4.4.0/dist/chart.umd.js"></script>',
+    '<script src="https://cdn.bootcdn.net/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>',
+    '<script src="https://cdn.jsdelivr.net/npm/lucide@0.475.0/dist/umd/lucide.min.js" crossorigin="anonymous" integrity="sha384-3"></script>',
+    '<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>',
+    '<script src="https://cdnjs.cloudflare.com/ajax/libs/lucide/0.460.0/lucide.min.js"></script>',
+    '<script src="https://cdn.staticfile.org/lucide/0.450.0/lucide.min.js"></script>',
+    "</head><body></body></html>",
+  ].join("");
+  const cdnOut = rewrite(cdnHtml);
+  for (const host of ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "cdn.bootcdn.net", "cdn.staticfile.org"]) {
+    assert.ok(!cdnOut.includes(host), `仍残留公网 CDN 域名: ${host}`);
+  }
+  assert.ok(!cdnOut.includes("crossorigin"), "CDN 脚本未剥离 crossorigin");
+  assert.ok(!cdnOut.includes("integrity="), "CDN 脚本未剥离 integrity");
+  assert.equal((cdnOut.match(/\/assets\/offline-preview\/echarts\.min\.js/g) || []).length, 5, "echarts 重写数量不符");
+  assert.equal((cdnOut.match(/\/assets\/offline-preview\/chart\.umd\.min\.js/g) || []).length, 3, "chart.js 重写数量不符");
+  assert.equal((cdnOut.match(/\/assets\/offline-preview\/lucide\.min\.js/g) || []).length, 4, "lucide 重写数量不符");
+
+  // 4. code-editor.ClzAgLGF.js Monaco CDN 路径重写与产物校验
+  const editorFile = "code-editor.ClzAgLGF.js";
+  const editorAssetsDir = path.join(tmpRoot, "editor-assets");
+  const editorOutDir = path.join(tmpRoot, "editor-out");
+  fs.mkdirSync(editorAssetsDir, { recursive: true });
+  fs.writeFileSync(path.join(editorAssetsDir, sampleFile), sampleSource, "utf8");
+  fs.writeFileSync(
+    path.join(editorAssetsDir, editorFile),
+    'import{loader as l}from"./monaco-loader.js";const v="0.55.1";l.config({paths:{vs:`https://cdn.jsdelivr.net/npm/monaco-editor@${v}/min/vs`}});export{l};',
+    "utf8",
+  );
+  const resEd = spawnSync(
+    process.execPath,
+    [patchScript, "--assets-dir", editorAssetsDir, "--out-dir", editorOutDir],
+    { encoding: "utf8" },
+  );
+  assert.equal(resEd.status, 0, `code-editor 补丁退出码异常: ${resEd.status}\nstderr: ${resEd.stderr}`);
+  const edJs = path.join(editorOutDir, editorFile);
+  const edBuf = fs.readFileSync(edJs);
+  const edText = edBuf.toString("utf8");
+  assert.ok(fs.existsSync(edJs + ".gz") && fs.existsSync(edJs + ".br"), "缺少 code-editor .gz/.br");
+  assert.deepEqual(zlib.gunzipSync(fs.readFileSync(edJs + ".gz")), edBuf, "code-editor .gz 解压不一致");
+  assert.deepEqual(zlib.brotliDecompressSync(fs.readFileSync(edJs + ".br")), edBuf, "code-editor .br 解压不一致");
+  assert.ok(edText.includes("/assets/offline-preview/monaco/vs"), "未替换为本地 Monaco 路径");
+  assert.ok(!edText.includes("cdn.jsdelivr.net"), "code-editor 仍残留 cdn.jsdelivr.net");
+
+  // 5. inVarList 边界测试：var g=... 与 var m=...,g=... 均须通过 node --check
+  for (const [label, prefix] of [
+    ["direct-var", "var "],
+    ["comma-var", "var m=1,"],
+  ]) {
+    const dir = path.join(tmpRoot, `var-${label}`);
+    const out = path.join(tmpRoot, `var-${label}-out`);
+    fs.mkdirSync(dir, { recursive: true });
+    const src = [
+      'import{r as r0,j as h}from"./vendor.js";',
+      'import{SandpackProvider as P,SandpackPreview as V}from"./sandpack.js";',
+      `${prefix}g=(0,r0.memo)(function({files:t,fileKey:e,template:n,sharedProps:r,previewRef:a,currentCode:o,startupConfig:s}){`,
+      "const i={...t},c={},u={};",
+      "return Object.keys(i).length===0?null:(0,h.jsx)(P,{files:{...i,...c},options:u,...r,template:n,children:(0,h.jsx)(V,{showOpenInCodeSandbox:!1,showRefreshButton:!1,tabIndex:0,ref:a})})});",
+      "export{g as default};",
+    ].join("");
+    fs.writeFileSync(path.join(dir, sampleFile), src, "utf8");
+    const rv = spawnSync(process.execPath, [patchScript, "--assets-dir", dir, "--out-dir", out], { encoding: "utf8" });
+    assert.equal(rv.status, 0, `inVarList(${label}) 失败: ${rv.stderr}`);
+  }
+
+  // 6. 重复打补丁 fail-fast
   const patchedAssetsDir = path.join(tmpRoot, "patched-assets");
   fs.mkdirSync(patchedAssetsDir, { recursive: true });
   fs.copyFileSync(outJs, path.join(patchedAssetsDir, sampleFile));
@@ -144,7 +220,7 @@ try {
   );
   assert.notEqual(resDup.status, 0, "重复打补丁应 fail-fast 报错");
 
-  // 5. 锚点变更 fail-fast
+  // 7. SandboxArtifactTabs 锚点变更 fail-fast
   const brokenAssetsDir = path.join(tmpRoot, "broken-assets");
   fs.mkdirSync(brokenAssetsDir, { recursive: true });
   fs.writeFileSync(path.join(brokenAssetsDir, sampleFile), "export default function X(){return null}", "utf8");
@@ -153,9 +229,21 @@ try {
     [patchScript, "--assets-dir", brokenAssetsDir, "--out-dir", path.join(tmpRoot, "out-broken")],
     { encoding: "utf8" },
   );
-  assert.notEqual(resBroken.status, 0, "锚点不匹配应 fail-fast 报错");
+  assert.notEqual(resBroken.status, 0, "SandboxArtifactTabs 锚点不匹配应 fail-fast 报错");
 
-  console.log("ALL OFFLINE PREVIEW PATCH TESTS PASSED (8/8 assertions groups)");
+  // 8. code-editor 锚点变更 fail-fast
+  const brokenEdDir = path.join(tmpRoot, "broken-editor");
+  fs.mkdirSync(brokenEdDir, { recursive: true });
+  fs.writeFileSync(path.join(brokenEdDir, sampleFile), sampleSource, "utf8");
+  fs.writeFileSync(path.join(brokenEdDir, editorFile), "export const x = 1;", "utf8");
+  const resBrokenEd = spawnSync(
+    process.execPath,
+    [patchScript, "--assets-dir", brokenEdDir, "--out-dir", path.join(tmpRoot, "out-broken-editor")],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(resBrokenEd.status, 0, "code-editor 锚点不匹配应 fail-fast 报错");
+
+  console.log("ALL OFFLINE PREVIEW V2 PATCH TESTS PASSED (12/12 assertion groups)");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

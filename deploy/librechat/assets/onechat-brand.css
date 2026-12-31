@@ -1,0 +1,378 @@
+/* OneChat · 如皋农商银行 v3 品牌、快速/思考动效与四季/传统节日/12·8 行庆皮肤引擎（零 React 侵入，亮暗双色适配） */
+
+:root {
+  --oc-accent: #6366f1;
+  --oc-accent-soft: rgba(99, 102, 241, 0.045);
+  --oc-accent-ring: rgba(99, 102, 241, 0.08);
+  --oc-accent-glow: rgba(99, 102, 241, 0.24);
+  --oc-divider: rgba(15, 23, 42, 0.08);
+  --oc-pill-bg: rgba(15, 23, 42, 0.06);
+  --oc-pill-fg: #475569;
+  --oc-title-fg: #0f172a;
+  --oc-sub-fg: #64748b;
+  --oc-theme-tint: #6366f1;
+}
+
+html.dark,
+html[data-theme="dark"] {
+  --oc-accent: rgba(129, 140, 248, 0.78);
+  --oc-accent-soft: rgba(99, 102, 241, 0.09);
+  --oc-accent-ring: rgba(99, 102, 241, 0.16);
+  --oc-accent-glow: rgba(129, 140, 248, 0.36);
+  --oc-divider: rgba(255, 255, 255, 0.1);
+  --oc-pill-bg: rgba(255, 255, 255, 0.1);
+  --oc-pill-fg: #cbd5e1;
+  --oc-title-fg: #f8fafc;
+  --oc-sub-fg: #94a3b8;
+}
+
+/* 最左窄图标栏顶部常驻 1✦ 图标 */
+.oc-rail-brand-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 6px 0 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--oc-divider);
+  flex-shrink: 0;
+}
+
+.oc-rail-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  overflow: hidden;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.oc-rail-brand:hover {
+  transform: scale(1.06);
+  opacity: 0.92;
+}
+
+.oc-rail-brand img {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+html.dark .oc-rail-brand img,
+html[data-theme="dark"] .oc-rail-brand img {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+}
+
+/* 次级侧边栏展开态顶部品牌头（与最左栏 1✦ 水平齐平） */
+.oc-drawer-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 4px 4px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--oc-divider);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.oc-drawer-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.oc-drawer-brand-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--oc-title-fg);
+  line-height: 1;
+}
+
+.oc-drawer-brand-tag {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--oc-pill-bg);
+  color: var(--oc-pill-fg);
+  white-space: nowrap;
+}
+
+/* 「如心 · 思考」模式胶囊内靛蓝微光小圆点 */
+.oc-think-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: #6366f1;
+  box-shadow: 0 0 0 3px var(--oc-accent-glow);
+  margin: 0 4px 0 2px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+/* 聊天输入框与发送键平滑过渡（非临时对话态） */
+.oc-composer-host {
+  position: relative !important;
+  overflow: visible !important;
+}
+
+.oc-composer-surface {
+  transition: border-color 0.35s ease, background-color 0.35s ease, box-shadow 0.35s ease;
+}
+
+.oc-send-btn {
+  transition: background-color 0.35s ease, border-color 0.35s ease, color 0.35s ease;
+}
+
+html[data-onechat-mode="think"]:not([data-onechat-temp="true"]) .oc-composer-surface {
+  border-width: 1.5px !important;
+  border-style: solid !important;
+  border-color: var(--oc-accent) !important;
+  background-color: var(--oc-accent-soft) !important;
+  box-shadow: 0 0 0 3px var(--oc-accent-ring) !important;
+}
+
+html[data-onechat-mode="think"]:not([data-onechat-temp="true"]) .oc-send-btn:not(:disabled) {
+  background-color: #6366f1 !important;
+  border-color: #6366f1 !important;
+  color: #ffffff !important;
+}
+
+/* 输入框顶部有机装饰波浪边（置于外层宿主，避免被 overflow:hidden 裁切） */
+.oc-composer-wave {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: -7px;
+  height: 12px;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0.92;
+  transition: opacity 0.3s ease;
+}
+
+.oc-composer-wave svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+html[data-onechat-theme="off"] .oc-composer-wave,
+html[data-onechat-theme="off"] .oc-ornament-btn,
+html[data-onechat-theme="off"] .oc-particles-layer,
+html[data-onechat-theme="off"] .oc-welcome-hero {
+  display: none !important;
+}
+
+/* 12·13 国家公祭日：全站肃穆变灰，关闭一切喜庆/活泼装饰 */
+html[data-onechat-theme="memorial"] {
+  filter: grayscale(100%);
+  -webkit-filter: grayscale(100%);
+}
+
+html[data-onechat-theme="memorial"] .oc-composer-wave,
+html[data-onechat-theme="memorial"] .oc-ornament-btn,
+html[data-onechat-theme="memorial"] .oc-particles-layer {
+  display: none !important;
+}
+
+html[data-onechat-theme="memorial"][data-onechat-mode="think"]:not([data-onechat-temp="true"]) .oc-composer-surface {
+  border-color: rgba(100, 116, 139, 0.5) !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-onechat-theme="memorial"][data-onechat-mode="think"]:not([data-onechat-temp="true"]) .oc-send-btn:not(:disabled) {
+  background-color: #475569 !important;
+  border-color: #475569 !important;
+  color: #ffffff !important;
+}
+
+html[data-onechat-theme="memorial"] .oc-think-dot {
+  background-color: #64748b;
+  box-shadow: none;
+}
+
+/* 输入框左上角 34×34 可交互透明挂件 */
+.oc-ornament-btn {
+  position: absolute;
+  left: -10px;
+  top: -19px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center 75%;
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.14));
+  transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
+.oc-ornament-btn img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.oc-ornament-btn[data-particles="off"] {
+  opacity: 0.62;
+  filter: grayscale(0.28) drop-shadow(0 1px 3px rgba(15, 23, 42, 0.1));
+}
+
+@keyframes oc-wiggle {
+  0% { transform: rotate(0deg) scale(1); }
+  18% { transform: rotate(-12deg) scale(1.08); }
+  38% { transform: rotate(10deg) scale(1.08); }
+  58% { transform: rotate(-7deg) scale(1.04); }
+  78% { transform: rotate(4deg) scale(1.02); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+.oc-ornament-btn:hover,
+.oc-ornament-btn:focus-visible {
+  animation: oc-wiggle 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+  outline: none;
+}
+
+/* 新对话空白首页氛围欢迎区（进对话自动退场） */
+.oc-welcome-hero {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  margin: 0 auto 18px;
+  padding: 6px 16px 2px;
+  max-width: 560px;
+  pointer-events: none;
+  user-select: none;
+}
+
+html[data-onechat-home="true"]:not([data-onechat-theme="off"]) .oc-welcome-hero {
+  display: flex;
+}
+
+.oc-welcome-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 999px;
+  object-fit: cover;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12), 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
+html.dark .oc-welcome-avatar,
+html[data-theme="dark"] .oc-welcome-avatar {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.16);
+}
+
+.oc-welcome-title {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--oc-title-fg);
+  line-height: 1.3;
+}
+
+.oc-welcome-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--oc-sub-fg);
+  line-height: 1.45;
+}
+
+/* 低密度纯 CSS 飘落微粒子（仅新对话首页展示，进对话自动隐藏） */
+.oc-particles-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+html[data-onechat-home="true"][data-onechat-particles="on"]:not([data-onechat-theme="off"]) .oc-particles-layer {
+  opacity: 1;
+}
+
+@keyframes oc-drift-down {
+  0% {
+    transform: translate3d(0, -12vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--oc-p-op, 0.55);
+  }
+  85% {
+    opacity: var(--oc-p-op, 0.55);
+  }
+  100% {
+    transform: translate3d(var(--oc-p-sway, 28px), 108vh, 0) rotate(var(--oc-p-rot, 240deg));
+    opacity: 0;
+  }
+}
+
+.oc-particle {
+  position: absolute;
+  top: -10vh;
+  left: var(--oc-p-left, 10%);
+  width: var(--oc-p-size, 8px);
+  height: var(--oc-p-size, 8px);
+  animation: oc-drift-down var(--oc-p-dur, 14s) linear var(--oc-p-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.oc-particle--snow {
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(219, 234, 254, 0.92) 0%, rgba(191, 219, 254, 0.35) 70%, transparent 100%);
+  box-shadow: 0 0 6px rgba(147, 197, 253, 0.38);
+}
+
+.oc-particle--petal {
+  border-radius: 65% 35% 70% 30% / 55% 45% 55% 45%;
+  background: linear-gradient(135deg, rgba(251, 207, 232, 0.85), rgba(244, 114, 182, 0.35));
+}
+
+.oc-particle--leaf {
+  border-radius: 80% 10% 75% 15%;
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.78), rgba(234, 88, 12, 0.42));
+}
+
+.oc-particle--spark {
+  border-radius: 2px;
+  background: radial-gradient(circle, rgba(253, 224, 71, 0.92) 0%, rgba(245, 158, 11, 0.35) 75%, transparent 100%);
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oc-particle,
+  .oc-ornament-btn:hover,
+  .oc-ornament-btn:focus-visible {
+    animation: none !important;
+  }
+  .oc-particles-layer {
+    display: none !important;
+  }
+}

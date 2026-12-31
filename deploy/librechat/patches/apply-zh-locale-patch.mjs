@@ -16,6 +16,7 @@
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
+import { pathToFileURL } from "url";
 
 function parseArgs(argv) {
   const args = {
@@ -58,7 +59,7 @@ async function main() {
   const helperVar = importMatch[1];
   const runtimePath = importMatch[2];
 
-  const zhMod = await import(origPath);
+  const zhMod = await import(pathToFileURL(origPath).href);
   const baseObj = Object.assign({}, zhMod.t?.default || zhMod.t || {});
   const overrides = JSON.parse(fs.readFileSync(args.overrides, "utf8"));
 
@@ -70,6 +71,20 @@ async function main() {
       added++;
     }
   }
+
+  // 全局品牌脱敏：将原生与补全词条中的独立 LibreChat 统一替换为 OneChat（保留 URL/路径/命令行标识）
+  const brandRe = /(?<![a-zA-Z0-9._/-])LibreChat(?![a-zA-Z0-9._/-])/g;
+  let brandReplaced = 0;
+  for (const [k, v] of Object.entries(baseObj)) {
+    if (typeof v === "string" && v.includes("LibreChat")) {
+      const next = v.replace(brandRe, "OneChat");
+      if (next !== v) {
+        baseObj[k] = next;
+        brandReplaced++;
+      }
+    }
+  }
+  console.log(`品牌脱敏: 已将 ${brandReplaced} 条词条中的独立 LibreChat 替换为 OneChat`);
 
   // 生成与 Rolldown 100% 兼容的 ES 模块
   const dataJson = JSON.stringify(baseObj);

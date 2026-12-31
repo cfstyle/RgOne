@@ -28,6 +28,15 @@ services:
       - ./patches/offline-preview/SandboxArtifactTabs.D4v8P1iW.js:/app/client/dist/assets/SandboxArtifactTabs.D4v8P1iW.js:ro
       - ./patches/offline-preview/SandboxArtifactTabs.D4v8P1iW.js.gz:/app/client/dist/assets/SandboxArtifactTabs.D4v8P1iW.js.gz:ro
       - ./patches/offline-preview/SandboxArtifactTabs.D4v8P1iW.js.br:/app/client/dist/assets/SandboxArtifactTabs.D4v8P1iW.js.br:ro
+      - ./patches/offline-preview/code-editor.ClzAgLGF.js:/app/client/dist/assets/code-editor.ClzAgLGF.js:ro
+      - ./patches/offline-preview/code-editor.ClzAgLGF.js.gz:/app/client/dist/assets/code-editor.ClzAgLGF.js.gz:ro
+      - ./patches/offline-preview/code-editor.ClzAgLGF.js.br:/app/client/dist/assets/code-editor.ClzAgLGF.js.br:ro
+      - ./patches/brand/index.html:/app/client/dist/index.html:ro
+      - ./patches/brand/index.html.gz:/app/client/dist/index.html.gz:ro
+      - ./patches/brand/index.html.br:/app/client/dist/index.html.br:ro
+      - ./assets/onechat-brand.css:/app/client/dist/assets/onechat-brand.css:ro
+      - ./assets/onechat-brand.js:/app/client/dist/assets/onechat-brand.js:ro
+      - ./assets/themes:/app/client/dist/assets/themes:ro
       - ./assets/offline-preview:/app/client/dist/assets/offline-preview:ro
       - ./assets/onechat-logo.svg:/app/client/dist/assets/logo.svg:ro
       - ./assets/favicon-16x16.png:/app/client/dist/assets/favicon-16x16.png:ro

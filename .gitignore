@@ -54,4 +54,5 @@ Thumbs.db
 # LibreChat runtime-generated patches (rebuilt by setup.sh per image id)
 deploy/librechat/patches/offline-preview/
 deploy/librechat/patches/locale/
+deploy/librechat/patches/brand/
 

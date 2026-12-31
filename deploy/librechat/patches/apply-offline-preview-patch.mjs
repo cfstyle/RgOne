@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 /**
- * OneChat (LibreChat v0.8.9) 纯 HTTP 内网离线静态/Office 预览补丁生成脚本
+ * OneChat (LibreChat v0.8.9) 纯 HTTP 内网离线预览 + 离线代码编辑器补丁生成脚本 (v2)
  *
  * 作用：
- *   1. 从 LibreChat 镜像 /app/client/dist/assets/ 中定位 SandboxArtifactTabs.<hash>.js（仅 ~1.6 KB）；
- *   2. 仅对 template === "static"（覆盖 .xlsx / .csv / .pptx / .docx / HTML / SVG / Markdown / 代码）
- *      短路 SandpackProvider（避免访问外网 sandpack-static-server.codesandbox.io 与强制 HTTPS Service Worker），
- *      改用浏览器原生 <iframe sandbox="allow-scripts allow-forms allow-downloads" srcDoc={...} />（严格不加 allow-same-origin，保持 null 源隔离）；
- *   3. 在写入 srcDoc 前，自动把 DOCX 预览的 jsDelivr（jszip / docx-preview）、<meta> CSP 与 Tailwind CDN
- *      重写为同源内网静态路径 ${window.location.origin}/assets/offline-preview/*；
- *   4. 保留 React 等非 static 模板原有 SandpackProvider 路径不变，并兼容右上角刷新按钮 previewRef；
- *   5. 同步生成 .gz 与 .br 预压缩文件并用 `node --check` 校验语法，供 compose.librechat.yaml 只读挂载覆盖。
+ *   1. 补丁 SandboxArtifactTabs.<hash>.js（~1.6 KB）：
+ *      - 仅对 template === "static"（.xlsx / .csv / .pptx / .docx / HTML / SVG / Markdown / 代码）
+ *        短路 SandpackProvider，改用浏览器原生 <iframe sandbox="allow-scripts allow-forms allow-downloads" srcDoc={...} />
+ *        （严格不加 allow-same-origin，保持 null 源隔离）；
+ *      - 在写入 srcDoc 前自动将 DOCX 的 jsDelivr（jszip / docx-preview）、<meta> CSP、Tailwind CDN
+ *        以及模型生成 HTML 中常见的公网图表/图标 CDN（ECharts / Chart.js / Lucide，覆盖 jsdelivr/unpkg/cdnjs/bootcdn/staticfile）
+ *        全部重写为同源内网静态路径 ${window.location.origin}/assets/offline-preview/*；
+ *      - 保留 React 等非 static 模板原有 SandpackProvider 路径，并兼容右上角刷新按钮 previewRef；
+ *   2. 补丁 code-editor.<hash>.js（~14 KB）：
+ *      - 将 Monaco Editor 默认外网 CDN 路径（cdn.jsdelivr.net/npm/monaco-editor@.../min/vs）
+ *        重写为同源本地静态路径 /assets/offline-preview/monaco/vs，彻底解决断网点击「代码」切换失败；
+ *   3. 同步生成两套文件的 .gz 与 .br 预压缩副本并用 `node --check` 校验语法。
  *
  * 在 rwpt 上运行方式（使用容器自带 Node，零外部依赖）:
- *   docker run --rm \
+ *   docker run --rm --user "$(id -u):$(id -g)" \
  *     -v /home/projects/librechat/patches:/work \
  *     --entrypoint node \
  *     ghcr.io/librechat-ai/librechat:v0.8.9 \
@@ -39,16 +43,14 @@ function parseArgs(argv) {
 }
 
 /**
- * 匹配 SandboxArtifactTabs.<hash>.js 中的预览 memo 组件 `g`，
- * 动态捕获压缩后的单字母标识符，避免小版本升级时变量名微调导致失效；
- * 若结构发生破坏性变化则立即报错（fail-fast）。
+ * 匹配 SandboxArtifactTabs.<hash>.js 中的预览 memo 组件，
+ * 动态捕获压缩后的标识符；若结构发生破坏性变化则 fail-fast。
  */
 function patchSandboxArtifactTabs(src) {
   if (src.includes("__OfflineStaticPreview")) {
-    throw new Error("目标文件似乎已打过离线预览补丁，请始终从原始镜像提取源文件");
+    throw new Error("SandboxArtifactTabs 似乎已打过离线预览补丁，请始终从原始镜像提取源文件");
   }
 
-  // 捕获 React 变量名（如 `m`）与 jsx-runtime 变量名（如 `h`）
   const componentRe =
     /([A-Za-z_$][A-Za-z0-9_$]*)=\(0,([A-Za-z_$][A-Za-z0-9_$]*)\.memo\)\(function\(\{files:([A-Za-z_$][A-Za-z0-9_$]*),fileKey:([A-Za-z_$][A-Za-z0-9_$]*),template:([A-Za-z_$][A-Za-z0-9_$]*),sharedProps:([A-Za-z_$][A-Za-z0-9_$]*),previewRef:([A-Za-z_$][A-Za-z0-9_$]*),currentCode:([A-Za-z_$][A-Za-z0-9_$]*),startupConfig:([A-Za-z_$][A-Za-z0-9_$]*)\}\)\{([\s\S]*?)return Object\.keys\(([A-Za-z_$][A-Za-z0-9_$]*)\)\.length===0\?null:\(0,([A-Za-z_$][A-Za-z0-9_$]*)\.jsx\)\(([A-Za-z_$][A-Za-z0-9_$]*),\{files:\{\.\.\.\11,\.\.\.([A-Za-z_$][A-Za-z0-9_$]*)\},options:([A-Za-z_$][A-Za-z0-9_$]*),\.\.\.\6,template:\5,children:\(0,\12\.jsx\)\(([A-Za-z_$][A-Za-z0-9_$]*),\{showOpenInCodeSandbox:!1,showRefreshButton:!1,tabIndex:0,ref:\7\}\)\}\)\}\);/;
 
@@ -79,7 +81,6 @@ function patchSandboxArtifactTabs(src) {
     previewCompVar,
   ] = m;
 
-  // 注入完全隔离、零外部依赖的静态预览子组件（strict opaque origin，不加 allow-same-origin）
   const helperDecls = `
 __rewriteOfflineStaticHtml=function(raw){
   if(!raw)return"";
@@ -92,6 +93,9 @@ __rewriteOfflineStaticHtml=function(raw){
   var html=raw;
   html=html.replace(/<script\\b[^>]*src=["']https:\\/\\/cdn\\.jsdelivr\\.net\\/npm\\/jszip@[^"']+["'][^>]*><\\/script>/gi,'<script src="'+base+'/jszip.min.js"></'+'script>');
   html=html.replace(/<script\\b[^>]*src=["']https:\\/\\/cdn\\.jsdelivr\\.net\\/npm\\/docx-preview@[^"']+["'][^>]*><\\/script>/gi,'<script src="'+base+'/docx-preview.min.js"></'+'script>');
+  html=html.replace(/<script\\b[^>]*src=["']https?:\\/\\/(?:cdn\\.jsdelivr\\.net|fastly\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|cdn\\.bootcdn\\.net|cdn\\.staticfile\\.org|lib\\.baomitu\\.com)\\/[^"']*echarts(?:\\.min)?\\.js(?:\\?[^"']*)?["'][^>]*><\\/script>/gi,'<script src="'+base+'/echarts.min.js"></'+'script>');
+  html=html.replace(/<script\\b[^>]*src=["']https?:\\/\\/(?:cdn\\.jsdelivr\\.net|fastly\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|cdn\\.bootcdn\\.net|cdn\\.staticfile\\.org|lib\\.baomitu\\.com)\\/[^"']*(?:chart(?:\\.umd)?(?:\\.min)?\\.js|chart\\.js(?:@[^"'/]*)?)(?:\\?[^"']*)?["'][^>]*><\\/script>/gi,'<script src="'+base+'/chart.umd.min.js"></'+'script>');
+  html=html.replace(/<script\\b[^>]*src=["']https?:\\/\\/(?:cdn\\.jsdelivr\\.net|fastly\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|cdn\\.bootcdn\\.net|cdn\\.staticfile\\.org|lib\\.baomitu\\.com)\\/[^"']*lucide(?:\\.min)?\\.js(?:\\?[^"']*)?["'][^>]*><\\/script>/gi,'<script src="'+base+'/lucide.min.js"></'+'script>');
   if(origin){
     html=html.replace(/https:\\/\\/cdn\\.jsdelivr\\.net/gi,origin);
   }
@@ -119,7 +123,8 @@ __OfflineStaticPreview=(0,${reactVar}.memo)(function({files:__f,fileKey:__fk,pre
 `.replace(/\n\s*/g, "");
 
   const idx = src.indexOf(fullMatch);
-  const inVarList = idx > 0 && src[idx - 1] === ",";
+  const before = src.slice(Math.max(0, idx - 8), idx);
+  const inVarList = before.endsWith(",") || /\bvar\s+$/.test(before);
   const helperCode = inVarList ? `${helperDecls},` : `var ${helperDecls};`;
 
   const patchedComp =
@@ -133,31 +138,28 @@ __OfflineStaticPreview=(0,${reactVar}.memo)(function({files:__f,fileKey:__fk,pre
   return src.slice(0, idx) + patchedComp + src.slice(idx + fullMatch.length);
 }
 
-function main() {
-  const args = parseArgs(process.argv);
-
-  const files = fs
-    .readdirSync(args.assetsDir)
-    .filter((f) => /^SandboxArtifactTabs\.[^.]+\.js$/.test(f));
-  if (files.length !== 1) {
-    console.error(`在 ${args.assetsDir} 找到 ${files.length} 个 SandboxArtifactTabs.*.js 文件:`, files);
-    process.exit(1);
+/**
+ * 补丁 code-editor.<hash>.js：将 Monaco Editor 的 jsDelivr CDN 路径替换为同源内网路径
+ */
+function patchCodeEditor(src) {
+  const monacoCdnRe = /https:\/\/cdn\.jsdelivr\.net\/npm\/monaco-editor@[^"'`]+\/min\/vs/g;
+  if (!monacoCdnRe.test(src)) {
+    throw new Error(
+      "无法在 code-editor 中匹配 Monaco CDN 路径（上游版本可能已变更），已中止以防损坏代码编辑器。",
+    );
   }
-  const targetFile = files[0];
-  const origPath = path.join(args.assetsDir, targetFile);
-  const origSrc = fs.readFileSync(origPath, "utf8");
+  return src.replace(monacoCdnRe, "/assets/offline-preview/monaco/vs");
+}
 
-  const outSrc = patchSandboxArtifactTabs(origSrc);
-
-  fs.mkdirSync(args.outDir, { recursive: true });
-  const outJs = path.join(args.outDir, targetFile);
+function writeCheckedBundle(outDir, targetFile, outSrc, label) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const outJs = path.join(outDir, targetFile);
   const outGz = outJs + ".gz";
   const outBr = outJs + ".br";
 
   const buf = Buffer.from(outSrc, "utf8");
   fs.writeFileSync(outJs, buf);
 
-  // 语法自检（作为 ESM 校验）
   const checkTmp = outJs + ".check.mjs";
   fs.writeFileSync(checkTmp, buf);
   try {
@@ -165,7 +167,7 @@ function main() {
   } catch (err) {
     fs.rmSync(checkTmp, { force: true });
     fs.rmSync(outJs, { force: true });
-    console.error("生成的补丁 JS 语法校验失败:", err.stderr?.toString() || err.message);
+    console.error(`${label} 语法校验失败:`, err.stderr?.toString() || err.message);
     process.exit(1);
   }
   fs.rmSync(checkTmp, { force: true });
@@ -178,15 +180,38 @@ function main() {
     }),
   );
 
-  console.log(`已生成 OneChat 离线静态/Office 预览补丁（已通过 node --check 语法校验）:`);
+  console.log(`已生成 ${label}（已通过 node --check 语法校验）:`);
   console.log(`  - ${outJs} (${(buf.length / 1024).toFixed(2)} KB)`);
   console.log(`  - ${outGz} (${(fs.statSync(outGz).size / 1024).toFixed(2)} KB)`);
   console.log(`  - ${outBr} (${(fs.statSync(outBr).size / 1024).toFixed(2)} KB)`);
-  console.log("\n在 compose.librechat.yaml 的 librechat.volumes 中追加以下挂载即可生效:");
-  console.log(`      - ./patches/offline-preview/${targetFile}:/app/client/dist/assets/${targetFile}:ro`);
-  console.log(`      - ./patches/offline-preview/${targetFile}.gz:/app/client/dist/assets/${targetFile}.gz:ro`);
-  console.log(`      - ./patches/offline-preview/${targetFile}.br:/app/client/dist/assets/${targetFile}.br:ro`);
-  console.log(`      - ./assets/offline-preview:/app/client/dist/assets/offline-preview:ro`);
+}
+
+function main() {
+  const args = parseArgs(process.argv);
+  const allAssets = fs.readdirSync(args.assetsDir);
+
+  // 1. SandboxArtifactTabs.<hash>.js
+  const tabFiles = allAssets.filter((f) => /^SandboxArtifactTabs\.[^.]+\.js$/.test(f));
+  if (tabFiles.length !== 1) {
+    console.error(`在 ${args.assetsDir} 找到 ${tabFiles.length} 个 SandboxArtifactTabs.*.js 文件:`, tabFiles);
+    process.exit(1);
+  }
+  const tabFile = tabFiles[0];
+  const tabOrig = fs.readFileSync(path.join(args.assetsDir, tabFile), "utf8");
+  writeCheckedBundle(args.outDir, tabFile, patchSandboxArtifactTabs(tabOrig), "离线静态/Office 预览补丁");
+
+  // 2. code-editor.<hash>.js（若目录存在则同步打补丁）
+  const editorFiles = allAssets.filter((f) => /^code-editor\.[^.]+\.js$/.test(f));
+  if (editorFiles.length === 1) {
+    const editorFile = editorFiles[0];
+    const editorOrig = fs.readFileSync(path.join(args.assetsDir, editorFile), "utf8");
+    writeCheckedBundle(args.outDir, editorFile, patchCodeEditor(editorOrig), "Monaco 离线代码编辑器补丁");
+  } else if (editorFiles.length > 1) {
+    console.error(`在 ${args.assetsDir} 找到多个 code-editor.*.js 文件:`, editorFiles);
+    process.exit(1);
+  } else {
+    console.log(`[INFO] 未在 ${args.assetsDir} 发现 code-editor.*.js，跳过 Monaco 补丁`);
+  }
 }
 
 main();

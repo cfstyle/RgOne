@@ -26,6 +26,11 @@ const router = createRouter({
       name: 'share-snapshot',
       component: () => import('@/views/portal/ShareSnapshotView.vue'),
     },
+    {
+      path: '/docs/onechat',
+      name: 'onechat-guide',
+      component: () => import('@/views/portal/OneChatGuideView.vue'),
+    },
     // 员工门户体系 (Portal Track)
     {
       path: '/',

@@ -157,10 +157,11 @@ ensure_zh_locale_patch() {
     fi
   done
 
-  local img_id overrides_md5 want_stamp saved_stamp=""
+  local img_id overrides_md5 script_md5 want_stamp saved_stamp=""
   img_id=$(docker image inspect --format '{{.Id}}' "$img")
   overrides_md5=$(md5sum "$overrides" | awk '{print $1}')
-  want_stamp="${img_id}|${overrides_md5}"
+  script_md5=$(md5sum "$script" | awk '{print $1}')
+  want_stamp="${img_id}|${overrides_md5}|${script_md5}"
   [ -f "$stamp" ] && saved_stamp=$(cat "$stamp" 2>/dev/null | tr -d '\r\n' || true)
 
   local existing_js=""
@@ -172,6 +173,7 @@ ensure_zh_locale_patch() {
 
   echo "[INFO] 正在生成 OneChat 简体中文语言包补丁三件套 (.js / .gz / .br)..."
   docker run --rm \
+    --user "$(id -u):$(id -g)" \
     -v "$patches_dir:/work" \
     --entrypoint node \
     "$img" \
@@ -202,11 +204,11 @@ ensure_offline_preview_patch() {
   mkdir -p "$static_dir"
   local missing_js=()
   local js_name
-  for js_name in jszip.min.js docx-preview.min.js tailwindcss.min.js; do
+  for js_name in jszip.min.js docx-preview.min.js tailwindcss.min.js echarts.min.js chart.umd.min.js lucide.min.js monaco/vs/loader.js; do
     [ -f "$static_dir/$js_name" ] || missing_js+=("$js_name")
   done
   if [ ${#missing_js[@]} -gt 0 ]; then
-    echo "[WARN] assets/offline-preview/ 缺少离线静态 JS: ${missing_js[*]}（.xlsx/.csv/.pptx 预览不受影响，DOCX 高保真与 Tailwind HTML 需补齐）"
+    echo "[WARN] assets/offline-preview/ 缺少离线静态资源: ${missing_js[*]}（.xlsx/.csv/.pptx 预览不受影响，DOCX 高保真 / 图表图标 / Monaco 代码视图需补齐）"
   fi
 
   if [ ! -f "$script" ]; then
@@ -221,7 +223,9 @@ ensure_offline_preview_patch() {
   mkdir -p "$out_dir"
   # 清理在生成前误执行 docker-compose up 时创建的空目录占位
   local maybe_dir
-  for maybe_dir in "$out_dir"/SandboxArtifactTabs.*.js "$out_dir"/SandboxArtifactTabs.*.js.gz "$out_dir"/SandboxArtifactTabs.*.js.br; do
+  for maybe_dir in \
+    "$out_dir"/SandboxArtifactTabs.*.js "$out_dir"/SandboxArtifactTabs.*.js.gz "$out_dir"/SandboxArtifactTabs.*.js.br \
+    "$out_dir"/code-editor.*.js "$out_dir"/code-editor.*.js.gz "$out_dir"/code-editor.*.js.br; do
     if [ -d "$maybe_dir" ]; then
       rmdir "$maybe_dir" 2>/dev/null || true
     fi
@@ -233,15 +237,19 @@ ensure_offline_preview_patch() {
   want_stamp="${img_id}|${script_md5}"
   [ -f "$stamp" ] && saved_stamp=$(cat "$stamp" 2>/dev/null | tr -d '\r\n' || true)
 
-  local existing_js=""
+  local existing_js="" existing_editor_js=""
   existing_js=$(find "$out_dir" -maxdepth 1 -type f -name 'SandboxArtifactTabs.*.js' | head -n1 || true)
-  if [ -n "$existing_js" ] && [ -f "${existing_js}.gz" ] && [ -f "${existing_js}.br" ] && [ "$saved_stamp" = "$want_stamp" ]; then
-    echo "[INFO] 离线预览补丁已是当前镜像最新版本: $existing_js"
+  existing_editor_js=$(find "$out_dir" -maxdepth 1 -type f -name 'code-editor.*.js' | head -n1 || true)
+  if [ -n "$existing_js" ] && [ -f "${existing_js}.gz" ] && [ -f "${existing_js}.br" ] \
+    && [ -n "$existing_editor_js" ] && [ -f "${existing_editor_js}.gz" ] && [ -f "${existing_editor_js}.br" ] \
+    && [ "$saved_stamp" = "$want_stamp" ]; then
+    echo "[INFO] 离线预览与代码编辑器补丁已是当前镜像最新版本: $(basename "$existing_js"), $(basename "$existing_editor_js")"
     return 0
   fi
 
   echo "[INFO] 正在生成 OneChat 离线静态/Office 预览补丁三件套 (.js / .gz / .br)..."
   docker run --rm \
+    --user "$(id -u):$(id -g)" \
     -v "$patches_dir:/work" \
     --entrypoint node \
     "$img" \
@@ -250,13 +258,63 @@ ensure_offline_preview_patch() {
   printf '%s\n' "$want_stamp" > "$stamp"
 
   local gen_js gen_name
-  gen_js=$(find "$out_dir" -maxdepth 1 -type f -name 'SandboxArtifactTabs.*.js' | sort | tail -n1 || true)
-  if [ -n "$gen_js" ]; then
-    gen_name=$(basename "$gen_js")
-    if [ -f "$SCRIPT_DIR/compose.librechat.yaml" ] && ! grep -q "$gen_name" "$SCRIPT_DIR/compose.librechat.yaml"; then
-      echo "[WARN] 生成的预览补丁文件名 $gen_name 与 compose.librechat.yaml 中的挂载名不一致，请同步更新 compose.librechat.yaml"
+  for gen_js in \
+    "$(find "$out_dir" -maxdepth 1 -type f -name 'SandboxArtifactTabs.*.js' | sort | tail -n1 || true)" \
+    "$(find "$out_dir" -maxdepth 1 -type f -name 'code-editor.*.js' | sort | tail -n1 || true)"; do
+    if [ -n "$gen_js" ]; then
+      gen_name=$(basename "$gen_js")
+      if [ -f "$SCRIPT_DIR/compose.librechat.yaml" ] && ! grep -q "$gen_name" "$SCRIPT_DIR/compose.librechat.yaml"; then
+        echo "[WARN] 生成的离线补丁文件名 $gen_name 与 compose.librechat.yaml 中的挂载名不一致，请同步更新 compose.librechat.yaml"
+      fi
     fi
+  done
+}
+
+# 2d. 自动生成 OneChat index.html 品牌注入三件套（引入 onechat-brand.css / onechat-brand.js 并洗掉首屏标题）
+ensure_brand_patch() {
+  local img="$1"
+  local patches_dir="$SCRIPT_DIR/patches"
+  local script="$patches_dir/apply-brand-patch.mjs"
+  local out_dir="$patches_dir/brand"
+  local stamp="$out_dir/.image_id"
+
+  if [ ! -f "$script" ]; then
+    echo "[INFO] 未检测到 apply-brand-patch.mjs，跳过品牌 index.html 补丁生成"
+    return 0
   fi
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    echo "[WARN] 本地尚未导入镜像 $img，跳过品牌 index.html 补丁生成"
+    return 0
+  fi
+
+  mkdir -p "$out_dir"
+  local maybe_dir
+  for maybe_dir in "$out_dir"/index.html "$out_dir"/index.html.gz "$out_dir"/index.html.br; do
+    if [ -d "$maybe_dir" ]; then
+      rmdir "$maybe_dir" 2>/dev/null || true
+    fi
+  done
+
+  local img_id script_md5 want_stamp saved_stamp=""
+  img_id=$(docker image inspect --format '{{.Id}}' "$img")
+  script_md5=$(md5sum "$script" | awk '{print $1}')
+  want_stamp="${img_id}|${script_md5}"
+  [ -f "$stamp" ] && saved_stamp=$(cat "$stamp" 2>/dev/null | tr -d '\r\n' || true)
+
+  if [ -f "$out_dir/index.html" ] && [ -f "$out_dir/index.html.gz" ] && [ -f "$out_dir/index.html.br" ] && [ "$saved_stamp" = "$want_stamp" ]; then
+    echo "[INFO] OneChat 品牌 index.html 补丁已是当前镜像最新版本: $out_dir/index.html"
+    return 0
+  fi
+
+  echo "[INFO] 正在生成 OneChat 品牌 index.html 注入三件套 (.html / .gz / .br)..."
+  docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    -v "$patches_dir:/work" \
+    --entrypoint node \
+    "$img" \
+    /work/apply-brand-patch.mjs \
+    --out-dir /work/brand
+  printf '%s\n' "$want_stamp" > "$stamp"
 }
 
 # 3. 交互式生成 .env.librechat（如果不存在）
@@ -294,7 +352,7 @@ generate_env_if_missing() {
 
 # ===== 品牌与界面 =====
 APP_TITLE=OneChat
-CUSTOM_FOOTER="[返回 One 工作台](${RGONE_BASE}) · [管理我的 MCP 能力](${RGONE_BASE}/capabilities)"
+CUSTOM_FOOTER="OneChat · 如皋农商银行内部智能助手 · [使用指南](${RGONE_BASE}/docs/onechat) · [返回 One 工作台](${RGONE_BASE}) · [问题反馈](${RGONE_BASE}/?feedback=1&from=onechat) · [管理我的 MCP 能力](${RGONE_BASE}/capabilities)"
 # 上线前请在 rwpt 核对 LibreChat v0.8.7 镜像内 .env.example 确认 Logo 变量名
 APP_LOGO_URL=/assets/onechat-logo.svg
 APP_LOGO_DARK_URL=/assets/onechat-logo.svg
@@ -336,6 +394,7 @@ OPENID_USERNAME_CLAIM=preferred_username
 OPENID_NAME_CLAIM=name
 OPENID_REUSE_TOKENS=true
 OPENID_USE_END_SESSION_ENDPOINT=true
+OPENID_AUTO_REDIRECT=true
 SESSION_EXPIRY=43200000
 REFRESH_TOKEN_EXPIRY=604800000
 OPENID_REUSE_MAX_SESSION_AGE_MS=21600000
@@ -399,6 +458,27 @@ ensure_librechat_env_defaults() {
   if ! grep -q '^TRUST_PROXY=' "$LC_ENV"; then
     printf '\n# ===== 反向代理信任层数（LibreChat v0.8.8+ 默认改为 0，置于 Nginx 后必须设为 1） =====\nTRUST_PROXY=1\n' >> "$LC_ENV"
     echo "[INFO] 已自动为 $LC_ENV 补齐 TRUST_PROXY=1"
+  fi
+  if ! grep -q '^OPENID_AUTO_REDIRECT=' "$LC_ENV"; then
+    printf '\n# ===== 首次访问自动跳转 One 工作台 SSO =====\nOPENID_AUTO_REDIRECT=true\n' >> "$LC_ENV"
+    echo "[INFO] 已自动为 $LC_ENV 补齐 OPENID_AUTO_REDIRECT=true"
+  fi
+  # 平滑升级旧版默认 CUSTOM_FOOTER（补充使用指南与问题反馈入口）
+  local cur_footer cur_issuer cur_base
+  cur_footer=$(get_env "$LC_ENV" CUSTOM_FOOTER || true)
+  cur_issuer=$(get_env "$LC_ENV" OPENID_ISSUER || true)
+  cur_base="${cur_issuer%/api/v1/oidc}"
+  if [ -n "$cur_base" ] && [ "$cur_footer" = "[返回 One 工作台](${cur_base}) · [管理我的 MCP 能力](${cur_base}/capabilities)" ]; then
+    local new_footer="OneChat · 如皋农商银行内部智能助手 · [使用指南](${cur_base}/docs/onechat) · [返回 One 工作台](${cur_base}) · [问题反馈](${cur_base}/?feedback=1&from=onechat) · [管理我的 MCP 能力](${cur_base}/capabilities)"
+    local tmp_env
+    tmp_env="$(mktemp "${LC_ENV}.tmp.XXXXXX")"
+    awk -v nf="CUSTOM_FOOTER=\"${new_footer}\"" '
+      /^CUSTOM_FOOTER=/ { print nf; next }
+      { print }
+    ' "$LC_ENV" > "$tmp_env"
+    chmod --reference="$LC_ENV" "$tmp_env" 2>/dev/null || chmod 600 "$tmp_env"
+    mv -f -- "$tmp_env" "$LC_ENV"
+    echo "[INFO] 已平滑升级 $LC_ENV 中的 CUSTOM_FOOTER（新增使用指南与问题反馈直达入口）"
   fi
   local data_dir
   data_dir=$(get_env "$LC_ENV" LIBRECHAT_DATA_DIR || true)
@@ -466,12 +546,13 @@ if [ "$CHECK_ONLY" -eq 0 ]; then
   ensure_oidc_http_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
   ensure_zh_locale_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
   ensure_offline_preview_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
+  ensure_brand_patch "${LC_IMG_CUR:-$LC_IMG_DEFAULT}"
 fi
 
 # 4. 全量配置与连通性自检（脱敏，绝不打印明文密钥）
 echo ""
 echo "=== 1. 文件、补丁、品牌资源与 CRLF 检查 ==="
-for f in "$SCRIPT_DIR/compose.librechat.yaml" "$SCRIPT_DIR/librechat.yaml" "$LC_ENV" "$SCRIPT_DIR/patches/openidStrategy.js" "$SCRIPT_DIR/assets/onechat-logo.svg"; do
+for f in "$SCRIPT_DIR/compose.librechat.yaml" "$SCRIPT_DIR/librechat.yaml" "$LC_ENV" "$SCRIPT_DIR/patches/openidStrategy.js" "$SCRIPT_DIR/assets/onechat-logo.svg" "$SCRIPT_DIR/assets/onechat-brand.css" "$SCRIPT_DIR/assets/onechat-brand.js"; do
   if [ ! -f "$f" ]; then
     fail "缺少文件: $f"
   elif grep -q $'\r' "$f"; then
@@ -498,10 +579,26 @@ elif [ -f "$SCRIPT_DIR/patches/zh-Hans-overrides.json" ]; then
   warn "检测到 zh-Hans-overrides.json 但缺少 patches/locale/ 三件套（请执行 bash setup.sh 自动生成）"
 fi
 OFFLINE_PREVIEW_JS=$(find "$SCRIPT_DIR/patches/offline-preview" -maxdepth 1 -type f -name 'SandboxArtifactTabs.*.js' 2>/dev/null | head -n1 || true)
+OFFLINE_EDITOR_JS=$(find "$SCRIPT_DIR/patches/offline-preview" -maxdepth 1 -type f -name 'code-editor.*.js' 2>/dev/null | head -n1 || true)
 if [ -n "$OFFLINE_PREVIEW_JS" ] && [ -f "${OFFLINE_PREVIEW_JS}.gz" ] && [ -f "${OFFLINE_PREVIEW_JS}.br" ]; then
   ok "离线静态/Office 预览补丁三件套就绪: $(basename "$OFFLINE_PREVIEW_JS") (+ .gz / .br)"
 elif [ -f "$SCRIPT_DIR/patches/apply-offline-preview-patch.mjs" ]; then
-  warn "检测到 apply-offline-preview-patch.mjs 但缺少 patches/offline-preview/ 三件套（请执行 bash setup.sh 自动生成）"
+  warn "检测到 apply-offline-preview-patch.mjs 但缺少 SandboxArtifactTabs 三件套（请执行 bash setup.sh 自动生成）"
+fi
+if [ -n "$OFFLINE_EDITOR_JS" ] && [ -f "${OFFLINE_EDITOR_JS}.gz" ] && [ -f "${OFFLINE_EDITOR_JS}.br" ]; then
+  ok "Monaco 离线代码编辑器补丁三件套就绪: $(basename "$OFFLINE_EDITOR_JS") (+ .gz / .br)"
+elif [ -f "$SCRIPT_DIR/patches/apply-offline-preview-patch.mjs" ]; then
+  warn "检测到 apply-offline-preview-patch.mjs 但缺少 code-editor 三件套（请执行 bash setup.sh 自动生成）"
+fi
+if [ -f "$SCRIPT_DIR/patches/brand/index.html" ] && [ -f "$SCRIPT_DIR/patches/brand/index.html.gz" ] && [ -f "$SCRIPT_DIR/patches/brand/index.html.br" ]; then
+  ok "OneChat 品牌 index.html 注入三件套就绪 (index.html + .gz / .br)"
+elif [ -f "$SCRIPT_DIR/patches/apply-brand-patch.mjs" ]; then
+  warn "检测到 apply-brand-patch.mjs 但缺少 patches/brand/index.html 三件套（请执行 bash setup.sh 自动生成）"
+fi
+if [ -f "$SCRIPT_DIR/assets/themes/avatars/winter/fast.png" ] && [ -f "$SCRIPT_DIR/assets/themes/ornaments/cny.png" ]; then
+  ok "OneChat 四季/节日皮肤素材就绪 (assets/themes/)"
+else
+  warn "assets/themes/ 缺少四季/节日皮肤素材（如 avatars/winter/fast.png 或 ornaments/cny.png；运行期会自动回退基础头像）"
 fi
 grep -q "http://${PROXY_CONTAINER}:${PROXY_PORT}/v1" "$SCRIPT_DIR/librechat.yaml" 2>/dev/null \
   && ok "librechat.yaml 已切换至一人一 Key 代理 (${PROXY_CONTAINER}:${PROXY_PORT}/v1)" \
@@ -582,6 +679,7 @@ L_COOKIE=$(get_env "$LC_ENV" SESSION_COOKIE_SECURE || true)
 L_ADMIN_ROLE=$(get_env "$LC_ENV" OPENID_ADMIN_ROLE || true)
 L_TITLE=$(get_env "$LC_ENV" APP_TITLE || true)
 L_SLO=$(get_env "$LC_ENV" OPENID_USE_END_SESSION_ENDPOINT || true)
+L_AUTO_REDIR=$(get_env "$LC_ENV" OPENID_AUTO_REDIRECT || true)
 L_MCP_IDLE=$(get_env "$LC_ENV" MCP_USER_CONNECTION_IDLE_TIMEOUT || true)
 L_MCP_TTL=$(get_env "$LC_ENV" MCP_REGISTRY_CACHE_TTL || true)
 L_SESSION_EXP=$(get_env "$LC_ENV" SESSION_EXPIRY || true)
@@ -603,6 +701,7 @@ echo ",$R_REDIR," | grep -q ",$EXPECTED_CB," && ok "RgOne OIDC_REDIRECT_URIS 包
 [ ${#L_MEILI} -ge 16 ] && [[ "$L_MEILI" != *"<"* ]] && ok "MEILI_MASTER_KEY 已配置" || fail "MEILI_MASTER_KEY 无效"
 [ "$L_ADMIN_ROLE" = "ADMIN" ] && ok "OPENID_ADMIN_ROLE=ADMIN 已配置（原生 RBAC）" || warn "建议配置 OPENID_ADMIN_ROLE=ADMIN"
 [ "$L_SLO" = "true" ] && ok "OPENID_USE_END_SESSION_ENDPOINT=true 已配置（双向单点登出）" || warn "建议配置 OPENID_USE_END_SESSION_ENDPOINT=true 以启用双向单点登出"
+[ "$L_AUTO_REDIR" = "true" ] && ok "OPENID_AUTO_REDIRECT=true 已配置（自动跳转 SSO 登录）" || warn "建议配置 OPENID_AUTO_REDIRECT=true 以开启首次访问自动跳转 One 工作台 SSO"
 [ -n "$L_MCP_IDLE" ] && [ "$L_MCP_IDLE" -le 120000 ] 2>/dev/null && ok "MCP_USER_CONNECTION_IDLE_TIMEOUT=${L_MCP_IDLE}ms（工具列表快速刷新）" || warn "建议配置 MCP_USER_CONNECTION_IDLE_TIMEOUT=60000（默认 15 分钟过长）"
 [ -n "$L_MCP_TTL" ] && [ "$L_MCP_TTL" -le 60000 ] 2>/dev/null && ok "MCP_REGISTRY_CACHE_TTL=${L_MCP_TTL}ms（注册表快速刷新）" || warn "建议配置 MCP_REGISTRY_CACHE_TTL=30000"
 [ -n "$L_SESSION_EXP" ] && [ "$L_SESSION_EXP" -ge 3600000 ] 2>/dev/null && ok "SESSION_EXPIRY=${L_SESSION_EXP}ms（会话生命周期已对齐）" || warn "建议配置 SESSION_EXPIRY=43200000 (12h)"

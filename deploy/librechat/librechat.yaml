@@ -29,7 +29,7 @@ interface:
   agents: false
   webSearch: false
   runCode: true
-  artifacts: false
+  artifacts: true
   skills:
     use: true
     defaultActiveOnShare: true
@@ -115,8 +115,8 @@ modelSpecs:
   addedEndpoints: []
   list:
     - name: "fast-mode"
-      label: "快速"
-      description: "默认推荐 · 响应极快，适合日常问答、文档写作与工具调用"
+      label: "如意 · 快速"
+      description: "默认推荐 · 响应极快，适合日常问答、公文写作与办公查询"
       iconURL: "/assets/onechat-fast.png"
       default: true
       showOnLanding: false
@@ -130,11 +130,11 @@ modelSpecs:
         # 暂与「思考」模式对齐均走思考通道（规避关思考模式多步工具链提前 stop 与英文过程输出）；待 Qwen3.8-27B 补齐 parser 后再切回「行内大模型-快速」
         endpoint: "行内大模型-思考"
         model: "Qwen3.7-Plus-VL-Thinking-INT8"
-        modelLabel: "快速"
-        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。当前登录用户：{{current_user}}，当前日期：{{current_date}}。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。需要调用工具时请直接发起工具调用，禁止只输出「我现在查询：」之类的预告文字而结束回复。"
+        modelLabel: "如意 · 快速"
+        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。当前登录用户：{{current_user}}，当前日期：{{current_date}}。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。需要调用工具时请直接发起工具调用，禁止只输出「我现在查询：」之类的预告文字而结束回复。交付与运行代码规范：(1) 若只需轻量单页 HTML、可视化报告、小工具、Mermaid 图或 SVG 且用户未明确要求下载实体文件，优先直接在回复正文输出 `:::artifact` 块（仅用支持的 `text/html`、`image/svg+xml`、`application/vnd.mermaid`、`text/markdown`，勿用 `application/json`）以自动弹出右侧预览；(2) 若需生成 `.docx`/`.xlsx`/`.pptx`/`.pdf` 实体文件或做批量计算，则使用运行代码，中间脚本、临时分片与草稿一律写入 `/tmp`，仅在最后一步将最终交付文件写入 `/mnt/data/`；(3) 生成交互式 HTML 时禁止引用任何公网 CDN，如需图表/图标/样式优先纯内联或引用行内静态库（`/assets/offline-preview/echarts.min.js`、`chart.umd.min.js`、`lucide.min.js`、`tailwindcss.min.js`），读写 `localStorage` 必须包裹 `try/catch`；(4) 通过运行代码交付文件后，务必在回复末尾汇总最终文件名，并提示点击上方文件卡片即可预览或下载。"
     - name: "think-mode"
-      label: "思考"
-      description: "深度推理 · 适合复杂表格规则核查、多步分析与长报告"
+      label: "如心 · 思考"
+      description: "深度推理 · 适合复杂表格核对、多步分析与长报告"
       iconURL: "/assets/onechat-think.png"
       default: false
       showOnLanding: false
@@ -147,8 +147,8 @@ modelSpecs:
       preset:
         endpoint: "行内大模型-思考"
         model: "Qwen3.7-Plus-VL-Thinking-INT8"
-        modelLabel: "思考"
-        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。当前登录用户：{{current_user}}，当前日期：{{current_date}}。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。"
+        modelLabel: "如心 · 思考"
+        promptPrefix: "你是 OneChat，如皋农商银行行内专属智能助手。当前登录用户：{{current_user}}，当前日期：{{current_date}}。回答问题时请始终以「OneChat」自称，不要自称 RgOne 或底层模型名称，简洁专业地协助员工完成问答、写作、数据分析与行内业务系统工具调用。交付与运行代码规范：(1) 若只需轻量单页 HTML、可视化报告、小工具、Mermaid 图或 SVG 且用户未明确要求下载实体文件，优先直接在回复正文输出 `:::artifact` 块（仅用支持的 `text/html`、`image/svg+xml`、`application/vnd.mermaid`、`text/markdown`，勿用 `application/json`）以自动弹出右侧预览；(2) 若需生成 `.docx`/`.xlsx`/`.pptx`/`.pdf` 实体文件或做批量计算，则使用运行代码，中间脚本、临时分片与草稿一律写入 `/tmp`，仅在最后一步将最终交付文件写入 `/mnt/data/`；(3) 生成交互式 HTML 时禁止引用任何公网 CDN，如需图表/图标/样式优先纯内联或引用行内静态库（`/assets/offline-preview/echarts.min.js`、`chart.umd.min.js`、`lucide.min.js`、`tailwindcss.min.js`），读写 `localStorage` 必须包裹 `try/catch`；(4) 通过运行代码交付文件后，务必在回复末尾汇总最终文件名，并提示点击上方文件卡片即可预览或下载。"
 
 mcpServers:
   ach:

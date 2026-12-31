@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Sun,
@@ -37,6 +37,8 @@ const authStore = useAuthStore()
 const { launchOneChat } = useOneChat()
 
 const showFeedbackModal = ref(false)
+const feedbackPageContext = ref('')
+const pendingFeedbackFromDeepLink = ref(false)
 const hasUnseenRelease = ref(false)
 const dshMenuOpen = ref(false)
 const dshMenuRef = ref<HTMLElement | null>(null)
@@ -74,13 +76,47 @@ function syncReleaseSeenState() {
   }
 }
 
-function openFeedback() {
+function openFeedback(contextOverride?: string) {
+  feedbackPageContext.value = typeof contextOverride === 'string' ? contextOverride : route.fullPath
   if (!authStore.isEmployeeLoggedIn) {
     openLogin('employee')
     return
   }
   showFeedbackModal.value = true
 }
+
+function consumeFeedbackQuery() {
+  const rawFlag = route.query.feedback
+  if (rawFlag !== '1' && rawFlag !== 'true') return
+  const from = typeof route.query.from === 'string' ? route.query.from.trim().toLowerCase() : ''
+  const contextLabel = from === 'onechat' ? 'OneChat' : from ? from.slice(0, 64) : route.path
+  const cleanedQuery = { ...route.query }
+  delete cleanedQuery.feedback
+  delete cleanedQuery.from
+  void router.replace({ path: route.path, query: cleanedQuery, hash: route.hash })
+  if (authStore.isEmployeeLoggedIn) {
+    openFeedback(contextLabel)
+  } else {
+    feedbackPageContext.value = contextLabel
+    pendingFeedbackFromDeepLink.value = true
+    openLogin('employee')
+  }
+}
+
+watch(
+  () => route.query.feedback,
+  () => consumeFeedbackQuery(),
+)
+
+watch(
+  () => authStore.isEmployeeLoggedIn,
+  loggedIn => {
+    if (loggedIn && pendingFeedbackFromDeepLink.value) {
+      pendingFeedbackFromDeepLink.value = false
+      showFeedbackModal.value = true
+    }
+  },
+)
 
 const navItems = [
   { label: '能力中心 (MCP)', path: '/capabilities', icon: Blocks },
@@ -120,6 +156,7 @@ onMounted(() => {
   if (oidcNext.startsWith('/api/v1/oidc/authorize') && !/[\r\n\\]/.test(oidcNext)) {
     openLogin('employee')
   }
+  consumeFeedbackQuery()
 })
 
 onBeforeUnmount(() => {
@@ -244,7 +281,7 @@ onBeforeUnmount(() => {
               type="button"
               class="icon-action-btn md-state-layer"
               aria-label="意见与需求反馈"
-              @click="openFeedback"
+              @click="() => openFeedback()"
             >
               <MessageSquarePlus :size="17" />
             </button>
@@ -330,7 +367,7 @@ onBeforeUnmount(() => {
     />
     <FeedbackModal
       v-model="showFeedbackModal"
-      :page-context="route.fullPath"
+      :page-context="feedbackPageContext || route.fullPath"
     />
     <OneChatBrowserGuardModal />
   </div>
