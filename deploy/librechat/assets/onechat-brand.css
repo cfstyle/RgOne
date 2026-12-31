@@ -26,14 +26,17 @@ html[data-theme="dark"] {
   --oc-sub-fg: #94a3b8;
 }
 
-/* 最左窄图标栏顶部常驻 1✦ 图标 */
+/* 最左窄图标栏顶部常驻 1✦ 图标（与次级侧边栏统一 48px 高度，分割线像素级齐平） */
 .oc-rail-brand-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   width: 100%;
-  padding: 6px 0 8px;
-  margin-bottom: 4px;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 0;
+  margin-bottom: 8px;
   border-bottom: 1px solid var(--oc-divider);
   flex-shrink: 0;
 }
@@ -42,8 +45,8 @@ html[data-theme="dark"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 8px;
   overflow: hidden;
   text-decoration: none;
@@ -57,8 +60,8 @@ html[data-theme="dark"] {
 }
 
 .oc-rail-brand img {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   display: block;
 }
 
@@ -68,14 +71,15 @@ html[data-theme="dark"] .oc-rail-brand img {
   border-radius: 8px;
 }
 
-/* 次级侧边栏展开态顶部品牌头（与最左栏 1✦ 水平齐平） */
+/* 次级侧边栏展开态顶部品牌头（与最左栏统一 48px 高度，水平齐平） */
 .oc-drawer-brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 4px 4px;
-  margin-bottom: 6px;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  margin-bottom: 8px;
   border-bottom: 1px solid var(--oc-divider);
   flex-shrink: 0;
   user-select: none;
@@ -123,7 +127,8 @@ html[data-theme="dark"] .oc-rail-brand img {
 }
 
 /* 聊天输入框与发送键平滑过渡（非临时对话态） */
-.oc-composer-host {
+.oc-composer-host,
+.oc-composer-host > form {
   position: relative !important;
   overflow: visible !important;
 }
@@ -158,7 +163,7 @@ html[data-onechat-mode="think"]:not([data-onechat-temp="true"]) .oc-send-btn:not
   top: -7px;
   height: 12px;
   pointer-events: none;
-  z-index: 6;
+  z-index: 12;
   opacity: 0.92;
   transition: opacity 0.3s ease;
 }
@@ -217,7 +222,7 @@ html[data-onechat-theme="memorial"] .oc-think-dot {
   border: 0;
   background: transparent;
   cursor: pointer;
-  z-index: 8;
+  z-index: 15;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -271,6 +276,11 @@ html[data-onechat-theme="memorial"] .oc-think-dot {
 
 html[data-onechat-home="true"]:not([data-onechat-theme="off"]) .oc-welcome-hero {
   display: flex;
+}
+
+/* 新对话首页隐藏原生重复欢迎语（?theme=off 或离开首页自动恢复） */
+html[data-onechat-home="true"]:not([data-onechat-theme="off"]) .oc-native-welcome-hidden {
+  display: none !important;
 }
 
 .oc-welcome-avatar {

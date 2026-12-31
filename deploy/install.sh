@@ -103,7 +103,7 @@ upgrade_compose_and_nginx_if_legacy() {
         fi
         cp -- "$src_dir/nginx.conf.template" nginx.conf.template
         NGINX_UPGRADED=1
-    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template || ! grep -q 'auth_resolve_sk' nginx.conf.template || ! grep -q '/mcp-artifacts/' nginx.conf.template || ! grep -q 'ONECHAT_SERVER_NAME' nginx.conf.template || ! grep -q 'onechat_upstream' nginx.conf.template; then
+    elif ! grep -q 'CAPABILITY_HUB_UPSTREAM' nginx.conf.template || ! grep -q 'npm_raw_path' nginx.conf.template || ! grep -q 'no-store' nginx.conf.template || ! grep -q '/cover' nginx.conf.template || ! grep -q 'auth_resolve_sk' nginx.conf.template || ! grep -q '/mcp-artifacts/' nginx.conf.template || ! grep -q 'ONECHAT_SERVER_NAME' nginx.conf.template || ! grep -q 'onechat_upstream' nginx.conf.template || grep -q 'location ~ \^/(docs|redoc)(/|\$)' nginx.conf.template || ! grep -q '/assets/offline-preview/' nginx.conf.template || ! grep -q 'no-cache, must-revalidate' nginx.conf.template; then
         backup_nginx="nginx.conf.template.bak.${stamp}"
         while [[ -e "$backup_nginx" ]]; do
             backup_nginx="nginx.conf.template.bak.${stamp}.$$"

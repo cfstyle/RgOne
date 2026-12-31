@@ -98,6 +98,7 @@ __rewriteOfflineStaticHtml=function(raw){
   html=html.replace(/<script\\b[^>]*src=["']https?:\\/\\/(?:cdn\\.jsdelivr\\.net|fastly\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|cdn\\.bootcdn\\.net|cdn\\.staticfile\\.org|lib\\.baomitu\\.com)\\/[^"']*lucide(?:\\.min)?\\.js(?:\\?[^"']*)?["'][^>]*><\\/script>/gi,'<script src="'+base+'/lucide.min.js"></'+'script>');
   if(origin){
     html=html.replace(/https:\\/\\/cdn\\.jsdelivr\\.net/gi,origin);
+    html=html.replace(/(src|href)=(["'])\\/assets\\/offline-preview\\//gi,'$1=$2'+base+'/');
   }
   html=html.replace(/https:\\/\\/cdn\\.tailwindcss\\.com(?:\\/[^\\s"'<>]*)?/gi,base+"/tailwindcss.min.js");
   var isOffice=/id=["']lc-render["']|class=["'][^"']*lc-(?:docx|sheet|pptx|office)/i.test(html);
@@ -148,7 +149,13 @@ function patchCodeEditor(src) {
       "无法在 code-editor 中匹配 Monaco CDN 路径（上游版本可能已变更），已中止以防损坏代码编辑器。",
     );
   }
-  return src.replace(monacoCdnRe, "/assets/offline-preview/monaco/vs");
+  const patched = src.replace(monacoCdnRe, "/assets/offline-preview/monaco/vs");
+  if (/cdn\.jsdelivr\.net[^\s"'`]*monaco-editor/i.test(patched)) {
+    throw new Error(
+      "code-editor 补丁后仍残留 monaco-editor 公网 CDN 引用，已中止以防线上白屏。",
+    );
+  }
+  return patched;
 }
 
 function writeCheckedBundle(outDir, targetFile, outSrc, label) {

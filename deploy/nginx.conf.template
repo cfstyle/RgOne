@@ -99,7 +99,7 @@ server {
         add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
-    location ~ ^/(docs|redoc)(/|$) {
+    location ~ ^/(docs|redoc)/?$ {
         return 404;
     }
 
@@ -180,6 +180,32 @@ server {
 
     resolver 127.0.0.11 valid=30s ipv6=off;
     set $onechat_upstream librechat:3080;
+
+    # 允许沙箱 srcdoc iframe（无 allow-same-origin，origin=null）加载本地离线静态库，覆盖 Helmet 默认 CORP: same-origin
+    location ^~ /assets/offline-preview/ {
+        proxy_pass http://$onechat_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_hide_header Cross-Origin-Resource-Policy;
+        add_header Cross-Origin-Resource-Policy "cross-origin" always;
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header Cache-Control "public, max-age=86400" always;
+    }
+
+    # 原位补丁 JS 与品牌热更资源禁止 immutable 1 年强缓存，走 ETag/304 协商缓存确保发版即刻生效
+    location ~* ^/assets/(?:(?:SandboxArtifactTabs|code-editor|locale-zh-Hans)\.[^/]+\.js|onechat-brand\.(?:js|css))$ {
+        proxy_pass http://$onechat_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "no-cache, must-revalidate" always;
+    }
 
     location / {
         proxy_pass http://$onechat_upstream;

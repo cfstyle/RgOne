@@ -326,12 +326,37 @@
       '</svg>';
   }
 
+  function hasPreviewParam(searchStr) {
+    if (!searchStr) return false;
+    var s = String(searchStr);
+    if (s.charAt(0) === "#" || s.charAt(0) === "?") s = s.slice(1);
+    try {
+      var params = new URLSearchParams(s);
+      return params.has("theme") || params.has("zodiac") || params.has("date");
+    } catch (_) {
+      return /(?:^|[?&])(?:theme|zodiac|date)=/i.test(searchStr);
+    }
+  }
+
+  function extractPreviewSearch(loc) {
+    if (!loc) return "";
+    if (hasPreviewParam(loc.search)) return loc.search;
+    if (loc.hash && hasPreviewParam(loc.hash)) {
+      var h = String(loc.hash);
+      var qIdx = h.indexOf("?");
+      return qIdx >= 0 ? h.slice(qIdx) : "?" + h.replace(/^#/, "");
+    }
+    return "";
+  }
+
   // 暴露引擎供测试脚本校验
   root.__OneChatThemeEngine = {
     LUNAR_TABLE: LUNAR_TABLE,
     THEME_META: THEME_META,
     ZODIAC_LIST: ZODIAC_LIST,
     zodiacForLunarYear: zodiacForLunarYear,
+    hasPreviewParam: hasPreviewParam,
+    extractPreviewSearch: extractPreviewSearch,
     resolveTheme: resolveTheme,
     getAvatarUrl: getAvatarUrl,
   };
@@ -370,8 +395,10 @@
     } catch (_) {}
   }
 
+  // Fix 3: 在脚本加载第一时间锁存 ?theme= / ?zodiac= / ?date= 预览参数，避免被 React Router / -> /c/new 重定向抹掉
+  var lockedPreviewSearch = extractPreviewSearch(window.location);
   var particlesEnabled = loadParticlesPref();
-  var activeTheme = resolveTheme(new Date(), window.location.search);
+  var activeTheme = resolveTheme(new Date(), lockedPreviewSearch);
 
   function applyThemeAttrs() {
     var html = document.documentElement;
@@ -464,6 +491,23 @@
       parent = parent.parentElement;
     }
     var drawerContainer = row.parentElement;
+    // Fix 5: 沿搜索栏向上找到整个次级侧边栏纵向容器，作为首个子节点插入，不挤压搜索框
+    var scan = searchInput.parentElement;
+    while (scan && scan !== document.body) {
+      var sRect = scan.getBoundingClientRect();
+      var scs = window.getComputedStyle(scan);
+      if (
+        scs.display.indexOf("flex") !== -1 &&
+        scs.flexDirection.indexOf("column") === 0 &&
+        sRect.height >= 240 &&
+        sRect.width >= 160 &&
+        sRect.width <= 420
+      ) {
+        drawerContainer = scan;
+        break;
+      }
+      scan = scan.parentElement;
+    }
     if (!drawerContainer || drawerContainer === document.body) return;
     if (drawerContainer.querySelector(".oc-drawer-brand")) return;
 
@@ -482,33 +526,41 @@
     a.appendChild(name);
     a.appendChild(tag);
     header.appendChild(a);
-    drawerContainer.insertBefore(header, row);
+    drawerContainer.insertBefore(header, drawerContainer.firstChild);
   }
 
-  // 3. 全页面 100% 头像同步替换（含左侧历史会话列表、模式胶囊、欢迎大头像、气泡头像）
+  // 3. 全页面 100% 头像同步替换（Fix 1: 每次扫描先检查原始 onechat-(fast|think).png，解除 React 复用 img 导致的锁死）
   function syncThemeAvatars() {
     var imgs = document.querySelectorAll("img");
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
-      if (img.dataset.ocFallback === "1") continue;
-      var role = img.dataset.ocAvatarRole || "";
       var src = img.getAttribute("src") || "";
-      if (!role) {
-        if (/onechat-fast\.png|\/assets\/themes\/avatars\/.+\/fast\.png/i.test(src)) {
-          role = "fast";
-        } else if (/onechat-think\.png|\/assets\/themes\/avatars\/.+\/think\.png/i.test(src)) {
-          role = "think";
-        }
-        if (role) {
+      var origMatch = src.match(/onechat-(fast|think)\.png/i);
+      var role = "";
+
+      if (origMatch) {
+        // React 更新回了基础路径（例如快速 <-> 思考切换复用同一 <img> 节点）：立即更新角色并解除 fallback 锁
+        role = origMatch[1].toLowerCase();
+        img.dataset.ocAvatarRole = role;
+        img.dataset.ocFallback = "";
+      } else {
+        var themeMatch = src.match(/\/assets\/themes\/avatars\/.+\/(fast|think)\.png/i);
+        if (themeMatch) {
+          role = img.dataset.ocAvatarRole || themeMatch[1].toLowerCase();
           img.dataset.ocAvatarRole = role;
-          img.addEventListener("error", function onErr() {
-            if (this.dataset.ocFallback === "1") return;
-            this.dataset.ocFallback = "1";
-            this.src = "/assets/onechat-" + (this.dataset.ocAvatarRole || "fast") + ".png";
-          }, { once: true });
         }
       }
+
       if (!role) continue;
+      if (!img.dataset.ocErrBound) {
+        img.dataset.ocErrBound = "1";
+        img.addEventListener("error", function onErr() {
+          if (this.dataset.ocFallback === "1") return;
+          this.dataset.ocFallback = "1";
+          this.src = "/assets/onechat-" + (this.dataset.ocAvatarRole || "fast") + ".png";
+        });
+      }
+      if (img.dataset.ocFallback === "1") continue;
       var target = getAvatarUrl(activeTheme, role);
       if (src !== target) {
         img.setAttribute("src", target);
@@ -516,55 +568,68 @@
     }
   }
 
-  // 4. 检测「如意 · 快速 / 如心 · 思考」模式并维护 html[data-onechat-mode] 与靛蓝微光圆点
+  // 4. 检测「如意 · 快速 / 如心 · 思考」模式（Fix 1: 排除侧边栏与弹层，优先可见文本 -> 头像 -> placeholder）
+  function isExcludedModeContainer(el) {
+    if (!el || !el.closest) return true;
+    return !!el.closest('nav, aside, [role="listbox"], [role="menu"], [role="dialog"], [data-radix-popper-content-wrapper]');
+  }
+
+  function detectModeFromText(text) {
+    if (!text) return null;
+    if (text.indexOf("如心") !== -1 || text.indexOf("思考") !== -1) return "think";
+    if (text.indexOf("如意") !== -1 || text.indexOf("快速") !== -1) return "fast";
+    return null;
+  }
+
   function syncModeIndicator() {
     var mode = null;
     var thinkPill = null;
     var i;
 
-    var thinkImgs = document.querySelectorAll(
-      'img[data-oc-avatar-role="think"], img[src*="onechat-think.png"], img[src*="/assets/themes/avatars/"][src*="/think.png"]'
-    );
-    var fastImgs = document.querySelectorAll(
-      'img[data-oc-avatar-role="fast"], img[src*="onechat-fast.png"], img[src*="/assets/themes/avatars/"][src*="/fast.png"]'
-    );
-
-    for (i = 0; i < thinkImgs.length; i++) {
-      var tBtn = thinkImgs[i].closest('button, [role="button"]');
-      if (tBtn && isVisible(tBtn) && tBtn.getBoundingClientRect().top < 120) {
-        mode = "think";
-        thinkPill = tBtn;
+    var buttons = document.querySelectorAll('button, [role="button"]');
+    // Priority 1: 主内容区顶部模型胶囊可见文本
+    for (i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      if (!isVisible(b) || isExcludedModeContainer(b)) continue;
+      var rect = b.getBoundingClientRect();
+      if (rect.top > 96 || rect.left > 720) continue;
+      var text = (b.textContent || "").trim();
+      if (!text || text.length > 24) continue;
+      var mText = detectModeFromText(text);
+      if (mText) {
+        mode = mText;
+        if (mText === "think") thinkPill = b;
         break;
       }
     }
+
+    // Priority 2: 顶部模型胶囊内头像角色
     if (!mode) {
-      for (i = 0; i < fastImgs.length; i++) {
-        var fBtn = fastImgs[i].closest('button, [role="button"]');
-        if (fBtn && isVisible(fBtn) && fBtn.getBoundingClientRect().top < 120) {
-          mode = "fast";
+      var pillImgs = document.querySelectorAll(
+        'img[data-oc-avatar-role="think"], img[data-oc-avatar-role="fast"], img[src*="onechat-think.png"], img[src*="onechat-fast.png"], img[src*="/assets/themes/avatars/"]'
+      );
+      for (i = 0; i < pillImgs.length; i++) {
+        var btn = pillImgs[i].closest('button, [role="button"]');
+        if (!btn || !isVisible(btn) || isExcludedModeContainer(btn)) continue;
+        var br = btn.getBoundingClientRect();
+        if (br.top > 96 || br.left > 720) continue;
+        var pSrc = pillImgs[i].getAttribute("src") || "";
+        var pRole = pillImgs[i].dataset.ocAvatarRole || (/think\.png/i.test(pSrc) ? "think" : (/fast\.png/i.test(pSrc) ? "fast" : ""));
+        if (pRole) {
+          mode = pRole;
+          if (pRole === "think") thinkPill = btn;
           break;
         }
       }
     }
 
-    // 文本兜底兼容「如心 / 思考」与「如意 / 快速」
+    // Priority 3: 输入框 placeholder 兜底（如「发送消息给 如心 · 思考」）
     if (!mode) {
-      var buttons = document.querySelectorAll('button, [role="button"]');
-      for (i = 0; i < buttons.length; i++) {
-        var b = buttons[i];
-        if (!isVisible(b)) continue;
-        var rect = b.getBoundingClientRect();
-        if (rect.top > 100 || rect.left > 560) continue;
-        var text = (b.textContent || "").trim();
-        if (text === "思考" || text.indexOf("如心") !== -1 || /^(?:如心\s*[·・]\s*)?思考\b/.test(text)) {
-          mode = "think";
-          thinkPill = b;
-          break;
-        }
-        if (text === "快速" || text.indexOf("如意") !== -1 || /^(?:如意\s*[·・]\s*)?快速\b/.test(text)) {
-          mode = "fast";
-          break;
-        }
+      var promptEl =
+        document.getElementById("prompt-textarea") ||
+        document.querySelector('form textarea[placeholder]');
+      if (promptEl) {
+        mode = detectModeFromText(promptEl.getAttribute("placeholder") || "");
       }
     }
 
@@ -665,21 +730,21 @@
     var form = promptEl.closest("form");
     if (!form) return null;
 
+    // Fix 2: 按 computed border-radius 识别真实圆角白框（含 form 本身），未命中直接回退到 form 自身
     var node = promptEl;
     var surface = null;
-    while (node && node !== form && node !== document.body) {
-      var cls = node.className || "";
-      if (
-        typeof cls === "string" &&
-        /rounded-(?:2xl|3xl|xl|\[)/.test(cls) &&
-        node.getBoundingClientRect().height >= 44 &&
-        node.getBoundingClientRect().width >= 240
-      ) {
+    while (node && node !== document.body) {
+      var rect = node.getBoundingClientRect();
+      var cs = window.getComputedStyle(node);
+      var radius = parseFloat(cs.borderTopLeftRadius) || 0;
+      if (radius >= 12 && rect.height >= 44 && rect.width >= 240) {
         surface = node;
       }
+      if (node === form) break;
       node = node.parentElement;
     }
-    if (surface && !surface.classList.contains("oc-composer-surface")) {
+    if (!surface) surface = form;
+    if (!surface.classList.contains("oc-composer-surface")) {
       var prev = document.querySelectorAll(".oc-composer-surface");
       for (var i = 0; i < prev.length; i++) prev[i].classList.remove("oc-composer-surface");
       surface.classList.add("oc-composer-surface");
@@ -768,8 +833,46 @@
     return form;
   }
 
-  // 8. 新对话空白首页欢迎区（64px 当季/节日大头像 + 标题 + 一行温润副标题）
-  function ensureWelcomeHero(form, currentMode) {
+  // 8. 新对话空白首页欢迎区（Fix 4: 隐藏原生重复欢迎语，提取称呼合并成一套居中欢迎区）
+  function hideNativeWelcomeAndExtractName(isHome) {
+    var hiddenEls = document.querySelectorAll(".oc-native-welcome-hidden");
+    if (!isHome || activeTheme.id === "off") {
+      for (var r = 0; r < hiddenEls.length; r++) {
+        hiddenEls[r].classList.remove("oc-native-welcome-hidden");
+      }
+      return "";
+    }
+    var userName = "";
+    var candidates = document.querySelectorAll("h1, h2, h3, p, div, span");
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el.closest(".oc-welcome-hero, nav, aside, form")) continue;
+      if (el.children.length > 3) continue;
+      var txt = (el.textContent || "").trim();
+      if (!txt || txt.length > 80 || txt.indexOf("欢迎使用 OneChat") === -1) continue;
+      var nm = txt.match(/你好[，,]\s*([^！!\s<]{1,24})\s*[！!]/);
+      if (nm && nm[1]) userName = nm[1];
+      // 找到不含 form/输入框的外层行容器（包含原生小头像 + 欢迎文字）
+      var row = el;
+      var parent = el.parentElement;
+      while (parent && parent !== document.body && !parent.querySelector("form, textarea, #prompt-textarea")) {
+        if ((parent.textContent || "").trim().length <= 100 && parent.getBoundingClientRect().height <= 140) {
+          row = parent;
+          parent = parent.parentElement;
+        } else {
+          break;
+        }
+      }
+      if (!row.classList.contains("oc-native-welcome-hidden")) {
+        row.classList.add("oc-native-welcome-hidden");
+      }
+      break;
+    }
+    return userName;
+  }
+
+  function ensureWelcomeHero(form, currentMode, isHome) {
+    var userName = hideNativeWelcomeAndExtractName(isHome);
     var existing = document.querySelector(".oc-welcome-hero");
     if (!form || activeTheme.id === "off") {
       if (existing) existing.remove();
@@ -805,9 +908,13 @@
         avEl.setAttribute("src", targetAv);
       }
     }
+    var greetingText = activeTheme.greeting;
+    if (userName && activeTheme.id !== "memorial") {
+      greetingText = "你好，" + userName + "！" + activeTheme.greeting;
+    }
     var tEl = hero.querySelector(".oc-welcome-title");
-    if (tEl && tEl.textContent !== activeTheme.greeting) {
-      tEl.textContent = activeTheme.greeting;
+    if (tEl && tEl.textContent !== greetingText) {
+      tEl.textContent = greetingText;
     }
     var sEl = hero.querySelector(".oc-welcome-sub");
     if (sEl && sEl.textContent !== activeTheme.subtitle) {
@@ -856,7 +963,11 @@
   var rafPending = false;
   function runAll() {
     rafPending = false;
-    var nextTheme = resolveTheme(new Date(), window.location.search);
+    var curPreview = extractPreviewSearch(window.location);
+    if (curPreview) {
+      lockedPreviewSearch = curPreview;
+    }
+    var nextTheme = resolveTheme(new Date(), lockedPreviewSearch);
     if (nextTheme.id !== activeTheme.id || nextTheme.pack !== activeTheme.pack || nextTheme.ornament !== activeTheme.ornament) {
       activeTheme = nextTheme;
     }
@@ -866,8 +977,8 @@
     var form = tagComposerAndDecorate();
     var currentMode = syncModeIndicator();
     syncTempChatState();
-    syncHomeState();
-    ensureWelcomeHero(form, currentMode);
+    var isHome = syncHomeState();
+    ensureWelcomeHero(form, currentMode, isHome);
     ensureParticlesLayer();
     syncThemeAvatars();
   }
@@ -888,8 +999,9 @@
     observer.observe(document.body || document.documentElement, {
       childList: true,
       subtree: true,
+      characterData: true,
       attributes: true,
-      attributeFilter: ["aria-pressed", "data-state", "class", "src"],
+      attributeFilter: ["aria-pressed", "data-state", "class", "src", "placeholder"],
     });
     window.addEventListener("resize", scheduleRun, { passive: true });
     window.addEventListener("popstate", scheduleRun, { passive: true });

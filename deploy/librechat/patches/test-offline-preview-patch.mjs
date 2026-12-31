@@ -135,6 +135,37 @@ try {
   assert.ok(svgOut.includes("align-items:center;justify-content:center"), "SVG 缺少居中样式");
   assert.ok(svgOut.includes("<circle cx=\"50\" cy=\"50\" r=\"40\"/>"), "SVG 原内容丢失");
 
+  // 3e-2. Fix 7: 根相对路径 /assets/offline-preview/* 补全为 ${origin}/assets/offline-preview/* 且不重复拼接
+  const rootRelHtml = [
+    "<!doctype html><html><head>",
+    '<script src="/assets/offline-preview/echarts.min.js"></script>',
+    "<script src='/assets/offline-preview/chart.umd.min.js'></script>",
+    `<script src="${origin}/assets/offline-preview/lucide.min.js"></script>`,
+    '<link rel="stylesheet" href="/assets/offline-preview/monaco/vs/editor/editor.main.css">',
+    "</head><body></body></html>",
+  ].join("");
+  const rootRelOut = rewrite(rootRelHtml);
+  assert.ok(
+    rootRelOut.includes(`<script src="${origin}/assets/offline-preview/echarts.min.js"></script>`),
+    "双引号根相对 echarts 路径未补全",
+  );
+  assert.ok(
+    rootRelOut.includes(`<script src='${origin}/assets/offline-preview/chart.umd.min.js'></script>`),
+    "单引号根相对 chart.js 路径未补全",
+  );
+  assert.ok(
+    rootRelOut.includes(`<link rel="stylesheet" href="${origin}/assets/offline-preview/monaco/vs/editor/editor.main.css">`),
+    "href 根相对路径未补全",
+  );
+  assert.ok(
+    !rootRelOut.includes(`${origin}${origin}`),
+    "已含 origin 的绝对 URL 不应重复拼接 origin",
+  );
+  assert.ok(
+    rootRelOut.includes(`<script src="${origin}/assets/offline-preview/lucide.min.js"></script>`),
+    "已含 origin 的 lucide URL 被意外破坏",
+  );
+
   // 3f. ECharts / Chart.js / Lucide 多公网 CDN 重写并剥离 crossorigin / integrity
   const cdnHtml = [
     "<!doctype html><html><head>",

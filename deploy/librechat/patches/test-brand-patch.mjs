@@ -192,7 +192,29 @@ try {
   assert.equal(offTheme.id, "off");
   assert.equal(getAvatarUrl(offTheme, "fast"), "/assets/onechat-fast.png");
 
-  console.log("ALL BRAND, LOCALE WASH & V3+STEP4 THEME ENGINE TESTS PASSED (6/6 assertion groups)");
+  // Fix 3 回归：React Router 重定向抹掉 location.search 后，锁定预览参数仍稳定生效，且支持 hash 兜底
+  const { hasPreviewParam, extractPreviewSearch } = sandbox.__OneChatThemeEngine;
+  assert.equal(hasPreviewParam("?theme=cny&zodiac=goat"), true);
+  assert.equal(hasPreviewParam("?foo=bar"), false);
+  assert.equal(extractPreviewSearch({ search: "", hash: "#theme=cny&zodiac=goat" }), "?theme=cny&zodiac=goat");
+  const initialLocked = extractPreviewSearch({ search: "?theme=cny&zodiac=goat", hash: "" });
+  assert.equal(initialLocked, "?theme=cny&zodiac=goat");
+  // 模拟下一帧 Router navigate('/c/new', { replace: true }) 抹掉 search
+  const afterRedirect = extractPreviewSearch({ search: "", hash: "" }) || initialLocked;
+  assert.equal(resolveTheme(new Date(2026, 11, 31, 12, 0, 0), afterRedirect).id, "cny");
+  assert.equal(resolveTheme(new Date(2026, 11, 31, 12, 0, 0), afterRedirect).zodiac, "goat");
+
+  // Fix 1 & Fix 2 & Fix 4 & Fix 5 关键代码契约断言
+  assert.ok(brandJsCode.includes("img.dataset.ocFallback = \"\""), "Fix 1: 缺少原始 src 切换解除 fallback 锁逻辑");
+  assert.ok(brandJsCode.includes("isExcludedModeContainer"), "Fix 1: 缺少排除侧边栏/弹层守卫");
+  assert.ok(brandJsCode.includes("characterData: true"), "Fix 1: MutationObserver 缺少 characterData 监听");
+  assert.ok(brandJsCode.includes("borderTopLeftRadius"), "Fix 2: 缺少 computed border-radius 识别输入框");
+  assert.ok(brandJsCode.includes("oc-native-welcome-hidden"), "Fix 4: 缺少原生欢迎语隐藏逻辑");
+  const brandCss = fs.readFileSync(path.join(__dirname, "..", "assets", "onechat-brand.css"), "utf8");
+  assert.ok(brandCss.includes("height: 48px;"), "Fix 5: 缺少 48px 顶栏对齐高度");
+  assert.ok(brandCss.includes("z-index: 15;"), "Fix 2: 挂件 z-index 未提升");
+
+  console.log("ALL BRAND, LOCALE WASH, V3 THEME & HOTFIX 1-5 TESTS PASSED (7/7 assertion groups)");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
