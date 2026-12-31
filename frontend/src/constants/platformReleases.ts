@@ -18,7 +18,7 @@ export interface ReleaseMilestone {
   entries: ReleaseEntry[]
 }
 
-export const PLATFORM_CURRENT_VERSION = '2026.12.30'
+export const PLATFORM_CURRENT_VERSION = '2026.12.31'
 
 export const PLATFORM_ORIGIN_INFO = {
   achCreatedDate: '2026-11-12',
@@ -43,12 +43,51 @@ export const KIND_META: Record<ChangeKind, { label: string }> = {
 
 export const PLATFORM_MILESTONES: ReleaseMilestone[] = [
   {
+    id: '2026.12.31',
+    date: '2026-12-31',
+    version: 'v2026.12.31',
+    title: 'OneChat v0.8.9 全站汉化、离线静态/Office 预览、实时活跃监控与代码执行沙箱配套',
+    summary: '补齐 OneChat (LibreChat v0.8.9) 全部 2,685 条缺失简体中文词条并落地纯 HTTP 内网离线静态/Office 预览补丁（严禁 allow-same-origin），实现 .xlsx/.docx/HTML/SVG 零外网秒开；升级后台监控 5 分钟实时活跃指标，收敛「快速/思考」模式名称，优化 MCP 启停提示文案，并纳入 Code Interpreter 离线部署脚本与代码执行配置。',
+    highlight: true,
+    entries: [
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: 'OneChat v0.8.9 全站简体中文补全（2,685 条缺失词条）',
+        detail: '新增 zh-Hans-overrides.json 与 apply-zh-locale-patch.mjs，在保留原生已有翻译（含「运行代码」）的前提下补齐项目、上下文窗口、压缩上下文、工具执行卡片、附件菜单等 2,685 条新词条（{{...}} 占位符 100% 校验通过，LibreChat 品牌词统一为 OneChat）；setup.sh 与 install.sh 支持按镜像 ID + overrides 校验和自动幂等生成 .js/.gz/.br 三件套。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '纯 HTTP 内网离线静态/Office 预览补丁',
+        detail: '新增 apply-offline-preview-patch.mjs 及单元测试，仅对 template==="static" 短路 SandpackProvider 并改用隔离 <iframe sandbox="allow-scripts allow-forms allow-downloads" srcDoc={...} />（严格不加 allow-same-origin），内置 jszip.min.js、docx-preview.min.js 与 tailwindcss.min.js 同源托管，实现 .xlsx/.csv/.pptx/.docx/HTML/SVG 零外网秒开，保留 React 模板原有沙箱路径。',
+      },
+      {
+        kind: 'feat',
+        project: 'rgone',
+        title: '后台系统监控新增 5 分钟实时活跃指标',
+        detail: '新增 realtime_activity_service.py 并在 internal_proxy.py 接入实时活跃统计，AdminMonitorView.vue 补充 5 分钟实时活跃展示与单元测试；配套升级 OneChat v0.8.9 基础配置并纳入 Code Interpreter 离线部署脚本（deploy/code-interpreter/deploy-offline.sh）。',
+      },
+      {
+        kind: 'improve',
+        project: 'rgone',
+        title: 'OneChat 模式命名收敛、代码执行与 Meilisearch 内存调优',
+        detail: '模型模式名称统一为「快速」「思考」（暂统一走思考通道以规避多步工具链提前 stop）；librechat.yaml 开启 runCode 与 execute_code 能力；compose.librechat.yaml 将 Meilisearch 内存上限调优至 1g 并限制单线程与 256Mb 索引内存；export-images.sh 同步纳入补丁源码与离线静态 JS 资源。',
+      },
+      {
+        kind: 'fix',
+        project: 'rgone',
+        title: '优化 MCP 启停提示文案',
+        detail: '完善 CapabilitiesView.vue 与 WorkbenchMcp.vue 中 MCP 能力启用/停用后的 Toast 提示文案，避免用户误判生效状态。',
+      },
+    ],
+  },
+  {
     id: '2026.12.30',
     date: '2026-12-30',
     version: 'v2026.12.30',
     title: '轻量级系统监控、内外网双短链与 v2 动态封面、MCP 中文名及 OneChat 推广收口',
     summary: '上线宿主机与核心容器轻量监控页（零常驻内存、90 天趋势与企微阈值告警）；落地内外网双短链分工、4 套 v2 场景化动态分享封面及小秘书卡片防空壳保护；ACH 统一注入 MCP 工具中文展示名提升对话可读性，并配套 OneChat 双模式图标、模型收敛、只读脱敏体检与评测集。',
-    highlight: true,
     entries: [
       {
         kind: 'feat',
